@@ -44,4 +44,4 @@ Exactly one of `appium:appPath` and `appium:processId` is required.
 
 | Name | Type | Default | Description |
 | -- | -- | -- | -- |
-| `appium:helperPath` | `string` | Not specified | Path to the `appium-linux-helper` binary. Otherwise `$APPIUM_LINUX_HELPER`, the cargo build of this package (`native/target/{release,debug}`), then the prebuilt binary of the host (`prebuilds/<platform>-<arch>`). Reserved: the driver does not start the helper yet. |
+| `appium:helperPath` | `string` | Not specified | Path to the `appium-linux-helper` binary. Otherwise `$APPIUM_LINUX_HELPER`, the cargo build of this package (`native/target/{release,debug}`), then the prebuilt binary of the host (`prebuilds/<platform>-<arch>`). The driver starts it when a command needs it and stops it with the session. |

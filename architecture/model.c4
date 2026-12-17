@@ -26,7 +26,7 @@ model {
       metadata { paths 'lib/locators/**' }
     }
     helper = component 'helper' {
-      description 'Client of the native sidecar (JSON-RPC over stdio)'
+      description 'Client of the native sidecar (JSON-RPC over stdio) and the keyboard input that goes through it'
       metadata { paths 'lib/helper/**' }
     }
     doctor = component 'doctor' {
@@ -41,11 +41,13 @@ model {
 
   linux.driver -> linux.atspi
   linux.driver -> linux.commands
+  linux.driver -> linux.helper
   linux.driver -> linux.protocol
   linux.driver -> linux.registry
   linux.commands -> linux.atspi
   linux.commands -> linux.locators
   linux.commands -> linux.driver
+  linux.commands -> linux.helper
   linux.registry -> linux.atspi
   linux.atspi -> linux.locators
   linux.atspi -> linux.utils

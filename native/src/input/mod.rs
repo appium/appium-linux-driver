@@ -61,6 +61,70 @@ pub struct Input {
     connect: Connector,
     failure: Option<(Instant, String)>,
     retry_after: Duration,
+    keys: KeyState,
+}
+
+/// The keys that `input.key` holds, so that `input.release` can let them go
+#[derive(Default)]
+struct KeyState {
+    held: Vec<u32>,
+    /// Keys whose Shift was pressed for them, not by the caller
+    auto_shift: Vec<u32>,
+}
+
+impl KeyState {
+    fn press(
+        &mut self,
+        backend: &mut dyn Backend,
+        code: u32,
+        down: bool,
+    ) -> Result<(), BackendError> {
+        backend.key(code, down)?;
+        self.held.retain(|&c| c != code);
+        if down {
+            self.held.push(code);
+        }
+        Ok(())
+    }
+
+    fn press_char(
+        &mut self,
+        backend: &mut dyn Backend,
+        c: char,
+        down: bool,
+    ) -> Result<(), BackendError> {
+        let (code, shift) = keys::key_for_char(c).ok_or_else(|| {
+            BackendError::Invalid(format!(
+                "cannot press {c:?}: only characters of the US keyboard layout are supported"
+            ))
+        })?;
+        ensure_us_layout(backend)?;
+        if down {
+            if shift && !self.held.contains(&keys::KEY_LEFTSHIFT) {
+                self.press(backend, keys::KEY_LEFTSHIFT, true)?;
+                self.auto_shift.push(code);
+            }
+            return self.press(backend, code, true);
+        }
+        self.press(backend, code, false)?;
+        if let Some(index) = self.auto_shift.iter().position(|&k| k == code) {
+            self.auto_shift.remove(index);
+            self.press(backend, keys::KEY_LEFTSHIFT, false)?;
+        }
+        Ok(())
+    }
+
+    /// Releases every held key, the last pressed first; reports the first failure after trying all
+    fn release_all(&mut self, backend: &mut dyn Backend) -> Result<(), BackendError> {
+        let mut first_error = None;
+        for code in std::mem::take(&mut self.held).into_iter().rev() {
+            if let Err(e) = backend.key(code, false) {
+                first_error.get_or_insert(e);
+            }
+        }
+        self.auto_shift.clear();
+        first_error.map_or(Ok(()), Err)
+    }
 }
 
 #[derive(Deserialize)]
@@ -81,7 +145,10 @@ struct ButtonParams {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct KeyParams {
-    code: u32,
+    /// A Linux evdev key code; exactly one of `code` and `char` is given
+    code: Option<u32>,
+    /// A character of the US layout; Shift is pressed with it when it needs it
+    char: Option<String>,
     down: bool,
 }
 
@@ -102,13 +169,14 @@ impl Input {
             connect,
             failure: None,
             retry_after,
+            keys: KeyState::default(),
         }
     }
 
     /// Runs an `input.*` method
     pub fn call(&mut self, method: &str, params: &Value) -> Result<Value, InputError> {
         match method {
-            "input.info" => self.run(|backend| {
+            "input.info" => self.run(|backend, _| {
                 let (x, y, width, height) = backend.region();
                 Ok(json!({
                     "backend": backend.name(),
@@ -121,23 +189,42 @@ impl Input {
                 if !(p.x.is_finite() && p.y.is_finite()) {
                     return Err(InputError::InvalidParams("x and y must be finite".into()));
                 }
-                self.run(|backend| backend.pointer_move(p.x, p.y).map(|()| json!({})))
+                self.run(|backend, _| backend.pointer_move(p.x, p.y).map(|()| json!({})))
             }
             "input.button" => {
                 let p: ButtonParams = parse(params)?;
                 let code = *BUTTONS.get(p.button as usize).ok_or_else(|| {
                     InputError::InvalidParams(format!("unknown button {}; use 0 to 4", p.button))
                 })?;
-                self.run(|backend| backend.button(code, p.down).map(|()| json!({})))
+                self.run(|backend, _| backend.button(code, p.down).map(|()| json!({})))
             }
             "input.key" => {
                 let p: KeyParams = parse(params)?;
-                self.run(|backend| backend.key(p.code, p.down).map(|()| json!({})))
+                let mut chars = p.char.iter().flat_map(|c| c.chars());
+                let key = match (p.code, chars.next(), chars.next()) {
+                    (Some(code), None, _) => Key::Code(code),
+                    (None, Some(c), None) => Key::Char(c),
+                    _ => {
+                        return Err(InputError::InvalidParams(
+                            "give either code or a single char".into(),
+                        ))
+                    }
+                };
+                self.run(|backend, keys| {
+                    match key {
+                        Key::Code(code) => keys.press(backend, code, p.down),
+                        Key::Char(c) => keys.press_char(backend, c, p.down),
+                    }
+                    .map(|()| json!({}))
+                })
+            }
+            "input.release" => {
+                self.run(|backend, keys| keys.release_all(backend).map(|()| json!({})))
             }
             "input.type" => {
                 let p: TypeParams = parse(params)?;
                 let keys = keys_of(&p.text)?;
-                self.run(|backend| type_keys(backend, &keys).map(|()| json!({})))
+                self.run(|backend, _| type_keys(backend, &keys).map(|()| json!({})))
             }
             other => Err(InputError::MethodNotFound(format!(
                 "method '{other}' is not implemented"
@@ -148,10 +235,11 @@ impl Input {
     /// Runs an operation on the backend; a lost connection is dropped, so that the next call connects again
     fn run<T>(
         &mut self,
-        op: impl FnOnce(&mut dyn Backend) -> Result<T, BackendError>,
+        op: impl FnOnce(&mut dyn Backend, &mut KeyState) -> Result<T, BackendError>,
     ) -> Result<T, InputError> {
-        let backend = self.backend()?;
-        let result = op(backend.as_mut());
+        self.backend()?;
+        let backend = self.backend.as_mut().expect("connected above");
+        let result = op(backend.as_mut(), &mut self.keys);
         // Flush after a failure too, so that the releases queued by the cleanup are sent
         let flushed = backend.flush();
         result
@@ -159,6 +247,7 @@ impl Input {
             .map_err(|e| {
                 if matches!(e, BackendError::Lost(_)) {
                     self.backend = None;
+                    self.keys = KeyState::default();
                 }
                 e.into()
             })
@@ -242,12 +331,23 @@ fn keys_of(text: &str) -> Result<Vec<(u32, bool)>, InputError> {
         .collect()
 }
 
-fn type_keys(backend: &mut dyn Backend, keys: &[(u32, bool)]) -> Result<(), BackendError> {
-    if let Some(layout) = backend.layout().filter(|l| l != US_LAYOUT) {
-        return Err(BackendError::Invalid(format!(
-            "the keyboard layout is '{layout}' and input.type supports only 'us'; send key codes with input.key"
-        )));
+/// What `input.key` presses
+enum Key {
+    Code(u32),
+    Char(char),
+}
+
+fn ensure_us_layout(backend: &dyn Backend) -> Result<(), BackendError> {
+    match backend.layout().filter(|l| l != US_LAYOUT) {
+        Some(layout) => Err(BackendError::Invalid(format!(
+            "the keyboard layout is '{layout}' and characters are supported only on 'us'; send key codes with input.key"
+        ))),
+        None => Ok(()),
     }
+}
+
+fn type_keys(backend: &mut dyn Backend, keys: &[(u32, bool)]) -> Result<(), BackendError> {
+    ensure_us_layout(backend)?;
     for &(code, shift) in keys {
         let mut down = Vec::new();
         if let Err(e) = tap(backend, code, shift, &mut down) {
@@ -640,5 +740,84 @@ mod tests {
         assert_eq!(flushes.get(), 1);
         assert!(input.call("input.type", &json!({"text": "ab"})).is_err());
         assert_eq!(flushes.get(), 2);
+    }
+
+    #[test]
+    fn presses_a_character_with_shift_only_when_it_needs_it() {
+        let (mut input, log) = input();
+        let key = |input: &mut Input, c: &str, down: bool| {
+            assert!(input
+                .call("input.key", &json!({"char": c, "down": down}))
+                .is_ok());
+        };
+        key(&mut input, "a", true);
+        key(&mut input, "a", false);
+        key(&mut input, "A", true);
+        key(&mut input, "A", false);
+        assert_eq!(
+            *log.borrow(),
+            [
+                "key 30 true",
+                "key 30 false",
+                "key 42 true",
+                "key 30 true",
+                "key 30 false",
+                "key 42 false"
+            ]
+        );
+    }
+
+    #[test]
+    fn does_not_press_shift_again_when_the_caller_holds_it() {
+        let (mut input, log) = input();
+        for params in [
+            json!({"code": 42, "down": true}),
+            json!({"char": "A", "down": true}),
+            json!({"char": "A", "down": false}),
+        ] {
+            assert!(input.call("input.key", &params).is_ok());
+        }
+        assert_eq!(
+            *log.borrow(),
+            ["key 42 true", "key 30 true", "key 30 false"]
+        );
+    }
+
+    #[test]
+    fn releases_the_held_keys_in_reverse_order() {
+        let (mut input, log) = input();
+        for params in [
+            json!({"code": 29, "down": true}),
+            json!({"char": "a", "down": true}),
+        ] {
+            assert!(input.call("input.key", &params).is_ok());
+        }
+        assert!(input.call("input.release", &Value::Null).is_ok());
+        assert_eq!(
+            *log.borrow(),
+            ["key 29 true", "key 30 true", "key 30 false", "key 29 false"]
+        );
+        // Nothing is left to release
+        assert!(input.call("input.release", &Value::Null).is_ok());
+        assert_eq!(log.borrow().len(), 4);
+    }
+
+    #[test]
+    fn needs_exactly_one_of_code_and_char() {
+        let (mut input, log) = input();
+        for params in [
+            json!({"down": true}),
+            json!({"code": 30, "char": "a", "down": true}),
+            json!({"char": "ab", "down": true}),
+            json!({"char": "", "down": true}),
+            json!({"char": "é", "down": true}),
+        ] {
+            let result = input.call("input.key", &params);
+            assert!(
+                matches!(result, Err(InputError::InvalidParams(_))),
+                "{params}"
+            );
+        }
+        assert!(log.borrow().is_empty());
     }
 }

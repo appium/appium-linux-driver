@@ -123,6 +123,11 @@ export class HelperClient {
     });
   }
 
+  /** Whether the process is alive, so that requests can be sent */
+  get running(): boolean {
+    return !this.closed;
+  }
+
   /** @returns The helper version and the protocol version it speaks */
   async info(): Promise<HelperInfo> {
     return await this.request<HelperInfo>('version');

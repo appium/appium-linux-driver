@@ -13,6 +13,7 @@ import {BaseDriver, errors} from 'appium/driver.js';
 
 import {AtspiSession, SUPPORTED_STRATEGIES, WindowGoneError, launchApp, terminateApp} from './atspi/index.js';
 import type {AppInfo, ObjectRef} from './atspi/index.js';
+import {performActions, releaseActions} from './commands/actions.js';
 import {linuxListApplications} from './commands/applications.js';
 import {
   clear,
@@ -34,6 +35,9 @@ import {DEFAULT_LAUNCH_TIMEOUT_MS, LINUX_CONSTRAINTS} from './constraints.js';
 import type {LinuxConstraints} from './constraints.js';
 import {ElementRegistry} from './element-registry.js';
 import {executeMethodMap} from './execute-method-map.js';
+import {HelperClient, resolveHelperPath} from './helper/client.js';
+import {HelperInput} from './helper/input.js';
+import type {HelperRequester} from './helper/input.js';
 
 type LinuxDriverOpts = DriverOpts<LinuxConstraints>;
 type LinuxDriverCaps = DriverCaps<LinuxConstraints>;
@@ -55,6 +59,8 @@ export class LinuxDriver
   currentWindowRef: ObjectRef | null = null;
   /** @internal */
   elements = new ElementRegistry();
+  /** @internal The native helper, started by the first command that needs it; tests may set a stand-in */
+  helper: (HelperRequester & {readonly running: boolean; stop(): Promise<void>}) | null = null;
 
   private appInfo: AppInfo | null = null;
   private launched: ChildProcess | null = null;
@@ -103,6 +109,7 @@ export class LinuxDriver
         this.log.warn(`Cannot terminate the application: ${(e as Error).message}`);
       }
     }
+    await this.stopHelper();
     this.atspi?.close();
     this.resetState();
     await super.deleteSession();
@@ -136,6 +143,25 @@ export class LinuxDriver
       }
       throw e;
     }
+  }
+
+  /**
+   * Keyboard input through the native helper, which is started on first use and again after it died.
+   *
+   * @throws {errors.UnsupportedOperationError} If the helper is not installed
+   */
+  getInput(): HelperInput {
+    if (!this.helper?.running) {
+      const path = resolveHelperPath(this.opts.helperPath as string | undefined);
+      if (!path) {
+        throw new errors.UnsupportedOperationError(
+          'The native helper is not installed, which input without AT-SPI needs. Build it with `appium driver doctor linux`',
+        );
+      }
+      this.log.info(`Starting the native helper '${path}'`);
+      this.helper = HelperClient.start(path, this.log);
+    }
+    return new HelperInput(this.helper);
   }
 
   /** @returns Applications that are registered with the AT-SPI registry */
@@ -195,6 +221,21 @@ export class LinuxDriver
     this.log.info(`Attached to '${this.appInfo.name}' (pid ${pid}); its accessibility tree has ${nodeCount} nodes`);
   }
 
+  private async stopHelper(): Promise<void> {
+    const helper = this.helper;
+    this.helper = null;
+    if (!helper?.running) {
+      return;
+    }
+    try {
+      // The keys that a sequence holds must not stay pressed in the compositor
+      await new HelperInput(helper).releaseAll();
+    } catch (e) {
+      this.log.debug(`Cannot release the held keys: ${(e as Error).message}`);
+    }
+    await helper.stop();
+  }
+
   private resetState(): void {
     this.atspi = null;
     this.appRef = null;
@@ -206,6 +247,9 @@ export class LinuxDriver
 }
 
 Object.assign(LinuxDriver.prototype, {
+  // actions
+  performActions,
+  releaseActions,
   // applications
   linuxListApplications,
   // element

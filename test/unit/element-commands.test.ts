@@ -3,6 +3,9 @@ import {describe, it} from 'node:test';
 
 import {AtspiSession} from '../../lib/atspi/session.js';
 import {LinuxDriver} from '../../lib/driver.js';
+import {HelperRequestError} from '../../lib/helper/client.js';
+import {ERROR_UNAVAILABLE} from '../../lib/helper/protocol.js';
+import {FakeHelper} from '../helpers/fake-helper.js';
 import {FakeTransport, ROLE, createRef} from '../helpers/fake-transport.js';
 
 function createDriver(fake: FakeTransport): LinuxDriver {
@@ -10,6 +13,8 @@ function createDriver(fake: FakeTransport): LinuxDriver {
   driver.atspi = new AtspiSession(fake, fake);
   driver.appRef = createRef('/root');
   driver.opts = {} as any;
+  // The real helper must not start in a unit test
+  driver.helper = new FakeHelper(new HelperRequestError('no input', ERROR_UNAVAILABLE));
   return driver;
 }
 

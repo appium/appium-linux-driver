@@ -41,6 +41,7 @@ nav:
   - Guides:
       - guides/accessibility-setup.md
       - guides/headless-sessions.md
+      - guides/keyboard-input.md
       - guides/locator-performance.md
       - guides/windows.md
   - Troubleshooting: troubleshooting/index.md
