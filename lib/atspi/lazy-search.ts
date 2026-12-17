@@ -1,10 +1,11 @@
 import type {PropertyReader, QueryStep, StepAxis} from '../locators/index.js';
+import {comparePaths, createOrderedLimiter} from './document-order.js';
 import {getRoleName} from './roles.js';
 import type {LazyQuery} from './strategies.js';
 import {getRefKey} from './transport.js';
 import type {AtspiTransport, ObjectRef} from './transport.js';
 import {getFieldsForAttributes, isStateOn, matchesRoleName} from './tree.js';
-import {MAX_CONCURRENT_CALLS, MAX_NODES, createLimiter, readChildRefs, readDetails, readRole} from './walker.js';
+import {MAX_CONCURRENT_CALLS, MAX_NODES, readChildRefs, readDetails, readRole} from './walker.js';
 import type {Limiter, NodeFields} from './walker.js';
 
 /** Where a search starts */
@@ -54,7 +55,7 @@ interface Candidate {
 class PrunedError extends Error {}
 
 class TreeSearch {
-  private readonly limited = createLimiter(MAX_CONCURRENT_CALLS);
+  private readonly limitAt: (path: number[]) => Limiter;
   private readonly fields = new Map<QueryStep, NodeFields>();
   // Every node is read at most once per search, whichever context node or axis reaches it
   private readonly childCache = new Map<string, Promise<ObjectRef[]>>();
@@ -73,6 +74,8 @@ class TreeSearch {
     private readonly query: LazyQuery,
     private readonly options: SearchOptions,
   ) {
+    // A search for the first match reads the earliest branch first, instead of every branch a little
+    this.limitAt = createOrderedLimiter(MAX_CONCURRENT_CALLS, options.limit === 1);
     for (const step of query.steps) {
       this.fields.set(step, getFieldsForAttributes(step.predicate?.properties ?? new Set()));
       this.matchCache.set(step, new Map());
@@ -304,8 +307,9 @@ class TreeSearch {
 
   /** Runs reads through the limiter, but drops those of the nodes that a better match has made unnecessary */
   private limitedAt(path: number[]): Limiter {
+    const limit = this.limitAt(path);
     return async (op) =>
-      await this.limited(async () => {
+      await limit(async () => {
         if (this.isPruned(path)) {
           throw new PrunedError();
         }
@@ -367,16 +371,6 @@ function dedupe(candidates: Candidate[]): Candidate[] {
     const key = getRefKey(c.ref);
     return !seen.has(key) && seen.add(key);
   });
-}
-
-/** @returns A negative number if `a` comes before `b` in document order; an ancestor comes before its descendants */
-function comparePaths(a: number[], b: number[]): number {
-  for (let i = 0; i < Math.min(a.length, b.length); i++) {
-    if (a[i] !== b[i]) {
-      return a[i] - b[i];
-    }
-  }
-  return a.length - b.length;
 }
 
 /** Whether the first match in document order is the first one that the step selects */

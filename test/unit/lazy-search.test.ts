@@ -368,6 +368,30 @@ describe('searchTree reads', () => {
   });
 });
 
+describe('searchTree for the first match', () => {
+  /** root > 400 panels, each with one named button */
+  function createWideApp(): FakeNode[] {
+    const panels = Array.from({length: 400}, (_, i) => `/p${i}`);
+    return [
+      {path: '/root', role: ROLE.application, children: panels},
+      ...panels.flatMap((path, i) => [
+        {path, role: ROLE.panel, children: [`/b${i}`]},
+        {path: `/b${i}`, role: ROLE.pushButton, name: `button ${i}`},
+      ]),
+    ];
+  }
+
+  it('reads the branches before the match, not all of them', async () => {
+    const all = new FakeTransport(createWideApp());
+    await search(all, '-linux predicate string', 'name == "button 399"');
+    const t = new FakeTransport(createWideApp());
+    assert.deepEqual(await search(t, '-linux predicate string', 'name == "button 5"', {limit: 1}), ['/b5']);
+    // The match is in the 6th branch: besides those, only the reads that run ahead of it may happen
+    const reads = countCalls(t, 'GetAll');
+    assert.ok(reads < countCalls(all, 'GetAll') / 3, `${reads} of ${countCalls(all, 'GetAll')} reads`);
+  });
+});
+
 describe('searchTree from the root', () => {
   it('leaves out the root unless the query asks for it', async () => {
     const chain = async (selector: string) =>
