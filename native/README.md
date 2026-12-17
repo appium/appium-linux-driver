@@ -6,7 +6,20 @@ Native sidecar of the driver. It owns everything that needs file descriptors, wh
 - **capture**: PipeWire streams (Mutter ScreenCast, portals).
 
 The driver starts it on demand and talks to it with newline-delimited JSON-RPC over stdio, see `lib/helper/protocol.ts`.
-Only `ping` and `version` exist so far; `input.*` and `capture.*` are reserved.
+## Methods
+
+|Method|Parameters|Notes|
+|---|---|---|
+|`ping`, `version`||`version` returns the helper and protocol versions|
+|`input.info`||`{backend, region}`: the backend in use (`libei`) and the logical screen area that pointer coordinates refer to|
+|`input.pointerMove`|`x`, `y`|Moves the pointer to absolute logical coordinates|
+|`input.button`|`button`, `down`|`button` is 0 left, 1 middle, 2 right, 3 back, 4 forward|
+|`input.key`|`code`, `down`|`code` is a Linux evdev key code|
+|`input.type`|`text`|Types characters of the US keyboard layout, and nothing if one of them is not on it|
+
+Input goes through libei, on the EIS socket of a Mutter RemoteDesktop session that is opened on the first `input.*`
+call. A session without such a compositor answers with the error code `-32001`. Other platforms than Linux build the
+helper without the input backend. KWin's `fake_input` and `capture.*` (PipeWire) are planned.
 
 ```bash
 npm run build:helper     # cargo build --release
@@ -20,7 +33,7 @@ then `prebuilds/<platform>-<arch>/` (shipped in the npm package).
 
 `.github/workflows/helper-prebuild.yml` builds the helper natively for `linux-x64` and `linux-arm64`, on
 `ubuntu-22.04` runners, so the binaries need glibc 2.35 or newer (the workflow fails if they need more).
-Building from source needs Rust 1.78 or newer (`rust-version` in `Cargo.toml`).
+Building from source needs Rust 1.89 or newer (`rust-version` in `Cargo.toml`).
 
 `scripts/install.mjs` keeps the prebuilt binary if it answers a `version` request, and otherwise runs
 `cargo build --release`. It never fails, and does nothing in a git checkout (use `npm run build:helper` there), on

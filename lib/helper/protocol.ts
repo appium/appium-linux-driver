@@ -30,6 +30,8 @@ export const ERROR_METHOD_NOT_FOUND = -32601;
 export const ERROR_INVALID_PARAMS = -32602;
 /** JSON-RPC 2.0 error code: the helper failed internally */
 export const ERROR_INTERNAL = -32603;
+/** Server error: the desktop session has no compositor channel for the request (e.g. no input injection) */
+export const ERROR_UNAVAILABLE = -32001;
 
 /** Result of the `version` method */
 export interface HelperInfo {

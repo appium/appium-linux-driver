@@ -49,7 +49,7 @@ export class OptionalHelperCheck implements IDoctorCheck {
     const result = await this.diagnose();
     if (!result.ok) {
       throw new Error(
-        `${result.message} Install Rust ${cliConsole.styleText('bold', '1.78 or newer')} and retry, or point ` +
+        `${result.message} Install Rust ${cliConsole.styleText('bold', '1.89 or newer')} and retry, or point ` +
           `${cliConsole.styleText('bold', 'APPIUM_LINUX_HELPER')} to a binary`,
       );
     }

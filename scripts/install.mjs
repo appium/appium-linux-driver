@@ -46,7 +46,7 @@ function runInstallHook() {
       : `there is no prebuilt helper for ${process.platform}-${process.arch}; building it from source`,
   );
   if (spawnSync('cargo', ['--version'], {stdio: 'ignore'}).status !== 0) {
-    log('cargo (Rust 1.78 or newer) was not found, so the native helper is not available.');
+    log('cargo (Rust 1.89 or newer) was not found, so the native helper is not available.');
     log('Pointer/keyboard input and screen capture will not work. Install Rust and run `npm run build:helper`.');
     return;
   }

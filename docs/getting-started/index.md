@@ -28,7 +28,7 @@ on Ubuntu 22.04 and need **glibc 2.35 or newer**.
 
 If the prebuilt binary does not run on the host (older or musl-based distributions such as RHEL 9, Debian 11 and
 Alpine, or another architecture), build the helper from source with `appium driver doctor linux`: it offers to
-run the build, which needs Rust 1.78 or newer. Without a working binary only pointer and keyboard input and screen
+run the build, which needs Rust 1.89 or newer. Without a working binary only pointer and keyboard input and screen
 capture are unavailable. You can also point `APPIUM_LINUX_HELPER` to your own binary.
 
 Run `appium driver doctor linux` to check all of this.
@@ -40,7 +40,7 @@ appium driver install --source=npm appium-linux-driver
 appium driver doctor linux
 ```
 
-To build the optional native helper from source instead of using the prebuilt one (needs Rust 1.78+), accept the
+To build the optional native helper from source instead of using the prebuilt one (needs Rust 1.89+), accept the
 fix offered by `appium driver doctor linux`.
 
 ## Your First Session
