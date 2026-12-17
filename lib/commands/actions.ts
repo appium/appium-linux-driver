@@ -3,7 +3,7 @@ import {setTimeout as delay} from 'node:timers/promises';
 import type {ActionSequence} from '@appium/types';
 
 import {PointerRun, getDuration, validateSequences} from '../actions/index.js';
-import type {InputAction, PointerHost, Sequence} from '../actions/index.js';
+import type {InputAction, PointerAction, PointerHost, Sequence} from '../actions/index.js';
 import type {LinuxDriver} from '../driver.js';
 
 declare module '../driver.js' {
@@ -93,7 +93,7 @@ async function perform(
   pointer: PointerRun,
 ): Promise<{finished: Promise<Error | null>} | null> {
   if (sequence.type === 'pointer') {
-    return await pointer.perform(action as Parameters<PointerRun['perform']>[0]);
+    return await pointer.perform(action as PointerAction);
   }
   const {value} = action as {value: string};
   const down = action.type === 'keyDown';
@@ -129,6 +129,7 @@ function buildPointerHost(driver: LinuxDriver): PointerHost {
       driver.pointerAt = value;
     },
     getWindowOrigin: async () => await driver.getWindowOrigin(),
-    getElementCenter: async (elementId) => await driver.getElementCenter(elementId),
+    getElementWindowOrigin: async (elementId) => await driver.getElementWindowOrigin(elementId),
+    getElementCenterInWindow: async (elementId) => await driver.getElementCenterInWindow(elementId),
   };
 }

@@ -16,8 +16,10 @@ export interface PointerHost {
   pointerAt: Point | null;
   /** @returns The screen position of the corner of the content area of the current window */
   getWindowOrigin(): Promise<Point>;
-  /** @returns The center of the element on the screen, in the window that contains it */
-  getElementCenter(elementId: string): Promise<Point>;
+  /** @returns The screen position of the corner of the content area of the window that contains the element */
+  getElementWindowOrigin(elementId: string): Promise<Point>;
+  /** @returns The center of the element, measured from the corner of its window */
+  getElementCenterInWindow(elementId: string): Promise<Point>;
 }
 
 /** The time between the positions of a pointer move that takes time, which a person's mouse reports about as often */
@@ -29,6 +31,8 @@ export class PointerRun {
   readonly pressed: number[] = [];
   /** The window origin is read once per run: a run that moves the window itself is not supported */
   private origin: Promise<Point> | null = null;
+  /** The same for the window of each element, so that a drag does not look the window up at every move */
+  private readonly elementOrigins = new Map<string, Promise<Point>>();
 
   /**
    * @param host - The session that the pointer moves in
@@ -98,19 +102,24 @@ export class PointerRun {
     }
   }
 
-  /** Moves in steps that are due at fixed times, so that the time of the requests does not add to the duration */
+  /** Moves in steps at about `GLIDE_STEP_MS`; a slow request skips the steps it made late, it does not stretch the move */
   private async glideTo(target: Point, durationMs: number): Promise<void> {
     const from = this.host.pointerAt ?? (await this.getWindowOrigin());
-    const steps = Math.max(1, Math.round(durationMs / GLIDE_STEP_MS));
     const start = Date.now();
-    for (let step = 1; step <= steps; step++) {
+    let due = Math.min(GLIDE_STEP_MS, durationMs);
+    for (;;) {
       try {
-        await delay(Math.max(0, start + (step * durationMs) / steps - Date.now()), undefined, {signal: this.signal});
+        await delay(Math.max(0, start + due - Date.now()), undefined, {signal: this.signal});
       } catch {
         return; // the run failed: stop where the pointer is
       }
-      const done = step / steps;
+      // The last step is exact, whatever the clock says
+      const done = due >= durationMs ? 1 : Math.min(1, (Date.now() - start) / durationMs);
       await this.moveTo({x: from.x + (target.x - from.x) * done, y: from.y + (target.y - from.y) * done});
+      if (done >= 1) {
+        return;
+      }
+      due = Math.min(durationMs, (Math.floor((Date.now() - start) / GLIDE_STEP_MS) + 1) * GLIDE_STEP_MS);
     }
   }
 
@@ -118,12 +127,24 @@ export class PointerRun {
   private async resolveTarget(move: PointerMoveAction): Promise<Point> {
     const {origin} = move;
     if (typeof origin === 'object') {
-      const center = await this.host.getElementCenter(origin.element);
-      return {x: Math.round(center.x + move.x), y: Math.round(center.y + move.y)};
+      const [window, center] = await Promise.all([
+        this.getElementWindowOrigin(origin.element),
+        this.host.getElementCenterInWindow(origin.element),
+      ]);
+      return {x: window.x + center.x + move.x, y: window.y + center.y + move.y};
     }
     const from =
       origin === 'pointer' ? (this.host.pointerAt ?? (await this.getWindowOrigin())) : await this.getWindowOrigin();
     return {x: from.x + move.x, y: from.y + move.y};
+  }
+
+  private async getElementWindowOrigin(elementId: string): Promise<Point> {
+    let origin = this.elementOrigins.get(elementId);
+    if (!origin) {
+      origin = this.host.getElementWindowOrigin(elementId);
+      this.elementOrigins.set(elementId, origin);
+    }
+    return await origin;
   }
 
   private async getWindowOrigin(): Promise<Point> {

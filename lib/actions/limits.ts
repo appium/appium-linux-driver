@@ -2,9 +2,11 @@ import {errors} from 'appium/driver.js';
 
 /** The longest pause or timed move, and the longest total of them, that a call accepts: it blocks the session */
 export const MAX_PAUSE_MS = 5 * 60 * 1000;
+/** The longest total of the pauses and timed moves of a call */
 export const MAX_TOTAL_PAUSE_MS = 10 * 60 * 1000;
+/** The most actions of all sequences of a call */
 export const MAX_ACTIONS = 10_000;
-/** The most input sources of one call: each pointer move over time sends its own stream of requests */
+/** The most input sources of one call */
 export const MAX_SOURCES = 32;
 /** The mouse buttons of W3C: left, middle, right, back, forward */
 export const MAX_BUTTON = 4;

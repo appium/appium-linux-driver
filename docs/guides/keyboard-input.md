@@ -25,10 +25,12 @@ call add up to at most 10 minutes, and a call has at most 10,000 actions in at m
 
 ### Mouse
 
-A `pointer` source acts as a mouse (`pointerType` `mouse`, the default; `pen` and `touch` are `unsupported operation`).
-`pointerDown` and `pointerUp` take `button` 0 to 4 (left, middle, right, back, forward); a press of a button that is down
-and a release of one that is up do nothing. `pointerMove` takes whole-number `x` and `y`, an optional `duration` in
-milliseconds (the pointer then moves in steps of about 16 ms) and an `origin`:
+A `pointer` source acts as a mouse (`pointerType` `mouse`, the default; `pen` and `touch` are `unsupported operation`),
+and a call has one such source, since there is one mouse. `pointerDown` and `pointerUp` take `button` 0 to 4 (left,
+middle, right, back, forward; a higher number is `unsupported operation`); a press of a button that is down and a
+release of one that is up do nothing. `pointerMove` takes numbers `x` and `y` (fractions are passed on), an optional
+`duration` in milliseconds and an `origin`. A move over time goes in steps of about 16 ms, positioned by the elapsed
+time, so a slow compositor gets fewer steps and the move still ends on time:
 
 | `origin` | The move counts from |
 |--|--|

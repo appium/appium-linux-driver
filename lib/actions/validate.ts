@@ -27,7 +27,8 @@ const SOURCES: Record<Sequence['type'], SourceRules> = {
  * @param actions - The action sequences as the client sent them
  * @returns The sequences, with the defaults of pointer moves filled in
  * @throws {errors.InvalidArgumentError} If a sequence or an action is malformed, or there are too many or too long
- * @throws {errors.UnsupportedOperationError} If a sequence uses the wheel, or a pointer that is not a mouse
+ * @throws {errors.UnsupportedOperationError} If a sequence uses the wheel, a pointer that is not a mouse, or there
+ *   is more than one pointer source
  */
 export function validateSequences(actions: ActionSequence[]): Sequence[] {
   if (!Array.isArray(actions)) {
@@ -37,6 +38,9 @@ export function validateSequences(actions: ActionSequence[]): Sequence[] {
     throw new errors.InvalidArgumentError(`At most ${MAX_SOURCES} input sources are accepted, got ${actions.length}`);
   }
   const sequences = actions.map(validateSequence);
+  if (sequences.filter((s) => s.type === 'pointer').length > 1) {
+    throw new errors.UnsupportedOperationError('Only one mouse is supported, so one pointer input source');
+  }
   const count = sequences.reduce((sum, s) => sum + s.actions.length, 0);
   if (count > MAX_ACTIONS) {
     throw new errors.InvalidArgumentError(`At most ${MAX_ACTIONS} actions are accepted, got ${count}`);

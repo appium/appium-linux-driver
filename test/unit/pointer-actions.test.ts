@@ -220,13 +220,14 @@ describe('W3C pointer actions', () => {
     const helper = createHelper();
     const driver = createDriver(helper);
     for (const action of [
-      {type: 'pointerMove', x: 1.5, y: 2},
+      {type: 'pointerMove', x: '1', y: 2},
+      {type: 'pointerMove', x: 1, y: null},
       {type: 'pointerMove', x: 1},
       {type: 'pointerMove', x: 1, y: 2, duration: -1},
       {type: 'pointerMove', x: 1, y: 2, origin: 'screen'},
       {type: 'pointerMove', x: 1, y: 2, origin: {}},
       {type: 'pointerDown'},
-      {type: 'pointerDown', button: 5},
+      {type: 'pointerDown', button: 1.5},
       {type: 'pointerUp', button: -1},
       {type: 'keyDown', value: 'a'},
     ]) {
@@ -348,9 +349,65 @@ describe('W3C pointer actions', () => {
     assert.equal(helper.requests.at(-1), 'input.key 42 false');
   });
 
+  it('accepts one mouse, not several that would fight over the pointer', async () => {
+    const driver = createDriver(createHelper());
+    const mouse = (id: string) => ({type: 'pointer', id, actions: []});
+    await assert.rejects(
+      async () => await driver.performActions([mouse('a'), mouse('b')] as ActionSequence[]),
+      (e: Error) => e instanceof errors.UnsupportedOperationError && /one mouse/.test(e.message),
+    );
+  });
+
+  it('accepts fractional positions, and refuses a button that the mouse does not have as unsupported', async () => {
+    const helper = createHelper();
+    const driver = createDriver(helper);
+    await driver.performActions(buildMouseActions({type: 'pointerMove', x: 10.5, y: 3.25}));
+    assert.deepEqual(getInputRequests(helper), ['input.pointerMove 110.5 53.25']);
+    await assert.rejects(
+      async () => await driver.performActions(buildMouseActions({type: 'pointerDown', button: 5})),
+      (e: Error) => e instanceof errors.UnsupportedOperationError && /button 5/.test(e.message),
+    );
+  });
+
+  it('refuses pointer parameters that are not an object instead of acting as a mouse', async () => {
+    const driver = createDriver(createHelper());
+    for (const parameters of ['touch', null, 5, ['mouse']]) {
+      await assert.rejects(
+        async () => await driver.performActions([{type: 'pointer', id: 'p', parameters, actions: []}] as any),
+        (e: Error) => e instanceof errors.InvalidArgumentError,
+        JSON.stringify(parameters),
+      );
+    }
+  });
+
+  it('skips the steps that a slow request made late instead of stretching the move', async () => {
+    const helper = createHelper();
+    helper.delayMs = 40;
+    const driver = createDriver(helper);
+    await driver.performActions(buildMouseActions({type: 'pointerMove', x: 0, y: 0}));
+    const before = getInputRequests(helper).length;
+    const started = Date.now();
+    await driver.performActions(buildMouseActions({type: 'pointerMove', x: 100, y: 0, duration: 320}));
+    // 20 steps of 16 ms at 40 ms each would take 800 ms; the window lookup and the last step add a request each
+    assert.ok(Date.now() - started < 320 + 4 * 40, `took ${Date.now() - started} ms`);
+    const moves = getInputRequests(helper).slice(before);
+    assert.ok(moves.length < 12, `${moves.length} moves`);
+    assert.equal(moves.at(-1), 'input.pointerMove 200 50');
+  });
+
+  it('looks up the window of an element once per run, however many moves use it', async () => {
+    const helper = createHelper();
+    const driver = createDriver(helper);
+    const element = {'element-6066-11e4-a52e-4f735466cecf': driver.elements.register(createRef('/button'))};
+    await driver.performActions(
+      buildMouseActions(...[0, 1, 2, 3].map((x) => ({type: 'pointerMove', x, y: 0, origin: element}))),
+    );
+    assert.equal(helper.requests.filter((r) => r.startsWith('window.list')).length, 1);
+  });
+
   it('accepts at most 32 input sources in a call', async () => {
     const driver = createDriver(createHelper());
-    const sources = Array.from({length: 33}, (_, i) => ({type: 'pointer', id: `p${i}`, actions: []}));
+    const sources = Array.from({length: 33}, (_, i) => ({type: 'none', id: `n${i}`, actions: []}));
     await assert.rejects(
       async () => await driver.performActions(sources as ActionSequence[]),
       (e: Error) => e instanceof errors.InvalidArgumentError && /input sources/.test(e.message),

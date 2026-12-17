@@ -7,9 +7,15 @@ import type {PointerAction, PointerOrigin} from './types.js';
 /**
  * @param parameters - The `parameters` of a pointer source
  * @throws {errors.UnsupportedOperationError} If the pointer is a pen or a touch screen
- * @throws {errors.InvalidArgumentError} If the pointer type is unknown
+ * @throws {errors.InvalidArgumentError} If the parameters are not an object, or the pointer type is unknown
  */
 export function ensureMouse(parameters: unknown): void {
+  if (
+    parameters !== undefined &&
+    (typeof parameters !== 'object' || parameters === null || Array.isArray(parameters))
+  ) {
+    throw new errors.InvalidArgumentError(`The pointer parameters '${JSON.stringify(parameters)}' are not an object`);
+  }
   const pointerType = (parameters as {pointerType?: unknown} | undefined)?.pointerType;
   if (pointerType === undefined || pointerType === 'mouse') {
     return;
@@ -25,23 +31,27 @@ export function ensureMouse(parameters: unknown): void {
  * @param action - The action as the client sent it
  * @returns The action with the defaults filled in, or null if it is not a pointer action
  * @throws {errors.InvalidArgumentError} If a pointer action is malformed
+ * @throws {errors.UnsupportedOperationError} If a button is a valid number that the mouse does not have
  */
 export function validatePointerAction(type: string, action: Record<string, unknown>): PointerAction | null {
   switch (type) {
     case 'pointerDown':
     case 'pointerUp': {
       const {button} = action;
-      if (!Number.isInteger(button) || (button as number) < 0 || (button as number) > MAX_BUTTON) {
-        throw new errors.InvalidArgumentError(
-          `The button '${JSON.stringify(button)}' is not an integer from 0 to ${MAX_BUTTON}`,
+      if (!Number.isInteger(button) || (button as number) < 0) {
+        throw new errors.InvalidArgumentError(`The button '${JSON.stringify(button)}' is not an integer from 0`);
+      }
+      if ((button as number) > MAX_BUTTON) {
+        throw new errors.UnsupportedOperationError(
+          `The button ${String(button)} is not supported, only 0 to ${MAX_BUTTON}`,
         );
       }
       return {type, button: button as number};
     }
     case 'pointerMove': {
       const {x, y} = action;
-      if (!Number.isInteger(x) || !Number.isInteger(y)) {
-        throw new errors.InvalidArgumentError('A pointerMove needs whole numbers x and y');
+      if (!Number.isFinite(x) || !Number.isFinite(y)) {
+        throw new errors.InvalidArgumentError('A pointerMove needs numbers x and y');
       }
       return {
         type,

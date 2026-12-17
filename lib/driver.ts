@@ -32,7 +32,8 @@ import {findElOrEls} from './commands/find.js';
 import {getPageSource} from './commands/source.js';
 import {
   fullScreenWindow,
-  getElementCenter,
+  getElementCenterInWindow,
+  getElementWindowOrigin,
   getWindowOrigin,
   getWindowHandle,
   getWindowHandles,
@@ -256,6 +257,7 @@ Object.assign(LinuxDriver.prototype, {
   maximizeWindow,
   minimizeWindow,
   fullScreenWindow,
-  getElementCenter,
+  getElementCenterInWindow,
+  getElementWindowOrigin,
   getWindowOrigin,
 });
