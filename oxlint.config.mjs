@@ -13,7 +13,14 @@ export default defineConfig({
           {
             patterns: [
               {
-                group: ['**/atspi/*', '!**/atspi/index.js', '**/locators/*', '!**/locators/index.js'],
+                group: [
+                  '**/atspi/*',
+                  '!**/atspi/index.js',
+                  '**/locators/*',
+                  '!**/locators/index.js',
+                  '**/helper/*',
+                  '!**/helper/index.js',
+                ],
                 message: 'Import from the index of the domain, not from its internals',
               },
             ],

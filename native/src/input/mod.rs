@@ -73,22 +73,23 @@ struct KeyState {
 }
 
 impl KeyState {
+    /// Returns whether the key changed its state: a release of a key that is not held, and a repeated press, do
+    /// nothing, as W3C wants
     fn press(
         &mut self,
         backend: &mut dyn Backend,
         code: u32,
         down: bool,
-    ) -> Result<(), BackendError> {
-        // W3C: a release of a key that is not held does nothing, and a key is held once however often it is pressed
+    ) -> Result<bool, BackendError> {
         if self.held.contains(&code) == down {
-            return Ok(());
+            return Ok(false);
         }
         backend.key(code, down)?;
         self.held.retain(|&c| c != code);
         if down {
             self.held.push(code);
         }
-        Ok(())
+        Ok(true)
     }
 
     fn press_char(
@@ -96,13 +97,16 @@ impl KeyState {
         backend: &mut dyn Backend,
         c: char,
         down: bool,
-    ) -> Result<(), BackendError> {
+    ) -> Result<bool, BackendError> {
         let (code, shift) = keys::key_for_char(c).ok_or_else(|| {
             BackendError::Invalid(format!(
                 "cannot press {c:?}: only characters of the US keyboard layout are supported"
             ))
         })?;
         ensure_us_layout(backend)?;
+        if self.held.contains(&code) == down {
+            return Ok(false);
+        }
         if down {
             if shift && !self.held.contains(&keys::KEY_LEFTSHIFT) {
                 self.press(backend, keys::KEY_LEFTSHIFT, true)?;
@@ -115,7 +119,7 @@ impl KeyState {
             self.auto_shift.remove(index);
             self.press(backend, keys::KEY_LEFTSHIFT, false)?;
         }
-        Ok(())
+        Ok(true)
     }
 
     /// Releases every held key, the last pressed first; reports the first failure after trying all
@@ -219,7 +223,7 @@ impl Input {
                         Key::Code(code) => keys.press(backend, code, p.down),
                         Key::Char(c) => keys.press_char(backend, c, p.down),
                     }
-                    .map(|()| json!({}))
+                    .map(|changed| json!({ "changed": changed }))
                 })
             }
             "input.release" => {
@@ -232,7 +236,10 @@ impl Input {
             "input.type" => {
                 let p: TypeParams = parse(params)?;
                 let keys = keys_of(&p.text)?;
-                self.run(|backend, _| type_keys(backend, &keys).map(|()| json!({})))
+                self.run(|backend, state| {
+                    let shift_held = state.held.contains(&keys::KEY_LEFTSHIFT);
+                    type_keys(backend, &keys, shift_held).map(|()| json!({}))
+                })
             }
             other => Err(InputError::MethodNotFound(format!(
                 "method '{other}' is not implemented"
@@ -354,11 +361,16 @@ fn ensure_us_layout(backend: &dyn Backend) -> Result<(), BackendError> {
     }
 }
 
-fn type_keys(backend: &mut dyn Backend, keys: &[(u32, bool)]) -> Result<(), BackendError> {
+/// Types the keys; a Shift that the caller holds is left alone, so a text can follow a held modifier
+fn type_keys(
+    backend: &mut dyn Backend,
+    keys: &[(u32, bool)],
+    shift_held: bool,
+) -> Result<(), BackendError> {
     ensure_us_layout(backend)?;
     for &(code, shift) in keys {
         let mut down = Vec::new();
-        if let Err(e) = tap(backend, code, shift, &mut down) {
+        if let Err(e) = tap(backend, code, shift && !shift_held, &mut down) {
             // Do not leave Shift or the key held for the input that follows
             for held in down {
                 let _ = backend.key(held, false);
@@ -420,8 +432,23 @@ fn connect_to_compositor() -> Result<Box<dyn Backend>, String> {
 /// Waits until the socket has data; false if the time is up
 #[cfg(target_os = "linux")]
 fn wait_readable(fd: std::os::fd::BorrowedFd<'_>, timeout: Duration) -> Result<bool, String> {
-    use rustix::event::{poll, PollFd, PollFlags, Timespec};
-    let mut fds = [PollFd::new(&fd, PollFlags::IN)];
+    wait_for(fd, rustix::event::PollFlags::IN, timeout)
+}
+
+/// Waits until the socket accepts data; false if the time is up
+#[cfg(target_os = "linux")]
+fn wait_writable(fd: std::os::fd::BorrowedFd<'_>, timeout: Duration) -> Result<bool, String> {
+    wait_for(fd, rustix::event::PollFlags::OUT, timeout)
+}
+
+#[cfg(target_os = "linux")]
+fn wait_for(
+    fd: std::os::fd::BorrowedFd<'_>,
+    events: rustix::event::PollFlags,
+    timeout: Duration,
+) -> Result<bool, String> {
+    use rustix::event::{poll, PollFd, Timespec};
+    let mut fds = [PollFd::new(&fd, events)];
     let timeout = Timespec {
         tv_sec: timeout.as_secs() as _,
         tv_nsec: timeout.subsec_nanos() as _,
@@ -856,5 +883,50 @@ mod tests {
             .is_ok());
         assert!(input.call("input.release", &Value::Null).is_ok());
         assert_eq!(connects.get(), 1);
+    }
+
+    #[test]
+    fn types_with_the_shift_that_the_caller_holds() {
+        let (mut input, log) = input();
+        assert!(input
+            .call("input.key", &json!({"code": 42, "down": true}))
+            .is_ok());
+        assert!(input.call("input.type", &json!({"text": "aB"})).is_ok());
+        assert_eq!(
+            *log.borrow(),
+            [
+                "key 42 true",
+                "key 30 true",
+                "key 30 false",
+                "key 48 true",
+                "key 48 false"
+            ]
+        );
+    }
+
+    #[test]
+    fn reports_whether_a_key_changed() {
+        let (mut input, _) = input();
+        let changed = |input: &mut Input, params: Value| {
+            input.call("input.key", &params).ok().unwrap()["changed"]
+                .as_bool()
+                .unwrap()
+        };
+        assert!(changed(&mut input, json!({"char": "a", "down": true})));
+        assert!(!changed(&mut input, json!({"char": "a", "down": true})));
+        assert!(changed(&mut input, json!({"char": "a", "down": false})));
+        assert!(!changed(&mut input, json!({"code": 30, "down": false})));
+    }
+
+    #[test]
+    fn presses_no_shift_for_a_character_that_is_already_held() {
+        let (mut input, log) = input();
+        for params in [
+            json!({"char": "a", "down": true}),
+            json!({"char": "A", "down": true}),
+        ] {
+            assert!(input.call("input.key", &params).is_ok());
+        }
+        assert_eq!(*log.borrow(), ["key 30 true"]);
     }
 }

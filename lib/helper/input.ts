@@ -10,11 +10,13 @@ export interface HelperRequester {
 }
 
 const KEY_CTRL = 29;
-const KEY_A = 30;
 const KEY_BACKSPACE = 14;
 const KEY_END = 107;
 /** Characters per `input.type`: a long text must not exceed the request size or time limits of the helper */
 const TYPE_CHUNK_CHARS = 2000;
+
+/** A key of a chord: an evdev code, or a character that is checked against the layout */
+type KeyRef = {code: number} | {char: string};
 
 /** Keyboard input through the native helper. The helper's errors are reported as W3C driver errors */
 export class HelperInput {
@@ -25,48 +27,42 @@ export class HelperInput {
    *
    * @param value - A single character of the US layout, or a W3C special key such as `\uE007` (Enter)
    * @param down - Press when true, release when false
+   * @returns Whether the key changed its state: a key that is already pressed, or a release of one that is not,
+   *   does nothing
    * @throws {errors.InvalidArgumentError} If the key does not exist on the US layout
    * @throws {errors.UnsupportedOperationError} If the session offers no input injection
    */
-  async pressKey(value: string, down: boolean): Promise<void> {
+  async pressKey(value: string, down: boolean): Promise<boolean> {
     ensureKnownKey(value);
     if (value === NULL_KEY) {
-      return;
+      return false;
     }
     const code = getSpecialKeyCode(value);
-    await (code === undefined ? this.send('input.key', {char: value, down}) : this.send('input.key', {code, down}));
+    return await (code === undefined
+      ? this.send('input.key', {char: value, down})
+      : this.send('input.key', {code, down}));
   }
 
   /**
    * Types text as Send Keys does: runs of characters are typed, special keys are pressed, and a modifier stays
    * held until the NULL key or the end of the text. A special key that does not exist fails before anything is typed.
+   * A modifier that was already held, for example by a key action, is left held.
    *
    * @param text - The text, which may hold W3C special keys
    */
   async typeText(text: string): Promise<void> {
     Array.from(text).forEach(ensureKnownKey);
-    const heldCodes: number[] = [];
+    const pressedCodes: number[] = [];
     let run = '';
     const flush = async () => {
-      if (!run) {
-        return;
-      }
-      // Typing releases the Shift that it presses itself, so with a modifier held every key is pressed on its own
-      if (heldCodes.length > 0) {
-        for (const char of run) {
-          await this.pressKey(char, true);
-          await this.pressKey(char, false);
-        }
-      } else {
-        const chars = Array.from(run);
-        for (let start = 0; start < chars.length; start += TYPE_CHUNK_CHARS) {
-          await this.send('input.type', {text: chars.slice(start, start + TYPE_CHUNK_CHARS).join('')});
-        }
-      }
+      const chars = Array.from(run);
       run = '';
+      for (let start = 0; start < chars.length; start += TYPE_CHUNK_CHARS) {
+        await this.send('input.type', {text: chars.slice(start, start + TYPE_CHUNK_CHARS).join('')});
+      }
     };
-    const releaseHeld = async () => {
-      for (const code of heldCodes.splice(0).reverse()) {
+    const releasePressed = async () => {
+      for (const code of pressedCodes.splice(0).reverse()) {
         await this.send('input.key', {code, down: false});
       }
     };
@@ -75,14 +71,16 @@ export class HelperInput {
         const code = getSpecialKeyCode(char);
         if (char === NULL_KEY) {
           await flush();
-          await releaseHeld();
+          await releasePressed();
         } else if (code === undefined && !isSpecialKeyRange(char)) {
           run += char;
         } else {
           await flush();
-          await this.pressKey(char, true);
+          const changed = await this.pressKey(char, true);
           if (code !== undefined && isModifierCode(code)) {
-            heldCodes.push(code);
+            if (changed) {
+              pressedCodes.push(code);
+            }
           } else {
             await this.pressKey(char, false);
           }
@@ -90,7 +88,7 @@ export class HelperInput {
       }
       await flush();
     } finally {
-      await releaseHeld().catch(() => {});
+      await releasePressed().catch(() => {});
     }
   }
 
@@ -101,13 +99,14 @@ export class HelperInput {
    */
   async appendText(text: string): Promise<void> {
     Array.from(text).forEach(ensureKnownKey);
-    await this.pressChord(KEY_CTRL, KEY_END);
+    await this.pressChord({code: KEY_CTRL}, {code: KEY_END});
     await this.typeText(text);
   }
 
   /** Selects the content of the focused field and deletes it */
   async clearFocused(): Promise<void> {
-    await this.pressChord(KEY_CTRL, KEY_A);
+    // The letter goes through the layout check: on another layout the same key code is another letter
+    await this.pressChord({code: KEY_CTRL}, {char: 'a'});
     await this.send('input.key', {code: KEY_BACKSPACE, down: true});
     await this.send('input.key', {code: KEY_BACKSPACE, down: false});
   }
@@ -117,21 +116,23 @@ export class HelperInput {
     await this.send('input.release');
   }
 
-  private async pressChord(modifier: number, code: number): Promise<void> {
-    await this.send('input.key', {code: modifier, down: true});
+  private async pressChord(modifier: KeyRef, key: KeyRef): Promise<void> {
+    await this.send('input.key', {...modifier, down: true});
     try {
-      await this.send('input.key', {code, down: true});
-      await this.send('input.key', {code, down: false});
+      await this.send('input.key', {...key, down: true});
+      await this.send('input.key', {...key, down: false});
     } finally {
-      await this.send('input.key', {code: modifier, down: false});
+      await this.send('input.key', {...modifier, down: false});
     }
   }
 
-  private async send(method: string, params?: Record<string, unknown>): Promise<void> {
+  /** @returns Whether the helper changed the state of the key; true if it does not say */
+  private async send(method: string, params?: Record<string, unknown>): Promise<boolean> {
     try {
-      await this.helper.request(method, params);
+      const result = await this.helper.request<{changed?: boolean} | undefined>(method, params);
+      return result?.changed !== false;
     } catch (e) {
-      throw toDriverError(e);
+      throw convertToDriverError(e);
     }
   }
 }
@@ -140,7 +141,7 @@ export class HelperInput {
  * @param error - An error of a helper request
  * @returns The W3C driver error that stands for it; other errors are returned as they are
  */
-export function toDriverError(error: unknown): Error {
+export function convertToDriverError(error: unknown): Error {
   if (error instanceof HelperRequestError) {
     if (error.code === ERROR_UNAVAILABLE) {
       return new errors.UnsupportedOperationError(error.message);

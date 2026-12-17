@@ -107,3 +107,8 @@ export function ensureKnownKey(key: string): void {
     );
   }
 }
+
+/** @returns Whether the text holds a W3C special key, which has to be pressed and cannot be set as text */
+export function containsSpecialKeys(text: string): boolean {
+  return Array.from(text).some(isSpecialKeyRange);
+}

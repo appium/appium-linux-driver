@@ -6,6 +6,8 @@ import {PROTOCOL_VERSION} from '../../lib/helper/protocol.js';
 export class FakeHelper {
   readonly requests: string[] = [];
   running = true;
+  /** The keys that `input.key` holds, like the helper does */
+  private readonly held = new Set<string>();
   /** The protocol version that `version` reports */
   protocol = PROTOCOL_VERSION;
   /** Makes the requests wait for this long before they are answered */
@@ -23,6 +25,19 @@ export class FakeHelper {
     }
     if (this.failure) {
       throw this.failure;
+    }
+    if (method === 'input.release') {
+      this.held.clear();
+    }
+    if (method === 'input.key') {
+      const key = String(params.code ?? params.char);
+      const changed = this.held.has(key) !== params.down;
+      if (params.down) {
+        this.held.add(key);
+      } else {
+        this.held.delete(key);
+      }
+      return {changed} as T;
     }
     return {} as T;
   }

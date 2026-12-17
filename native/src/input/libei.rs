@@ -27,6 +27,8 @@ const CALL_TIMEOUT: Duration = Duration::from_secs(3);
 /// How long the compositor must be silent after the devices resume, and how many times that is awaited
 const SETTLE_QUIET: Duration = Duration::from_millis(100);
 const SETTLE_ROUNDS: u32 = 10;
+/// How long a stalled compositor may hold up the sending of input
+const FLUSH_TIMEOUT: Duration = Duration::from_secs(5);
 const CLIENT_NAME: &str = "appium-linux-helper";
 const MAX_KEYMAP_BYTES: usize = 1 << 20;
 
@@ -295,9 +297,25 @@ impl Libei {
             ei_device.stop_emulating(serial);
             tracked.emulating = false;
         }
-        self.ctx
-            .flush()
+        self.flush_with_backpressure()
             .map_err(|e| BackendError::Lost(format!("cannot send the input: {e}")))
+    }
+
+    /// Sends the buffered events; a full socket (a stalled compositor) is waited for, within a bound
+    fn flush_with_backpressure(&self) -> Result<(), String> {
+        let deadline = Instant::now() + FLUSH_TIMEOUT;
+        loop {
+            match self.ctx.flush() {
+                Ok(()) => return Ok(()),
+                Err(rustix::io::Errno::AGAIN) => {
+                    let left = deadline.saturating_duration_since(Instant::now());
+                    if !super::wait_writable(self.ctx.as_fd(), left)? {
+                        return Err("the compositor does not take the input".into());
+                    }
+                }
+                Err(e) => return Err(e.to_string()),
+            }
+        }
     }
 }
 

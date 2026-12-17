@@ -44,15 +44,21 @@ describe('keyboard input through the helper', () => {
     await new HelperInput(helper).typeText('\uE009a\uE000b\uE008c');
     assert.deepEqual(helper.requests, [
       'input.key 29 true',
-      'input.key a true',
-      'input.key a false',
+      'input.type a',
       'input.key 29 false',
       'input.type b',
       'input.key 42 true',
-      'input.key c true',
-      'input.key c false',
+      'input.type c',
       'input.key 42 false',
     ]);
+  });
+
+  it('leaves a modifier held that an earlier call pressed', async () => {
+    const helper = new FakeHelper();
+    const input = new HelperInput(helper);
+    await input.pressKey('\uE008', true);
+    await input.typeText('\uE008a');
+    assert.ok(!helper.requests.includes('input.key 42 false'));
   });
 
   it('reports a missing compositor channel as an unsupported operation', async () => {
@@ -203,7 +209,40 @@ describe('W3C actions', () => {
         await driver.performActions(buildKeyActions({type: 'keyDown', value: '\uE009'}, {type: 'keyDown', value: 'a'})),
       /gone/,
     );
-    assert.equal(helper.requests.at(-1), 'input.release');
+    assert.equal(helper.requests.at(-1), 'input.key 29 false');
+  });
+
+  it('releases only the keys of the failed run, not those that an earlier call holds', async () => {
+    const helper = new FakeHelper();
+    const driver = createDriver(helper);
+    await driver.performActions(buildKeyActions({type: 'keyDown', value: '\uE008'}));
+    await assert.rejects(
+      async () =>
+        await driver.performActions(buildKeyActions({type: 'keyDown', value: 'a'}, {type: 'keyDown', value: '\uE001'})),
+      /U\+E001/,
+    );
+    // The unknown key is found before anything runs, so nothing of the second call was pressed or released
+    assert.deepEqual(helper.requests, ['input.key 42 true']);
+  });
+
+  it('refuses pauses and sequences that would block the session', async () => {
+    const driver = createDriver(new FakeHelper());
+    await assert.rejects(
+      async () => await driver.performActions(buildKeyActions({type: 'pause', duration: 2_000_000_000})),
+      /not an integer from 0 to/,
+    );
+    await assert.rejects(
+      async () =>
+        await driver.performActions(
+          buildKeyActions(...Array.from({length: 3}, () => ({type: 'pause', duration: 250_000}))),
+        ),
+      /pauses add up/,
+    );
+    await assert.rejects(
+      async () =>
+        await driver.performActions(buildKeyActions(...Array.from({length: 10_001}, () => ({type: 'pause'})))),
+      /At most 10000 actions/,
+    );
   });
 
   it('releases the held keys, and only if the helper runs', async () => {
@@ -235,10 +274,11 @@ describe('typing instead of AT-SPI', () => {
     const helper = new FakeHelper();
     const driver = createDriver(helper);
     await driver.clear(driver.elements.register(createRef('/stubborn')));
+    // The letter is a character, so that another keyboard layout is refused instead of pressing another key
     assert.deepEqual(helper.requests, [
       'input.key 29 true',
-      'input.key 30 true',
-      'input.key 30 false',
+      'input.key a true',
+      'input.key a false',
       'input.key 29 false',
       'input.key 14 true',
       'input.key 14 false',
@@ -298,11 +338,11 @@ describe('the helper of a session', () => {
       return helpers.at(-1)!;
     });
     assert.equal(helpers.length, 0);
-    await (await manager.getInput()).pressKey('a', true);
-    await (await manager.getInput()).pressKey('a', false);
+    await manager.pressKey('a', true);
+    await manager.pressKey('a', false);
     assert.equal(helpers.length, 1);
     helpers[0].running = false;
-    await (await manager.getInput()).pressKey('b', true);
+    await manager.pressKey('b', true);
     assert.equal(helpers.length, 2);
     await manager.stop();
     assert.deepEqual(helpers[1].requests, ['input.key b true', 'input.release']);
@@ -312,16 +352,19 @@ describe('the helper of a session', () => {
   it('refuses a helper that speaks an older protocol', async () => {
     const old = new FakeHelper();
     old.protocol = 1;
-    await assert.rejects(async () => await createHelperManager(old).getInput(), /protocol 1.*update the helper/);
+    await assert.rejects(
+      async () => await createHelperManager(old).pressKey('a', true),
+      /protocol 1.*update the helper/,
+    );
     assert.equal(old.running, false);
   });
 
   it('does not wait for a helper that cannot release the keys when it stops', async () => {
     const helper = new FakeHelper();
+    const manager = createHelperManager(helper, 30);
+    await manager.pressKey('a', true);
     helper.delayMs = 5000;
     const started = Date.now();
-    const manager = createHelperManager(helper, 30);
-    await manager.getInput();
     await manager.stop();
     assert.ok(Date.now() - started < 1000);
     assert.equal(helper.running, false);

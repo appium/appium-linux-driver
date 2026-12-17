@@ -3,8 +3,7 @@ import {errors} from 'appium/driver.js';
 import {CoordType, isGoneError} from '../atspi/index.js';
 import type {Rect} from '../atspi/index.js';
 import type {LinuxDriver} from '../driver.js';
-import type {HelperInput} from '../helper/input.js';
-import {toDriverError} from '../helper/input.js';
+import {containsSpecialKeys} from '../helper/index.js';
 
 declare module '../driver.js' {
   interface LinuxDriver {
@@ -48,13 +47,13 @@ export async function click(this: LinuxDriver, elementId: string): Promise<void>
  *
  * @param text - The text to type, which may hold W3C special keys
  * @param elementId - The element to update
- * @throws {errors.NotImplementedError} If the element refuses AT-SPI text updates and the helper cannot type
+ * @throws {errors.UnsupportedOperationError} If the element refuses AT-SPI text updates and the helper cannot type
  */
 export async function setValue(this: LinuxDriver, text: string, elementId: string): Promise<void> {
   const {atspi} = this.requireApp();
   const ref = this.elements.resolve(elementId);
-  const typeAtEnd = async (input: HelperInput) => await input.appendText(text);
-  if (/[\uE000-\uE05F]/.test(text)) {
+  const typeAtEnd = async () => await this.helper.appendText(text);
+  if (containsSpecialKeys(text)) {
     await focusAndType(this, elementId, typeAtEnd);
     return;
   }
@@ -66,10 +65,10 @@ export async function setValue(this: LinuxDriver, text: string, elementId: strin
  * Empties an editable element, through the native helper if the element refuses AT-SPI text updates.
  *
  * @param elementId - The element to clear
- * @throws {errors.NotImplementedError} If the element refuses AT-SPI text updates and the helper cannot type
+ * @throws {errors.UnsupportedOperationError} If the element refuses AT-SPI text updates and the helper cannot type
  */
 export async function clear(this: LinuxDriver, elementId: string): Promise<void> {
-  await replaceText(this, elementId, '', async (input) => await input.clearFocused());
+  await replaceText(this, elementId, '', async () => await this.helper.clearFocused());
 }
 
 /**
@@ -150,7 +149,7 @@ async function replaceText(
   driver: LinuxDriver,
   elementId: string,
   text: string,
-  typeInstead: (input: HelperInput) => Promise<void>,
+  typeInstead: () => Promise<void>,
 ): Promise<void> {
   const {atspi} = driver.requireApp();
   const ref = driver.elements.resolve(elementId);
@@ -160,44 +159,35 @@ async function replaceText(
     return await atspi.setTextContents(ref, text).catch(rethrowIfGone(() => false));
   });
   if (!ok) {
-    await typeWithHelper(driver, focused, typeInstead);
+    await typeWithHelper(focused, typeInstead);
   }
 }
 
 /** Focuses the element and types without trying AT-SPI first */
-async function focusAndType(
-  driver: LinuxDriver,
-  elementId: string,
-  type: (input: HelperInput) => Promise<void>,
-): Promise<void> {
+async function focusAndType(driver: LinuxDriver, elementId: string, type: () => Promise<void>): Promise<void> {
   const {atspi} = driver.requireApp();
   const ref = driver.elements.resolve(elementId);
   const focused = await runGuarded(async () => await atspi.grabFocus(ref).catch(rethrowIfGone(() => false)));
-  await typeWithHelper(driver, focused, type);
+  await typeWithHelper(focused, type);
 }
 
 /** Types into the focused element; without the focus the keys would go to another window */
-async function typeWithHelper(
-  driver: LinuxDriver,
-  focused: boolean,
-  type: (input: HelperInput) => Promise<void>,
-): Promise<void> {
+async function typeWithHelper(focused: boolean, type: () => Promise<void>): Promise<void> {
   if (!focused) {
     throw new errors.ElementNotInteractableError(
       'The element refuses AT-SPI text updates and cannot take the keyboard focus, so typing would reach another element',
     );
   }
   try {
-    await type(await driver.helper.getInput());
+    await type();
   } catch (e) {
-    const error = toDriverError(e);
-    if (error instanceof errors.UnsupportedOperationError) {
-      throw new errors.NotImplementedError(
+    if (e instanceof errors.UnsupportedOperationError) {
+      throw new errors.UnsupportedOperationError(
         `The element refuses AT-SPI text updates (typical for Chromium/Electron) and the native helper cannot type ` +
-          `instead: ${error.message}`,
+          `instead: ${e.message}`,
       );
     }
-    throw error;
+    throw e;
   }
 }
 

@@ -82,38 +82,22 @@ describe('helper lookup', () => {
     assert.match(getPrebuiltHelperPath(), new RegExp(`prebuilds[\\\\/]${process.platform}-${process.arch}[\\\\/]`));
   });
 
-  it('prefers the explicit path over the environment variable', () => {
+  it('leaves the permissions of a user-supplied path alone', {skip: process.platform === 'win32'}, () => {
     const dir = mkdtempSync(path.join(os.tmpdir(), 'helper-'));
-    const explicit = path.join(dir, 'explicit');
-    const fromEnv = path.join(dir, 'env');
-    for (const file of [explicit, fromEnv]) {
-      writeFileSync(file, '#!/bin/sh\n');
-      chmodSync(file, 0o755);
-    }
+    const file = path.join(dir, 'helper');
+    writeFileSync(file, '#!/bin/sh\n');
+    chmodSync(file, 0o644);
     const previous = process.env.APPIUM_LINUX_HELPER;
-    process.env.APPIUM_LINUX_HELPER = fromEnv;
+    process.env.APPIUM_LINUX_HELPER = file;
     try {
-      assert.equal(resolveHelperPath(explicit), explicit);
-      assert.equal(resolveHelperPath(path.join(dir, 'missing')), fromEnv);
+      assert.equal(resolveHelperPath(), file);
+      assert.equal(statSync(file).mode & 0o111, 0);
     } finally {
       if (previous === undefined) {
         delete process.env.APPIUM_LINUX_HELPER;
       } else {
         process.env.APPIUM_LINUX_HELPER = previous;
       }
-      rmSync(dir, {recursive: true, force: true});
-    }
-  });
-
-  it('leaves the permissions of a user-supplied path alone', {skip: process.platform === 'win32'}, () => {
-    const dir = mkdtempSync(path.join(os.tmpdir(), 'helper-'));
-    const file = path.join(dir, 'helper');
-    writeFileSync(file, '#!/bin/sh\n');
-    chmodSync(file, 0o644);
-    try {
-      assert.equal(resolveHelperPath(file), file);
-      assert.equal(statSync(file).mode & 0o111, 0);
-    } finally {
       rmSync(dir, {recursive: true, force: true});
     }
   });

@@ -4,7 +4,7 @@ import path from 'node:path';
 import type {AppiumLogger, DoctorCheckResult, IDoctorCheck} from '@appium/types';
 import {console as cliConsole, doctor} from 'appium/support.js';
 
-import {HelperClient, resolveHelperPath} from '../helper/client.js';
+import {HelperClient, PROTOCOL_VERSION, resolveHelperPath} from '../helper/index.js';
 import {getModuleRoot} from '../utils/index.js';
 
 /** Checks that the native helper binary works */
@@ -22,6 +22,12 @@ export class OptionalHelperCheck implements IDoctorCheck {
     const client = HelperClient.start(helper, this.log);
     try {
       const info = await client.info();
+      if (!(info.protocol >= PROTOCOL_VERSION)) {
+        return doctor.nokOptional(
+          `The native helper ${info.version} at '${helper}' speaks protocol ${info.protocol}, ` +
+            `but the driver needs ${PROTOCOL_VERSION}. Update or rebuild it`,
+        );
+      }
       return doctor.okOptional(`The native helper ${info.version} (protocol ${info.protocol}) works at '${helper}'`);
     } catch (e) {
       return doctor.nokOptional(`The native helper at '${helper}' does not respond: ${(e as Error).message}`);

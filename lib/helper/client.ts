@@ -26,15 +26,13 @@ export function getPrebuiltHelperPath(platform: string = process.platform, arch:
 }
 
 /**
- * Looks the helper up: an explicit path, `APPIUM_LINUX_HELPER`, the release build of this package (the install
- * script or the doctor makes one when the prebuilt binary does not run), then the prebuilt binary of this platform.
+ * Looks the helper up: `APPIUM_LINUX_HELPER`, the release build of this package (the install script or the doctor
+ * makes one when the prebuilt binary does not run), then the prebuilt binary of this platform.
  *
- * @param explicit - A path to use before the other candidates
  * @returns The first existing candidate, or null if the helper is not installed
  */
-export function resolveHelperPath(explicit?: string): string | null {
+export function resolveHelperPath(): string | null {
   const candidates = [
-    explicit,
     process.env.APPIUM_LINUX_HELPER,
     path.join(getModuleRoot(), 'native', 'target', 'release', HELPER_BINARY),
     getPrebuiltHelperPath(),

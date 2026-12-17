@@ -2,7 +2,7 @@ import type {AppiumLogger} from '@appium/types';
 import {errors} from 'appium/driver.js';
 
 import {HelperClient, resolveHelperPath} from './client.js';
-import {HelperInput, toDriverError} from './input.js';
+import {HelperInput, convertToDriverError} from './input.js';
 import type {HelperRequester} from './input.js';
 import {PROTOCOL_VERSION} from './protocol.js';
 import type {HelperInfo} from './protocol.js';
@@ -42,28 +42,32 @@ export class HelperManager {
     private readonly releaseTimeoutMs = RELEASE_TIMEOUT_MS,
   ) {}
 
-  /** @returns Whether a helper process is alive */
-  get isRunning(): boolean {
-    return this.current?.running === true;
+  /**
+   * Presses or releases one key of a W3C key action; see `HelperInput.pressKey`.
+   *
+   * @returns Whether the key changed its state
+   * @throws {errors.UnsupportedOperationError} If the helper is not installed, too old, or has no input channel
+   */
+  async pressKey(value: string, down: boolean): Promise<boolean> {
+    return await (await this.acquireInput()).pressKey(value, down);
   }
 
   /**
-   * Keyboard input through the helper.
+   * Types text at the end of the focused field, see `HelperInput.appendText`.
    *
-   * @throws {errors.UnsupportedOperationError} If the helper is not installed or too old for the driver
+   * @throws {errors.UnsupportedOperationError} If the helper is not installed, too old, or has no input channel
    */
-  async getInput(): Promise<HelperInput> {
-    if (!this.current?.running) {
-      const started = this.launch();
-      try {
-        await ensureCompatible(started);
-      } catch (e) {
-        await started.stop().catch(() => {});
-        throw toDriverError(e);
-      }
-      this.current = started;
-    }
-    return new HelperInput(this.current);
+  async appendText(text: string): Promise<void> {
+    await (await this.acquireInput()).appendText(text);
+  }
+
+  /**
+   * Selects the content of the focused field and deletes it.
+   *
+   * @throws {errors.UnsupportedOperationError} If the helper is not installed, too old, or has no input channel
+   */
+  async clearFocused(): Promise<void> {
+    await (await this.acquireInput()).clearFocused();
   }
 
   /** Releases the keys that key actions hold; does nothing if the helper is not running */
@@ -94,6 +98,20 @@ export class HelperManager {
       clearTimeout(timer);
     }
     await helper.stop();
+  }
+
+  private async acquireInput(): Promise<HelperInput> {
+    if (!this.current?.running) {
+      const started = this.launch();
+      try {
+        await ensureCompatible(started);
+      } catch (e) {
+        await started.stop().catch(() => {});
+        throw convertToDriverError(e);
+      }
+      this.current = started;
+    }
+    return new HelperInput(this.current);
   }
 }
 
