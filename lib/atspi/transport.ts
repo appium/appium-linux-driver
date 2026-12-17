@@ -1,6 +1,6 @@
-import {existsSync} from 'node:fs';
 import path from 'node:path';
 
+import {fs} from 'appium/support.js';
 import dbus from 'dbus-native';
 import type {MessageBus} from 'dbus-native';
 
@@ -68,12 +68,12 @@ export interface AtspiConnection {
 }
 
 /** The session bus address: the environment, else the standard per-user socket that systemd creates */
-function sessionBusAddress(): string | null {
+async function sessionBusAddress(): Promise<string | null> {
   if (process.env.DBUS_SESSION_BUS_ADDRESS) {
     return process.env.DBUS_SESSION_BUS_ADDRESS;
   }
   const socket = process.env.XDG_RUNTIME_DIR ? path.join(process.env.XDG_RUNTIME_DIR, 'bus') : null;
-  return socket && existsSync(socket) ? `unix:path=${socket}` : null;
+  return socket && (await fs.exists(socket)) ? `unix:path=${socket}` : null;
 }
 
 /**
@@ -83,7 +83,7 @@ function sessionBusAddress(): string | null {
  * @throws {Error} If there is no session bus or at-spi2-core is not running
  */
 export async function connectAtspi(timeoutMs?: number): Promise<AtspiConnection> {
-  const busAddress = sessionBusAddress();
+  const busAddress = await sessionBusAddress();
   if (!busAddress) {
     throw new Error(
       'DBUS_SESSION_BUS_ADDRESS is not set and there is no $XDG_RUNTIME_DIR/bus. Start Appium inside the desktop ' +
