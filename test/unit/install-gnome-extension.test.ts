@@ -46,7 +46,8 @@ describe('install-gnome-extension and uninstall-gnome-extension scripts', () => 
   });
 
   it('refuses an unknown option and an option without a value', () => {
-    assert.match(run('--nope').stderr, /unknown option --nope/);
-    assert.match(run('--dir').stderr, /--dir needs a value/);
+    assert.match(run('--nope').stderr, /Unknown option '--nope'/);
+    assert.match(run('--dir').stderr, /Option '--dir <value>' argument missing/);
+    assert.match(run('stray').stderr, /Unexpected argument 'stray'/);
   });
 });

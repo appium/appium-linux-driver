@@ -49,7 +49,7 @@ describe('configure-gnome-session script', {skip: process.platform === 'win32'},
   });
 
   it('refuses an unknown option, and says when gsettings is missing', () => {
-    assert.match(run('--nope').stderr, /unknown option --nope/);
+    assert.match(run('--nope').stderr, /Unknown option '--nope'/);
     const result = spawnSync(process.execPath, [SCRIPT], {encoding: 'utf8', env: {PATH: ''}});
     assert.notEqual(result.status, 0);
     assert.match(result.stderr, /gsettings is not available/);

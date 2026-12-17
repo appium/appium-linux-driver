@@ -6,6 +6,7 @@ import {cpSync, mkdirSync, readFileSync, rmSync} from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
+import {parseArgs} from 'node:util';
 
 const source = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'native', 'shell-extension');
 const {uuid} = JSON.parse(readFileSync(path.join(source, 'metadata.json'), 'utf8'));
@@ -15,21 +16,21 @@ function log(message) {
 }
 
 function fail(message) {
-  process.stderr.write(`install-gnome-extension: ${message}\n`);
+  process.stderr.write(`gnome-extension: ${message}\n`);
   process.exit(1);
 }
 
-/** @returns The value of the option that follows the flag, or undefined */
-function readOption(args, flag) {
-  const index = args.indexOf(flag);
-  if (index < 0) {
-    return undefined;
+/** @returns The options of the script; the script fails on one that it does not know, or one that lacks its value */
+function parseOptions(args) {
+  try {
+    return parseArgs({
+      args,
+      options: {'files-only': {type: 'boolean'}, dir: {type: 'string'}},
+      allowPositionals: false,
+    }).values;
+  } catch (e) {
+    return fail(e.message);
   }
-  const value = args[index + 1];
-  if (!value || value.startsWith('--')) {
-    fail(`${flag} needs a value`);
-  }
-  return value;
 }
 
 /** Changes the list of enabled extensions of GNOME Shell; that is what `gnome-extensions enable` does too, but it needs a shell that already knows the extension */
@@ -56,18 +57,12 @@ function setEnabled(enable) {
  * @param args - The options of the script: `--files-only` and `--dir <extensions directory>`
  */
 export function run(mode, args) {
-  const known = new Set(['--files-only', '--dir']);
-  const dirOption = readOption(args, '--dir');
-  for (const arg of args.filter((a) => a.startsWith('--'))) {
-    if (!known.has(arg)) {
-      fail(`unknown option ${arg}`);
-    }
-  }
+  const options = parseOptions(args);
   const root =
-    dirOption ??
+    options.dir ??
     path.join(process.env.XDG_DATA_HOME || path.join(os.homedir(), '.local', 'share'), 'gnome-shell', 'extensions');
   const target = path.join(root, uuid);
-  const filesOnly = args.includes('--files-only');
+  const filesOnly = options['files-only'] ?? false;
 
   if (mode === 'uninstall') {
     rmSync(target, {recursive: true, force: true});

@@ -4,6 +4,7 @@
 // follows, and a window that is still animating is hit at the wrong place. `--restore` gives the settings back
 // their defaults. The settings are those of the user, so run it in the session that is meant for automation.
 import {spawnSync} from 'node:child_process';
+import {parseArgs} from 'node:util';
 
 const SCHEMA = 'org.gnome.desktop.interface';
 const SETTINGS = {'enable-hot-corners': 'false', 'enable-animations': 'false'};
@@ -25,13 +26,12 @@ function gsettings(...args) {
 }
 
 function main() {
-  const args = process.argv.slice(2);
-  for (const arg of args) {
-    if (arg !== '--restore') {
-      fail(`unknown option ${arg}`);
-    }
+  let restore;
+  try {
+    ({restore} = parseArgs({options: {restore: {type: 'boolean'}}, allowPositionals: false}).values);
+  } catch (e) {
+    fail(e.message);
   }
-  const restore = args.includes('--restore');
   for (const [key, value] of Object.entries(SETTINGS)) {
     if (restore) {
       gsettings('reset', SCHEMA, key);
