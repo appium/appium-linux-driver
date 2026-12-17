@@ -152,7 +152,7 @@ export class LinuxDriver
    */
   getInput(): HelperInput {
     if (!this.helper?.running) {
-      const path = resolveHelperPath((this.cliArgs as {helperPath?: string}).helperPath);
+      const path = resolveHelperPath();
       if (!path) {
         throw new errors.UnsupportedOperationError(
           'The native helper is not installed, which input without AT-SPI needs. Build it with `appium driver doctor linux`',
