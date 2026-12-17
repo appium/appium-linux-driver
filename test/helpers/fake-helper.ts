@@ -1,6 +1,7 @@
-import type {HelperRequestError} from '../../lib/helper/client.js';
+import {HelperRequestError} from '../../lib/helper/client.js';
 import {HelperManager} from '../../lib/helper/manager.js';
-import {PROTOCOL_VERSION} from '../../lib/helper/protocol.js';
+import {ERROR_NOT_FOUND, PROTOCOL_VERSION} from '../../lib/helper/protocol.js';
+import type {CompositorWindow} from '../../lib/helper/windows.js';
 
 /** Answers like the helper and records the requests; the `version` request is answered but not recorded */
 export class FakeHelper {
@@ -12,6 +13,8 @@ export class FakeHelper {
   protocol = PROTOCOL_VERSION;
   /** Makes the requests wait for this long before they are answered */
   delayMs = 0;
+  /** The windows that `window.list` returns and `window.update` changes, as the compositor would */
+  windows: CompositorWindow[] = [];
 
   constructor(private readonly failure?: HelperRequestError) {}
 
@@ -25,6 +28,26 @@ export class FakeHelper {
     }
     if (this.failure) {
       throw this.failure;
+    }
+    if (method === 'window.list') {
+      return {windows: this.windows.filter((w) => w.pid === params.pid)} as T;
+    }
+    if (method === 'window.update') {
+      const window = this.windows.find((w) => w.id === params.id);
+      if (!window) {
+        throw new HelperRequestError('The window is gone', ERROR_NOT_FOUND);
+      }
+      for (const key of ['x', 'y', 'width', 'height'] as const) {
+        if (typeof params[key] === 'number') {
+          window.frame[key] = window.client[key] = params[key];
+        }
+      }
+      for (const key of ['maximized', 'minimized', 'fullscreen'] as const) {
+        if (typeof params[key] === 'boolean') {
+          window[key] = params[key];
+        }
+      }
+      return {window} as T;
     }
     if (method === 'input.release') {
       this.held.clear();

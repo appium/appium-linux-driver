@@ -30,7 +30,16 @@ import {
 import {execute} from './commands/execute.js';
 import {findElOrEls} from './commands/find.js';
 import {getPageSource} from './commands/source.js';
-import {getWindowHandle, getWindowHandles, getWindowRect, setWindow} from './commands/window.js';
+import {
+  fullScreenWindow,
+  getWindowHandle,
+  getWindowHandles,
+  getWindowRect,
+  maximizeWindow,
+  minimizeWindow,
+  setWindow,
+  setWindowRect,
+} from './commands/window.js';
 import {DEFAULT_LAUNCH_TIMEOUT_MS, LINUX_CONSTRAINTS} from './constraints.js';
 import type {LinuxConstraints} from './constraints.js';
 import {ElementRegistry} from './element-registry.js';
@@ -116,14 +125,14 @@ export class LinuxDriver
   /**
    * Narrows the nullable session state for the commands.
    *
-   * @returns The AT-SPI connection and the root accessible of the app
+   * @returns The AT-SPI connection, the root accessible of the app and the process that owns it (null if unknown)
    * @throws {errors.NoSuchDriverError} If there is no active session
    */
-  requireApp(): {atspi: AtspiSession; appRef: ObjectRef} {
+  requireApp(): {atspi: AtspiSession; appRef: ObjectRef; appPid: number | null} {
     if (!this.atspi || !this.appRef) {
       throw new errors.NoSuchDriverError('There is no active session');
     }
-    return {atspi: this.atspi, appRef: this.appRef};
+    return {atspi: this.atspi, appRef: this.appRef, appPid: this.appInfo?.pid ?? null};
   }
 
   /**
@@ -238,4 +247,8 @@ Object.assign(LinuxDriver.prototype, {
   getWindowHandles,
   getWindowRect,
   setWindow,
+  setWindowRect,
+  maximizeWindow,
+  minimizeWindow,
+  fullScreenWindow,
 });

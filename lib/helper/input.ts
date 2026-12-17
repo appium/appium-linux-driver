@@ -2,7 +2,7 @@ import {errors} from 'appium/driver.js';
 
 import {HelperRequestError} from './client.js';
 import {NULL_KEY, ensureKnownKey, getSpecialKeyCode, isModifierCode, isSpecialKeyRange} from './keys.js';
-import {ERROR_INVALID_PARAMS, ERROR_UNAVAILABLE} from './protocol.js';
+import {ERROR_INVALID_PARAMS, ERROR_NOT_FOUND, ERROR_UNAVAILABLE} from './protocol.js';
 
 /** The part of the helper client that the input needs; lets tests answer in its place */
 export interface HelperRequester {
@@ -148,6 +148,9 @@ export function convertToDriverError(error: unknown): Error {
     }
     if (error.code === ERROR_INVALID_PARAMS) {
       return new errors.InvalidArgumentError(error.message);
+    }
+    if (error.code === ERROR_NOT_FOUND) {
+      return new errors.NoSuchWindowError(error.message);
     }
   }
   return error as Error;

@@ -36,6 +36,7 @@ and are planned for Mutter (GNOME) first and KWin (KDE) second.
 | Element text, attributes, state, window-relative rect | :white_check_mark: |
 | Click through AT-SPI actions | :white_check_mark: |
 | Window handles, switching windows, window size | :white_check_mark: |
+| Window position, `setWindowRect`, maximize, minimize, full screen | :white_check_mark: on KDE, needs the native helper |
 | Pointer and keyboard input, W3C actions, typing into text fields | :construction: needs the native helper |
 | Screenshots, screen recording | :construction: needs the native helper |
 | Web view contexts (Electron through Chromedriver) | :construction: planned |
@@ -45,7 +46,9 @@ and are planned for Mutter (GNOME) first and KWin (KDE) second.
 
 - **No global coordinates on Wayland.** AT-SPI reports window-relative coordinates, so element rects are
   window-relative.
-- **Window position is X11-only.** `getWindowRect` always has the right size, but Wayland clients cannot learn
-  where their window is, so the position reads `0, 0` there.
+- **Window position and changes need KDE or X11.** Wayland clients cannot learn where their window is, and Mutter
+  gives them no way to ask. On KDE (KWin) the native helper reads and changes windows; on GNOME `getWindowRect`
+  has the right size, the position reads `0, 0`, and `setWindowRect`, `maximizeWindow`, `minimizeWindow` and
+  `fullscreenWindow` fail with `unsupported operation`.
 - **One application per session.** Pass `appium:appPath` to launch it, or `appium:processId` to attach.
 - **Applications must expose accessibility.** An element that has no accessible object cannot be found.

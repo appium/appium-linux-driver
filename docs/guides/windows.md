@@ -20,6 +20,28 @@ switch to it: call `getWindowHandles`, pick the new handle and `switchToWindow` 
 
 ## Window size and position
 
-`getWindowRect` always reports the size. The position is the screen position that the toolkit reports, which is
-only meaningful on X11. Wayland clients cannot learn where their window is, so it reads `0, 0` there. Element
-rects are relative to the window that contains them.
+Where the compositor lets another client read and move windows, the driver can too. That is **KDE (KWin)** today,
+through a script that the native helper runs in KWin. **GNOME's Mutter has no such interface**, so there only the
+reading falls back to the toolkit.
+
+| Command | KDE (KWin) | GNOME (Mutter), X11 |
+|--|--|--|
+| `getWindowRect` | The window with its decorations, at its position on the screen | The size that the toolkit reports; the position only on X11, else `0, 0` |
+| `setWindowRect` | Moves and resizes | `unsupported operation` |
+| `maximizeWindow`, `minimizeWindow`, `fullscreenWindow` | Done | `unsupported operation` |
+
+`setWindowRect` takes `x`, `y`, `width` and `height` each on its own; one that is `null` stays as it is. As the
+W3C spec asks, it first brings the window out of the maximized, full screen or minimized state, and the other
+commands leave the state that they conflict with. The result is the rect that the window has after the application
+followed, so a size below the application's minimum comes back larger than asked for. `maximizeWindow` after
+`minimizeWindow` brings the window back.
+
+The driver tells the window of the compositor from the others of the application by its title, and by its size when
+several windows have one title. If it cannot, `setWindowRect` and the state commands fail with
+`unsupported operation` and `getWindowRect` falls back to the toolkit.
+
+Element rects stay relative to the window that contains them.
+
+Window geometry needs the [native helper](../getting-started/index.md). A decoration that the compositor draws
+(server-side) is part of the window rect, but not of the area that the toolkit reports for the window, which is
+smaller by the title bar.

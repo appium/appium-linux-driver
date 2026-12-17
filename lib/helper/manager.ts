@@ -6,6 +6,8 @@ import {HelperInput, convertToDriverError} from './input.js';
 import type {HelperRequester} from './input.js';
 import {PROTOCOL_VERSION} from './protocol.js';
 import type {HelperInfo} from './protocol.js';
+import {HelperWindows} from './windows.js';
+import type {CompositorWindow, WindowChange} from './windows.js';
 
 /** A running helper, as the manager needs it */
 export interface HelperProcess extends HelperRequester {
@@ -49,7 +51,7 @@ export class HelperManager {
    * @throws {errors.UnsupportedOperationError} If the helper is not installed, too old, or has no input channel
    */
   async pressKey(value: string, down: boolean): Promise<boolean> {
-    return await (await this.acquireInput()).pressKey(value, down);
+    return await new HelperInput(await this.acquire()).pressKey(value, down);
   }
 
   /**
@@ -58,7 +60,7 @@ export class HelperManager {
    * @throws {errors.UnsupportedOperationError} If the helper is not installed, too old, or has no input channel
    */
   async appendText(text: string): Promise<void> {
-    await (await this.acquireInput()).appendText(text);
+    await new HelperInput(await this.acquire()).appendText(text);
   }
 
   /**
@@ -67,7 +69,26 @@ export class HelperManager {
    * @throws {errors.UnsupportedOperationError} If the helper is not installed, too old, or has no input channel
    */
   async clearFocused(): Promise<void> {
-    await (await this.acquireInput()).clearFocused();
+    await new HelperInput(await this.acquire()).clearFocused();
+  }
+
+  /**
+   * @param pid - The process that owns the windows
+   * @returns Its windows as the compositor sees them; see `HelperWindows.list`
+   * @throws {errors.UnsupportedOperationError} If the helper is not installed, or the session has no window channel
+   */
+  async listWindows(pid: number): Promise<CompositorWindow[]> {
+    return await new HelperWindows(await this.acquire()).list(pid);
+  }
+
+  /**
+   * Changes a window of the compositor; see `HelperWindows.update`.
+   *
+   * @throws {errors.UnsupportedOperationError} If the helper is not installed, or the session has no window channel
+   * @throws {errors.NoSuchWindowError} If the window is gone
+   */
+  async updateWindow(id: string, change: WindowChange): Promise<CompositorWindow> {
+    return await new HelperWindows(await this.acquire()).update(id, change);
   }
 
   /** Releases the keys that key actions hold; does nothing if the helper is not running */
@@ -100,7 +121,7 @@ export class HelperManager {
     await helper.stop();
   }
 
-  private async acquireInput(): Promise<HelperInput> {
+  private async acquire(): Promise<HelperProcess> {
     if (!this.current?.running) {
       const started = this.launch();
       try {
@@ -111,7 +132,7 @@ export class HelperManager {
       }
       this.current = started;
     }
-    return new HelperInput(this.current);
+    return this.current;
   }
 }
 

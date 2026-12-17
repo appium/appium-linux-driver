@@ -1,0 +1,175 @@
+import assert from 'node:assert/strict';
+import {describe, it} from 'node:test';
+
+import {errors} from 'appium/driver.js';
+
+import {AtspiSession} from '../../lib/atspi/session.js';
+import {LinuxDriver} from '../../lib/driver.js';
+import {HelperRequestError} from '../../lib/helper/client.js';
+import {HelperWindows, matchWindow} from '../../lib/helper/index.js';
+import type {CompositorWindow} from '../../lib/helper/index.js';
+import {ERROR_INVALID_PARAMS, ERROR_UNAVAILABLE} from '../../lib/helper/protocol.js';
+import {FakeHelper, createHelperManager, createIdleHelperManager} from '../helpers/fake-helper.js';
+import {FakeTransport, ROLE, createRef} from '../helpers/fake-transport.js';
+
+const PID = 4242;
+
+function buildWindow(id: string, title: string, overrides: Partial<CompositorWindow> = {}): CompositorWindow {
+  return {
+    id,
+    pid: PID,
+    title,
+    resourceClass: 'app',
+    desktopFile: 'app',
+    frame: {x: 100, y: 50, width: 400, height: 300},
+    client: {x: 100, y: 50, width: 400, height: 300},
+    popup: false,
+    minimized: false,
+    fullscreen: false,
+    maximized: false,
+    ...overrides,
+  };
+}
+
+function createDriver(helper: FakeHelper, names = ['Main']): LinuxDriver {
+  const nodes = [
+    {path: '/root', role: ROLE.application, children: names.map((_, i) => `/w${i}`)},
+    ...names.map((name, i) => ({path: `/w${i}`, role: ROLE.frame, name})),
+  ];
+  const fake = new FakeTransport(nodes);
+  const driver = new LinuxDriver({} as any);
+  driver.atspi = new AtspiSession(fake, fake);
+  driver.appRef = createRef('/root');
+  driver.opts = {} as any;
+  // The process of the application, which the compositor's windows are matched by
+  (driver as any).appInfo = {ref: createRef('/root'), name: 'app', pid: PID};
+  driver.helper = createHelperManager(helper);
+  // The test transport has no extents, so every window reports the same
+  driver.atspi.getExtents = async () => ({x: 0, y: 0, width: 400, height: 300});
+  return driver;
+}
+
+describe('window geometry', () => {
+  it('reports the frame that the compositor gives, with the screen position', async () => {
+    const helper = new FakeHelper();
+    helper.windows = [buildWindow('{1}', 'Main', {frame: {x: 7, y: 9, width: 410, height: 340}})];
+    assert.deepEqual(await createDriver(helper).getWindowRect(), {x: 7, y: 9, width: 410, height: 340});
+  });
+
+  it('falls back to what the toolkit reports when the session has no window channel', async () => {
+    const helper = new FakeHelper(new HelperRequestError('no channel', ERROR_UNAVAILABLE));
+    assert.deepEqual(await createDriver(helper).getWindowRect(), {x: 0, y: 0, width: 400, height: 300});
+  });
+
+  it('falls back when the compositor window cannot be told from the others', async () => {
+    const helper = new FakeHelper();
+    helper.windows = [
+      buildWindow('{1}', 'Main', {client: {x: 0, y: 0, width: 10, height: 10}}),
+      buildWindow('{2}', 'Main', {client: {x: 0, y: 0, width: 20, height: 20}}),
+    ];
+    assert.deepEqual(await createDriver(helper).getWindowRect(), {x: 0, y: 0, width: 400, height: 300});
+  });
+
+  it('moves and resizes after leaving the maximized, full screen and minimized states', async () => {
+    const helper = new FakeHelper();
+    helper.windows = [buildWindow('{1}', 'Main', {maximized: true, minimized: true})];
+    const rect = await createDriver(helper).setWindowRect(20, null, 640, null);
+    assert.deepEqual(rect, {x: 20, y: 50, width: 640, height: 300});
+    assert.deepEqual(helper.requests, ['window.list 4242', 'window.update {1} false false false 20 640']);
+    assert.equal(helper.windows[0].maximized, false);
+    assert.equal(helper.windows[0].minimized, false);
+  });
+
+  it('maximizes, minimizes and fills the screen', async () => {
+    const helper = new FakeHelper();
+    helper.windows = [buildWindow('{1}', 'Main', {minimized: true})];
+    const driver = createDriver(helper);
+    await driver.maximizeWindow();
+    assert.deepEqual(
+      [helper.windows[0].maximized, helper.windows[0].minimized, helper.windows[0].fullscreen],
+      [true, false, false],
+    );
+    await driver.fullScreenWindow();
+    assert.equal(helper.windows[0].fullscreen, true);
+    await driver.minimizeWindow();
+    assert.equal(helper.windows[0].minimized, true);
+  });
+
+  it('reports a session without a window channel as unsupported when it is asked to change a window', async () => {
+    const helper = new FakeHelper(new HelperRequestError('GNOME has none', ERROR_UNAVAILABLE));
+    const driver = createDriver(helper);
+    for (const change of [
+      () => driver.setWindowRect(1, 1, 300, 300),
+      () => driver.maximizeWindow(),
+      () => driver.minimizeWindow(),
+      () => driver.fullScreenWindow(),
+    ]) {
+      await assert.rejects(change, /GNOME has none/);
+    }
+  });
+
+  it('refuses values that are not whole numbers before it asks the compositor', async () => {
+    const driver = createDriver(new FakeHelper());
+    driver.helper = createIdleHelperManager();
+    await assert.rejects(async () => await driver.setWindowRect(1.5, null, null, null), /'x' must be a whole number/);
+    await assert.rejects(
+      async () => await driver.setWindowRect(null, null, NaN, null),
+      /'width' must be a whole number/,
+    );
+  });
+
+  it('reports a window that closed in between as gone', async () => {
+    const helper = new FakeHelper();
+    helper.windows = [buildWindow('{1}', 'Main')];
+    const driver = createDriver(helper);
+    const gone = driver.helper.updateWindow('{2}', {minimized: true});
+    await assert.rejects(gone, /The window is gone/);
+  });
+
+  it('turns the errors of the helper into W3C errors', async () => {
+    const invalid = new HelperWindows({
+      request: async () => {
+        throw new HelperRequestError('width must be at least 1', ERROR_INVALID_PARAMS);
+      },
+    });
+    await assert.rejects(invalid.update('{1}', {width: 0}), {name: 'InvalidArgumentError'});
+  });
+});
+
+describe('matching the windows of the compositor', () => {
+  const main = buildWindow('{1}', 'Main');
+  const other = buildWindow('{2}', 'Other');
+  const popup = buildWindow('{3}', 'Main', {popup: true});
+
+  it('takes the window with the title and ignores transient ones', () => {
+    assert.deepEqual(matchWindow([popup, other, main], 'Main', null), {window: main});
+  });
+
+  it('takes the only window of the application when the title differs', () => {
+    assert.deepEqual(matchWindow([popup, main], 'Renamed', null), {window: main});
+  });
+
+  it('tells windows with one title apart by their size', () => {
+    const small = buildWindow('{4}', 'Doc', {client: {x: 0, y: 0, width: 100, height: 80}});
+    const large = buildWindow('{5}', 'Doc', {client: {x: 0, y: 0, width: 200, height: 160}});
+    assert.deepEqual(matchWindow([small, large], 'Doc', {width: 200, height: 160}), {window: large});
+    assert.ok('problem' in matchWindow([small, large], 'Doc', {width: 1, height: 1}));
+    assert.ok('problem' in matchWindow([small, large], 'Doc', null));
+  });
+
+  it('gives a reason when no title fits among several windows', () => {
+    const result = matchWindow([main, other], 'Gone', null);
+    assert.ok('problem' in result && /no window titled 'Gone'/.test(result.problem));
+  });
+});
+
+describe('the helper that is not installed', () => {
+  it('lets getWindowRect fall back, because the helper is optional', async () => {
+    const driver = createDriver(new FakeHelper());
+    driver.helper = createIdleHelperManager();
+    driver.helper.listWindows = async () => {
+      throw new errors.UnsupportedOperationError('The native helper is not installed');
+    };
+    assert.deepEqual(await driver.getWindowRect(), {x: 0, y: 0, width: 400, height: 300});
+  });
+});

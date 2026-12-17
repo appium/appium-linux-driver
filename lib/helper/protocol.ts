@@ -2,7 +2,7 @@
  * Newline-delimited JSON-RPC between the driver and the native helper (native/ in this repository).
  * One request or response per line on stdin/stdout; stderr carries the helper's logs.
  */
-export const PROTOCOL_VERSION = 2;
+export const PROTOCOL_VERSION = 3;
 
 /** A request from the driver to the helper */
 export interface HelperRequest {
@@ -32,6 +32,8 @@ export const ERROR_INVALID_PARAMS = -32602;
 export const ERROR_INTERNAL = -32603;
 /** Server error: the desktop session has no compositor channel for the request (e.g. no input injection) */
 export const ERROR_UNAVAILABLE = -32001;
+/** Server error: the object that the request names (a window) does not exist */
+export const ERROR_NOT_FOUND = -32002;
 
 /** Result of the `version` method */
 export interface HelperInfo {

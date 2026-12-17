@@ -1,0 +1,514 @@
+//! Window geometry: reads and changes the position, size and state of the windows through the compositor.
+//! Wayland gives clients no such API, so each compositor has its own channel: KWin scripting. Mutter has none.
+
+#[cfg(target_os = "linux")]
+mod kwin;
+
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::time::{Duration, Instant};
+
+/// How long a failed connection is not tried again
+const RETRY_AFTER: Duration = Duration::from_secs(5);
+
+/// A position and size in logical pixels of the compositor space
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Rect {
+    pub x: i32,
+    pub y: i32,
+    pub width: i32,
+    pub height: i32,
+}
+
+/// A top-level window as the compositor sees it
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Window {
+    /// Stable for the life of the window
+    pub id: String,
+    pub pid: i64,
+    pub title: String,
+    pub resource_class: String,
+    pub desktop_file: String,
+    /// The window with its decorations; what `window.update` sets
+    pub frame: Rect,
+    /// The content area, which has the origin that AT-SPI coordinates are relative to
+    pub client: Rect,
+    /// A menu, tooltip or other transient surface
+    pub popup: bool,
+    pub minimized: bool,
+    pub fullscreen: bool,
+    pub maximized: bool,
+}
+
+/// What `window.update` changes; a field that is `None` stays as it is
+#[derive(Deserialize, Serialize, Default, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Change {
+    pub id: String,
+    pub x: Option<i32>,
+    pub y: Option<i32>,
+    pub width: Option<i32>,
+    pub height: Option<i32>,
+    pub maximized: Option<bool>,
+    pub minimized: Option<bool>,
+    pub fullscreen: Option<bool>,
+}
+
+/// Why a `window.*` call failed
+pub enum WindowError {
+    /// The session has no window channel
+    Unavailable(String),
+    MethodNotFound(String),
+    InvalidParams(String),
+    /// The window does not exist (anymore)
+    NotFound(String),
+    Failed(String),
+}
+
+/// A compositor-specific window channel
+trait Backend {
+    fn name(&self) -> &'static str;
+    /// The windows, only those of the process when `pid` is given
+    fn list(&mut self, pid: Option<u32>) -> Result<Vec<Window>, WindowError>;
+    /// Applies the change and returns the window as it is afterwards
+    fn update(&mut self, change: &Change) -> Result<Window, WindowError>;
+}
+
+/// How `wait_until_applied` decides that a window has followed a change
+pub struct Settling {
+    /// The time between two reads
+    pub poll: Duration,
+    /// The time without a change after which a window that did change is taken as done
+    pub quiet: Duration,
+    /// The time after which a window that did not change at all is taken as done: the client refused the change
+    pub idle: Duration,
+}
+
+/// Whether the window shows everything that the change asks for
+fn is_applied(change: &Change, window: &Window) -> bool {
+    let frame = &window.frame;
+    change.x.is_none_or(|x| frame.x == x)
+        && change.y.is_none_or(|y| frame.y == y)
+        && change.width.is_none_or(|w| frame.width == w)
+        && change.height.is_none_or(|h| frame.height == h)
+        && change.maximized.is_none_or(|m| window.maximized == m)
+        && change.minimized.is_none_or(|m| window.minimized == m)
+        && change.fullscreen.is_none_or(|f| window.fullscreen == f)
+}
+
+/// Reads the window until it shows the change. Wayland clients follow a change some time after the compositor
+/// has taken it, and one may clamp it, so the wait also ends when the window stops changing, or never changes.
+fn wait_until_applied(
+    change: &Change,
+    first: Window,
+    settling: &Settling,
+    mut read: impl FnMut() -> Result<Window, WindowError>,
+) -> Result<Window, WindowError> {
+    let started = Instant::now();
+    let mut seen = first.clone();
+    let mut changed_at = None;
+    let mut current = first.clone();
+    while !is_applied(change, &current) {
+        let now = Instant::now();
+        let done = match changed_at {
+            Some(at) => now.duration_since(at) >= settling.quiet,
+            None => now.duration_since(started) >= settling.idle,
+        };
+        if done {
+            break;
+        }
+        std::thread::sleep(settling.poll);
+        current = read()?;
+        if current != seen {
+            seen = current.clone();
+            // Only a difference from the first read counts: it is what the change has caused so far
+            if current != first {
+                changed_at = Some(Instant::now());
+            }
+        }
+    }
+    Ok(current)
+}
+
+type Connector = Box<dyn Fn() -> Result<Box<dyn Backend>, String>>;
+
+/// Owns the backend, which is connected on first use and again after the connection is lost
+pub struct Windows {
+    backend: Option<Box<dyn Backend>>,
+    connect: Connector,
+    failure: Option<(Instant, String)>,
+    retry_after: Duration,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ListParams {
+    pid: Option<u32>,
+}
+
+impl Windows {
+    pub fn new() -> Self {
+        Self::with_connector(Box::new(connect_to_compositor), RETRY_AFTER)
+    }
+
+    fn with_connector(connect: Connector, retry_after: Duration) -> Self {
+        Self {
+            backend: None,
+            connect,
+            failure: None,
+            retry_after,
+        }
+    }
+
+    /// Runs a `window.*` method
+    pub fn call(&mut self, method: &str, params: &Value) -> Result<Value, WindowError> {
+        match method {
+            "window.list" => {
+                let p: ListParams = parse(params)?;
+                let backend = self.backend()?;
+                let windows = backend.list(p.pid)?;
+                Ok(json!({ "backend": backend.name(), "windows": windows }))
+            }
+            "window.update" => {
+                let change: Change = parse(params)?;
+                validate(&change)?;
+                let window = self.backend()?.update(&change)?;
+                Ok(json!({ "window": window }))
+            }
+            other => Err(WindowError::MethodNotFound(format!(
+                "method '{other}' is not implemented"
+            ))),
+        }
+    }
+
+    fn backend(&mut self) -> Result<&mut Box<dyn Backend>, WindowError> {
+        if self.backend.is_none() {
+            if let Some((at, message)) = &self.failure {
+                if at.elapsed() < self.retry_after {
+                    return Err(WindowError::Unavailable(message.clone()));
+                }
+            }
+            match (self.connect)() {
+                Ok(backend) => {
+                    self.failure = None;
+                    self.backend = Some(backend);
+                }
+                Err(message) => {
+                    self.failure = Some((Instant::now(), message.clone()));
+                    return Err(WindowError::Unavailable(message));
+                }
+            }
+        }
+        Ok(self.backend.as_mut().expect("connected above"))
+    }
+}
+
+/// Method names that `Windows::call` handles
+pub fn handles(method: &str) -> bool {
+    method.starts_with("window.")
+}
+
+fn validate(change: &Change) -> Result<(), WindowError> {
+    // The id goes into a script that runs in the compositor, so it must be a plain identifier
+    let plain = !change.id.is_empty()
+        && change.id.len() <= 64
+        && change
+            .id
+            .chars()
+            .all(|c| c.is_ascii_hexdigit() || matches!(c, '{' | '}' | '-'));
+    if !plain {
+        return Err(WindowError::InvalidParams(format!(
+            "'{}' is not a window id",
+            change.id
+        )));
+    }
+    for (name, size) in [("width", change.width), ("height", change.height)] {
+        if size.is_some_and(|s| s < 1) {
+            return Err(WindowError::InvalidParams(format!(
+                "{name} must be at least 1"
+            )));
+        }
+    }
+    let unchanged = change
+        == &Change {
+            id: change.id.clone(),
+            ..Change::default()
+        };
+    if unchanged {
+        return Err(WindowError::InvalidParams("nothing to change".into()));
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+fn connect_to_compositor() -> Result<Box<dyn Backend>, String> {
+    kwin::connect().map_err(|e| {
+        format!(
+            "no way to read or move windows was found. KDE (KWin): {e}. \
+             GNOME's Mutter has no window API for other clients"
+        )
+    })
+}
+
+#[cfg(not(target_os = "linux"))]
+fn connect_to_compositor() -> Result<Box<dyn Backend>, String> {
+    Err("window geometry needs a Linux desktop session".into())
+}
+
+fn parse<T: for<'de> Deserialize<'de>>(params: &Value) -> Result<T, WindowError> {
+    // A request without params arrives as null; treat it like an empty object
+    let value = if params.is_null() {
+        json!({})
+    } else {
+        params.clone()
+    };
+    serde_json::from_value(value).map_err(|e| WindowError::InvalidParams(e.to_string()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    type Log = Rc<RefCell<Vec<String>>>;
+
+    struct Recorder {
+        log: Log,
+    }
+
+    fn window(id: &str) -> Window {
+        let rect = Rect {
+            x: 10,
+            y: 20,
+            width: 300,
+            height: 200,
+        };
+        Window {
+            id: id.into(),
+            pid: 42,
+            title: "t".into(),
+            resource_class: "c".into(),
+            desktop_file: "d".into(),
+            frame: rect,
+            client: rect,
+            popup: false,
+            minimized: false,
+            fullscreen: false,
+            maximized: false,
+        }
+    }
+
+    impl Backend for Recorder {
+        fn name(&self) -> &'static str {
+            "recorder"
+        }
+        fn list(&mut self, pid: Option<u32>) -> Result<Vec<Window>, WindowError> {
+            self.log.borrow_mut().push(format!("list {pid:?}"));
+            Ok(vec![window("{a}")])
+        }
+        fn update(&mut self, change: &Change) -> Result<Window, WindowError> {
+            self.log.borrow_mut().push(format!("update {change:?}"));
+            Ok(window(&change.id))
+        }
+    }
+
+    fn windows(log: &Log) -> Windows {
+        let log = log.clone();
+        Windows::with_connector(
+            Box::new(move || Ok(Box::new(Recorder { log: log.clone() }) as Box<dyn Backend>)),
+            Duration::ZERO,
+        )
+    }
+
+    fn code(result: Result<Value, WindowError>) -> &'static str {
+        match result {
+            Ok(_) => "ok",
+            Err(WindowError::Unavailable(_)) => "unavailable",
+            Err(WindowError::MethodNotFound(_)) => "not found",
+            Err(WindowError::InvalidParams(_)) => "invalid",
+            Err(WindowError::NotFound(_)) => "gone",
+            Err(WindowError::Failed(_)) => "failed",
+        }
+    }
+
+    #[test]
+    fn lists_the_windows_of_a_process() {
+        let log = Log::default();
+        let result = windows(&log)
+            .call("window.list", &json!({"pid": 42}))
+            .ok()
+            .unwrap();
+        assert_eq!(result["backend"], "recorder");
+        assert_eq!(result["windows"][0]["id"], "{a}");
+        assert_eq!(result["windows"][0]["frame"]["width"], 300);
+        assert_eq!(*log.borrow(), ["list Some(42)"]);
+    }
+
+    fn quick() -> Settling {
+        Settling {
+            poll: Duration::from_millis(1),
+            quiet: Duration::from_millis(15),
+            idle: Duration::from_millis(30),
+        }
+    }
+
+    fn wider(window: &Window, width: i32) -> Window {
+        let mut next = window.clone();
+        next.frame.width = width;
+        next
+    }
+
+    #[test]
+    fn waits_for_the_client_to_follow() {
+        let change = Change {
+            id: "{a}".into(),
+            width: Some(500),
+            ..Change::default()
+        };
+        let first = window("{a}");
+        let mut reads = 0;
+        let done = wait_until_applied(&change, first.clone(), &quick(), || {
+            reads += 1;
+            Ok(wider(&first, if reads < 3 { 300 } else { 500 }))
+        })
+        .ok()
+        .unwrap();
+        assert_eq!(done.frame.width, 500);
+        assert_eq!(reads, 3);
+    }
+
+    #[test]
+    fn returns_at_once_when_the_change_is_already_shown() {
+        let change = Change {
+            id: "{a}".into(),
+            minimized: Some(false),
+            ..Change::default()
+        };
+        let done = wait_until_applied(&change, window("{a}"), &quick(), || {
+            panic!("no read is needed")
+        });
+        assert!(done.is_ok());
+    }
+
+    #[test]
+    fn stops_when_the_client_clamps_the_change() {
+        let change = Change {
+            id: "{a}".into(),
+            width: Some(10),
+            ..Change::default()
+        };
+        let first = window("{a}");
+        // The client settles on a width that is not the one asked for
+        let done = wait_until_applied(&change, first.clone(), &quick(), || Ok(wider(&first, 120)))
+            .ok()
+            .unwrap();
+        assert_eq!(done.frame.width, 120);
+    }
+
+    #[test]
+    fn stops_when_the_client_ignores_the_change() {
+        let change = Change {
+            id: "{a}".into(),
+            width: Some(10),
+            ..Change::default()
+        };
+        let first = window("{a}");
+        let started = Instant::now();
+        let done = wait_until_applied(&change, first.clone(), &quick(), || Ok(first.clone()))
+            .ok()
+            .unwrap();
+        assert_eq!(done, first);
+        assert!(started.elapsed() < Duration::from_secs(1));
+    }
+
+    #[test]
+    fn passes_on_a_failed_read() {
+        let change = Change {
+            id: "{a}".into(),
+            width: Some(10),
+            ..Change::default()
+        };
+        let done = wait_until_applied(&change, window("{a}"), &quick(), || {
+            Err(WindowError::NotFound("gone".into()))
+        });
+        assert!(matches!(done, Err(WindowError::NotFound(_))));
+    }
+
+    #[test]
+    fn lists_without_params() {
+        let log = Log::default();
+        assert_eq!(code(windows(&log).call("window.list", &Value::Null)), "ok");
+        assert_eq!(*log.borrow(), ["list None"]);
+    }
+
+    #[test]
+    fn updates_only_the_given_fields() {
+        let log = Log::default();
+        let params = json!({"id": "{1b-2}", "width": 400, "fullscreen": false});
+        assert_eq!(code(windows(&log).call("window.update", &params)), "ok");
+        assert!(log.borrow()[0].contains("width: Some(400)"));
+        assert!(log.borrow()[0].contains("x: None"));
+    }
+
+    #[test]
+    fn refuses_bad_updates_before_connecting() {
+        let log = Log::default();
+        let mut w = windows(&log);
+        for params in [
+            json!({"id": "x'); evil(); ('"}),
+            json!({"id": ""}),
+            json!({"id": "{1}"}),
+            json!({"id": "{1}", "width": 0}),
+            json!({"id": "{1}", "height": -5}),
+            json!({"id": "{1}", "width": "wide"}),
+            json!({"id": "{1}", "bogus": 1}),
+            json!({"x": 1}),
+        ] {
+            assert_eq!(
+                code(w.call("window.update", &params)),
+                "invalid",
+                "{params}"
+            );
+        }
+        assert!(log.borrow().is_empty());
+    }
+
+    #[test]
+    fn reports_an_unknown_method() {
+        let log = Log::default();
+        assert_eq!(
+            code(windows(&log).call("window.nope", &Value::Null)),
+            "not found"
+        );
+    }
+
+    #[test]
+    fn reports_no_channel_and_retries_after_the_pause() {
+        let mut w = Windows::with_connector(Box::new(|| Err("no KWin".into())), Duration::ZERO);
+        for _ in 0..2 {
+            assert!(matches!(
+                w.call("window.list", &Value::Null),
+                Err(WindowError::Unavailable(m)) if m == "no KWin"
+            ));
+        }
+    }
+
+    #[test]
+    fn keeps_a_failed_connection_for_the_pause() {
+        let tries = Rc::new(RefCell::new(0));
+        let counter = tries.clone();
+        let mut w = Windows::with_connector(
+            Box::new(move || {
+                *counter.borrow_mut() += 1;
+                Err("no KWin".into())
+            }),
+            Duration::from_secs(60),
+        );
+        for _ in 0..3 {
+            let _ = w.call("window.list", &Value::Null);
+        }
+        assert_eq!(*tries.borrow(), 1);
+    }
+}
