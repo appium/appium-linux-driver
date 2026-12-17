@@ -57,7 +57,8 @@ jobs:
       run: |
         reply="$(echo '{"id":1,"method":"version"}' | "prebuilds/${{ matrix.artifact }}/appium-linux-helper" | head -1)"
         echo "$reply"
-        echo "$reply" | grep -q '"protocol":1'
+        protocol="$(grep -o 'PROTOCOL_VERSION: u32 = [0-9]*' native/src/main.rs | grep -o '[0-9]*$')"
+        echo "$reply" | grep -q "\"protocol\":$protocol"
 
     - name: Upload the prebuild
       if: ${{ inputs.upload-artifacts }}
