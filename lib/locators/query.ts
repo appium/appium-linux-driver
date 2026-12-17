@@ -38,7 +38,7 @@ export function buildLazyQuery(strategy: string, selector: string): LazyQuery | 
     case 'name':
       return buildPredicateQuery(`name == ${literal}`);
     case 'class name':
-      return {steps: [{deep: true, role: selector, predicate: null, index: null}], includesRoot: true};
+      return {steps: [{axis: 'descendant', role: selector, predicate: null, index: null}], includesRoot: true};
     case '-linux predicate string':
       return buildPredicateQuery(selector);
     case '-linux class chain':
@@ -49,7 +49,10 @@ export function buildLazyQuery(strategy: string, selector: string): LazyQuery | 
 }
 
 function buildPredicateQuery(predicate: string): LazyQuery {
-  return {steps: [{deep: true, role: null, predicate: parsePredicate(predicate), index: null}], includesRoot: true};
+  return {
+    steps: [{axis: 'descendant', role: null, predicate: parsePredicate(predicate), index: null}],
+    includesRoot: true,
+  };
 }
 
 function quotePredicateLiteral(value: string): string {

@@ -89,11 +89,11 @@ describe('parseClassChain', () => {
   it('parses steps, wildcards and the deep marker', () => {
     const steps = parseClassChain('**/frame/*/button');
     assert.deepEqual(
-      steps.map((s) => [s.deep, s.role]),
+      steps.map((s) => [s.axis, s.role]),
       [
-        [true, 'frame'],
-        [false, null],
-        [false, 'button'],
+        ['descendant', 'frame'],
+        ['child', null],
+        ['child', 'button'],
       ],
     );
   });
@@ -103,6 +103,22 @@ describe('parseClassChain', () => {
     assert.equal(step.index, -1);
     assert.ok(step.predicate?.test(reader({name: 'a]b/c', enabled: true})));
     assert.ok(!step.predicate?.test(reader({name: 'a]b/c', enabled: false})));
+  });
+
+  it('parses axis indicators and `..`', () => {
+    const steps = parseClassChain('button/../^panel[1]/>*/<label/~*');
+    assert.deepEqual(
+      steps.map((s) => [s.axis, s.role]),
+      [
+        ['child', 'button'],
+        ['parent', null],
+        ['ancestor', 'panel'],
+        ['following-sibling', null],
+        ['preceding-sibling', 'label'],
+        ['sibling', null],
+      ],
+    );
+    assert.ok(parseClassChain('..[`name == "a"`]')[0].predicate);
   });
 
   it('keeps role names with spaces', () => {
@@ -122,6 +138,11 @@ describe('parseClassChain', () => {
       'a[`name == "x"]',
       'a[x]',
       '**/**/a',
+      '^',
+      '**/^a',
+      '**/..',
+      '..[1]',
+      '..a',
     ]) {
       assert.throws(() => parseClassChain(text), /class chain/, text);
     }

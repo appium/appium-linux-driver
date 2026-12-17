@@ -1,5 +1,5 @@
 import {matchesRoleName} from '../locators/index.js';
-import type {LazyQuery, PropertyReader, QueryStep} from '../locators/index.js';
+import type {LazyQuery, PropertyReader, QueryStep, StepAxis} from '../locators/index.js';
 import {getRoleName} from './roles.js';
 import {getRefKey} from './transport.js';
 import type {AtspiTransport, ObjectRef} from './transport.js';
@@ -52,6 +52,8 @@ interface Candidate {
   ref: ObjectRef;
   /** Child indexes from the root; their order is the document order */
   path: number[];
+  /** The node that it was reached from, null for the root; what the upward axes follow */
+  parent: Candidate | null;
 }
 
 class TreeSearch {
@@ -75,19 +77,15 @@ class TreeSearch {
 
   async run(): Promise<ObjectRef[]> {
     const {steps} = this.query;
-    let contexts: Candidate[] = [{ref: this.scope.root, path: []}];
+    let contexts: Candidate[] = [{ref: this.scope.root, path: [], parent: null}];
     for (const [n, step] of steps.entries()) {
       const isFirst = n === 0;
       this.stopEarly = this.options.limit === 1 && n === steps.length - 1 && step.index === null;
       const found = await Promise.all(
-        contexts.map(async (context) => {
-          const matches = step.deep
-            ? await this.matchDescendants(context, step, isFirst && this.query.includesRoot)
-            : await this.matchChildren(context, step);
-          return applyIndex(matches, step.index);
-        }),
+        contexts.map(async (context) => await this.matchAxis(context, step, isFirst && this.query.includesRoot)),
       );
-      contexts = mergeCandidates(found.flat());
+      // The position counts among all matches of the step, in the order of its axis
+      contexts = mergeCandidates(applyIndex(pool(found.flat(), step.axis), step.index));
       if (contexts.length === 0) {
         break;
       }
@@ -95,18 +93,54 @@ class TreeSearch {
     return contexts.slice(0, this.options.limit).map((c) => c.ref);
   }
 
-  private async matchChildren(context: Candidate, step: QueryStep): Promise<Candidate[]> {
-    const children = await this.getChildRefs(context);
+  /** @returns The nodes of the axis that match the step, in the order of the axis: nearest first when it runs backwards */
+  private async matchAxis(context: Candidate, step: QueryStep, includeContext: boolean): Promise<Candidate[]> {
+    switch (step.axis) {
+      case 'child':
+        return await this.filterCandidates(await this.listChildren(context), step);
+      case 'descendant':
+        return await this.matchDescendants(context, step, includeContext);
+      case 'parent':
+        return await this.filterCandidates(context.parent ? [context.parent] : [], step);
+      case 'ancestor': {
+        const ancestors: Candidate[] = [];
+        for (let a = context.parent; a; a = a.parent) {
+          ancestors.push(a);
+        }
+        return await this.filterCandidates(ancestors, step);
+      }
+      default: {
+        const siblings = context.parent ? await this.listChildren(context.parent) : [];
+        const position = context.path.at(-1) ?? 0;
+        const ahead = siblings.slice(position + 1);
+        const behind = siblings.slice(0, position);
+        const wanted =
+          step.axis === 'following-sibling'
+            ? ahead
+            : step.axis === 'preceding-sibling'
+              ? behind.reverse()
+              : [...behind, ...ahead];
+        return await this.filterCandidates(wanted, step);
+      }
+    }
+  }
+
+  private async listChildren(node: Candidate): Promise<Candidate[]> {
+    const refs = await this.getChildRefs(node);
+    return refs.map((ref, i) => ({ref, path: [...node.path, i], parent: node}));
+  }
+
+  /** Keeps the candidates that match the step, in their order */
+  private async filterCandidates(candidates: Candidate[], step: QueryStep): Promise<Candidate[]> {
     const matches = await Promise.all(
-      children.map(async (ref, i) => {
-        const path = [...context.path, i];
-        if (this.isPruned(path)) {
+      candidates.map(async (candidate) => {
+        if (this.isPruned(candidate.path)) {
           return null;
         }
         try {
-          return (await this.isMatch(ref, step)) ? this.keep({ref, path}) : null;
+          return (await this.isMatch(candidate.ref, step)) ? this.keep(candidate) : null;
         } catch (e) {
-          this.options.onWarning?.(`Skipping ${getRefKey(ref)}: ${(e as Error).message}`);
+          this.options.onWarning?.(`Skipping ${getRefKey(candidate.ref)}: ${(e as Error).message}`);
           return null;
         }
       }),
@@ -133,7 +167,9 @@ class TreeSearch {
             return [node]; // its descendants come later in document order
           }
         }
-        const below = await Promise.all(childRefs.map((ref, i) => visit({ref, path: [...node.path, i]}, false)));
+        const below = await Promise.all(
+          childRefs.map((ref, i) => visit({ref, path: [...node.path, i], parent: node}, false)),
+        );
         return [...(matched ? [node] : []), ...below.flat()];
       } catch (e) {
         if (isContext) {
@@ -213,15 +249,27 @@ function applyIndex(matches: Candidate[], index: number | null): Candidate[] {
   return picked ? [picked] : [];
 }
 
-/** Puts the matches of several context nodes into document order, without duplicates */
+/**
+ * Combines the matches of the context nodes without duplicates: in document order, except on the axes that run
+ * backwards, where the matches stay in the order of the axis, one context node after the other
+ */
+function pool(candidates: Candidate[], axis: StepAxis): Candidate[] {
+  const unique = dedupe(candidates);
+  const runsBackwards = axis === 'parent' || axis === 'ancestor' || axis === 'preceding-sibling';
+  return runsBackwards ? unique : unique.toSorted((a, b) => comparePaths(a.path, b.path));
+}
+
+/** Puts matches into document order, without duplicates */
 function mergeCandidates(candidates: Candidate[]): Candidate[] {
+  return dedupe(candidates).toSorted((a, b) => comparePaths(a.path, b.path));
+}
+
+function dedupe(candidates: Candidate[]): Candidate[] {
   const seen = new Set<string>();
-  return candidates
-    .toSorted((a, b) => comparePaths(a.path, b.path))
-    .filter((c) => {
-      const key = getRefKey(c.ref);
-      return !seen.has(key) && seen.add(key);
-    });
+  return candidates.filter((c) => {
+    const key = getRefKey(c.ref);
+    return !seen.has(key) && seen.add(key);
+  });
 }
 
 /** @returns A negative number if `a` comes before `b` in document order; an ancestor comes before its descendants */

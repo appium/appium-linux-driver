@@ -1,21 +1,40 @@
 import {combinePredicates, parsePredicate} from './predicate.js';
 import type {Predicate} from './predicate.js';
 
-/** One step of a lazy search: which nodes below the nodes of the previous step it picks */
+/** Which nodes a step looks at, relative to each node that the previous step found */
+export type StepAxis =
+  | 'child'
+  | 'descendant'
+  | 'parent'
+  | 'ancestor'
+  | 'following-sibling'
+  | 'preceding-sibling'
+  | 'sibling';
+
+/** The axis indicators in front of a role name; the same as in the class chain of the Mac2 driver */
+const AXIS_INDICATORS: Readonly<Record<string, StepAxis>> = {
+  '^': 'ancestor',
+  '>': 'following-sibling',
+  '<': 'preceding-sibling',
+  '~': 'sibling',
+};
+
+/** One step of a lazy search: which nodes around the nodes of the previous step it picks */
 export interface QueryStep {
-  /** Any depth below the context node instead of its direct children */
-  deep: boolean;
+  axis: StepAxis;
   /** The role name as the user typed it, or null for any */
   role: string | null;
   predicate: Predicate | null;
-  /** 1-based position among the matches of one context node; negative counts from the end */
+  /** 1-based position among all matches of the step (not per context node); negative counts from the end */
   index: number | null;
 }
 
 /**
- * Parses a class chain such as `frame/panel[`name == "Main"`][2]/button`: steps separated by `/`, each a role name
- * or `*`, then predicates in backticks (see `parsePredicate`), then at most one 1-based index (`-1` is the last).
- * A `**` step before another one lets that step match at any depth, e.g. `**` + `/button`.
+ * Parses a class chain, with the syntax of the class chain of the Mac2 driver: steps separated by `/`, each a role
+ * name or `*`, then predicates in backticks (see `parsePredicate`), then at most one 1-based index (`-1` is the last).
+ * A `**` step before another one lets that step match at any depth. An axis indicator in front of the role name
+ * selects the ancestors (`^`), following siblings (`>`), preceding siblings (`<`) or all siblings (`~`) instead of
+ * the children; `..` is the parent (it has no role name and no index).
  *
  * @param text - The class chain
  * @throws {Error} If the text is not a valid class chain
@@ -40,10 +59,8 @@ export function parseClassChain(text: string): QueryStep[] {
       continue;
     }
     const nameEnd = findNameEnd(text, i);
-    const role = text.slice(i, nameEnd).trim();
-    if (!role) {
-      throw fail('Missing role name');
-    }
+    const {axis, role} = parseStepHead(text.slice(i, nameEnd).trim(), deep, fail);
+    const isParent = axis === 'parent';
     i = nameEnd;
     const predicates: Predicate[] = [];
     let index: number | null = null;
@@ -61,15 +78,15 @@ export function parseClassChain(text: string): QueryStep[] {
       } else {
         const close = text.indexOf(']', i);
         const value = close < 0 ? '' : text.slice(i + 1, close).trim();
-        if (!/^-?\d+$/.test(value) || Number(value) === 0 || index !== null) {
-          throw fail(`Expected a single non-zero index like [2] or [-1]`);
+        if (!/^-?\d+$/.test(value) || Number(value) === 0 || index !== null || isParent) {
+          throw fail(isParent ? `'..' cannot have an index` : `Expected a single non-zero index like [2] or [-1]`);
         }
         index = Number(value);
         i = close + 1;
       }
     }
     steps.push({
-      deep,
+      axis,
       role: role === '*' ? null : role,
       predicate: predicates.length > 0 ? combinePredicates(predicates) : null,
       index,
@@ -89,6 +106,28 @@ export function parseClassChain(text: string): QueryStep[] {
     throw fail('Missing role name');
   }
   return steps;
+}
+
+/** Splits the axis indicator off a step; `deep` is whether `**` came before it */
+function parseStepHead(head: string, deep: boolean, fail: (message: string) => Error): {axis: StepAxis; role: string} {
+  if (head === '..') {
+    if (deep) {
+      throw fail(`'**' cannot be followed by an axis`);
+    }
+    return {axis: 'parent', role: '*'};
+  }
+  if (head.startsWith('..')) {
+    throw fail(`'..' cannot have a role name`);
+  }
+  const axis = AXIS_INDICATORS[head.charAt(0)];
+  const role = (axis ? head.slice(1) : head).trim();
+  if (!role) {
+    throw fail('Missing role name');
+  }
+  if (axis && deep) {
+    throw fail(`'**' cannot be followed by an axis`);
+  }
+  return {axis: axis ?? (deep ? 'descendant' : 'child'), role};
 }
 
 /** @returns Where the role name of the step that starts at `from` ends */

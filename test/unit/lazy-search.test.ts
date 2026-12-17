@@ -155,13 +155,17 @@ describe('searchTree with a class chain', () => {
     const t = new FakeTransport(createNestedApp());
     assert.deepEqual(await search(t, '-linux class chain', '**/button[`showing == TRUE`][2]'), ['/b2']);
     assert.deepEqual(await search(t, '-linux class chain', 'frame/panel/button[-1]'), ['/b3']);
-    assert.deepEqual(await search(t, '-linux class chain', 'frame/*[2]'), []);
+    assert.deepEqual(await search(t, '-linux class chain', 'frame/*[2]'), ['/b4']);
+    assert.deepEqual(await search(t, '-linux class chain', 'frame/*[3]'), []);
     assert.deepEqual(await search(t, '-linux class chain', 'frame[`name == "Two"`]/button'), ['/b4']);
   });
 
-  it('takes the index among the matches of each context node', async () => {
+  it('takes the index among all matches of the step', async () => {
     const t = new FakeTransport(createNestedApp());
-    assert.deepEqual(await search(t, '-linux class chain', '**/panel/button[1]'), ['/b1', '/b2']);
+    assert.deepEqual(await search(t, '-linux class chain', '**/panel/button[1]'), ['/b1']);
+    assert.deepEqual(await search(t, '-linux class chain', '**/panel/button[-1]'), ['/b3']);
+    // A position in the middle of the chain narrows it down to one node
+    assert.deepEqual(await search(t, '-linux class chain', '**/panel[2]/button'), ['/b2']);
   });
 
   it('accepts the legacy role spelling', async () => {
@@ -213,5 +217,52 @@ describe('searchTree with the standard strategies', () => {
     await search(byId, 'id', 'calc_7_button');
     assert.equal(countCalls(byId, 'GetState'), 0);
     assert.equal(countCalls(byId, 'GetInterfaces'), 0);
+  });
+});
+
+describe('searchTree with axis indicators', () => {
+  const chain = async (selector: string, limit?: 1) =>
+    await search(new FakeTransport(createNestedApp()), '-linux class chain', selector, {limit});
+
+  it('finds the parent', async () => {
+    assert.deepEqual(await chain('**/button[`name == "two"`]/..'), ['/p2']);
+    assert.deepEqual(await chain('**/button/..[`name == "inner"`]'), ['/p2']);
+    assert.deepEqual(await chain('**/button/../button[`name == "three"`]'), ['/b3']);
+  });
+
+  it('finds the ancestors, nearest first for the position', async () => {
+    assert.deepEqual(await chain('**/button[`name == "two"`]/^panel'), ['/p1', '/p2']);
+    assert.deepEqual(await chain('**/button[`name == "two"`]/^panel[1]'), ['/p2']);
+    assert.deepEqual(await chain('**/button[`name == "two"`]/^*[-1]'), ['/root']);
+    assert.deepEqual(await chain('**/button/^frame'), ['/f1', '/f2']);
+  });
+
+  it('finds siblings, nearest first for the preceding ones', async () => {
+    assert.deepEqual(await chain('**/button[`name == "one"`]/>*'), ['/p2', '/b3']);
+    assert.deepEqual(await chain('**/button[`name == "one"`]/>button'), ['/b3']);
+    assert.deepEqual(await chain('**/button[`name == "three"`]/<*'), ['/b1', '/p2']);
+    assert.deepEqual(await chain('**/button[`name == "three"`]/<*[1]'), ['/p2']);
+    assert.deepEqual(await chain('**/button[`name == "three"`]/~*'), ['/b1', '/p2']);
+    assert.deepEqual(await chain('**/button[`name == "one"`]/~button'), ['/b3']);
+    assert.deepEqual(await chain('frame[`name == "One"`]/>frame'), ['/f2']);
+  });
+
+  it('can start the chain, relative to the node that the search started from', async () => {
+    const t = new FakeTransport(createNestedApp());
+    const query = buildLazyQuery('-linux class chain', '>*')!;
+    const found = await searchTree(t, {root: createRef('/b1')}, query);
+    assert.deepEqual(found, []); // the search root has no parent to take siblings from
+  });
+
+  it('pools the matches of all context nodes before the position applies', async () => {
+    assert.deepEqual(await chain('**/button/^frame'), ['/f1', '/f2']);
+    assert.deepEqual(await chain('**/button/..'), ['/p1', '/p2', '/f2']);
+    assert.deepEqual(await chain('**/button/^panel[1]'), ['/p1']); // the ancestors of the first button come first
+    assert.deepEqual(await chain('**/button/^panel[-1]'), ['/p2']);
+    assert.deepEqual(await chain('**/button/>button[-1]'), ['/b3']);
+  });
+
+  it('returns the first match in document order with a limit', async () => {
+    assert.deepEqual(await chain('**/button/..', 1), ['/p1']);
   });
 });
