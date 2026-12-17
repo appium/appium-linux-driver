@@ -1,4 +1,5 @@
-import type {Limiter} from './walker.js';
+/** Wraps an async operation, e.g. to limit how many of them run at once */
+export type Limiter = <T>(op: () => Promise<T>) => Promise<T>;
 
 /** @returns A negative number if `a` comes before `b` in document order; an ancestor comes before its descendants */
 export function comparePaths(a: number[], b: number[]): number {

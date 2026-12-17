@@ -1,3 +1,5 @@
+import {createOrderedLimiter} from './document-order.js';
+import type {Limiter} from './document-order.js';
 import {getRoleName} from './roles.js';
 import {decodeStates} from './states.js';
 import {ATSPI, callObject, createRef, isNullRef, getRefKey, unwrapVariant} from './transport.js';
@@ -69,7 +71,7 @@ export async function walkTree(
 ): Promise<NodeInfo> {
   const {maxDepth = Number.POSITIVE_INFINITY, maxNodes = MAX_NODES, fields = ALL_FIELDS, onWarning} = options;
   const seen = new Set<string>();
-  const limited = createLimiter(MAX_CONCURRENT_CALLS);
+  const limited = createOrderedLimiter(MAX_CONCURRENT_CALLS, false)([]);
 
   const visit = async (ref: ObjectRef, depth: number): Promise<NodeInfo | null> => {
     const key = getRefKey(ref);
@@ -116,9 +118,6 @@ export function countNodes(node: NodeInfo): number {
 /** What `readDetails` returns: the data of a node apart from its role */
 export type NodeDetails = Pick<NodeInfo, 'name' | 'description' | 'accessibleId' | 'states' | 'interfaces'>;
 
-/** Wraps an async operation, e.g. to limit how many of them run at once */
-export type Limiter = <T>(op: () => Promise<T>) => Promise<T>;
-
 /** @returns The role id of the object */
 export async function readRole(
   transport: AtspiTransport,
@@ -160,29 +159,6 @@ export async function readChildRefs(
 ): Promise<ObjectRef[]> {
   const raw = await limit(async () => await callObject<string[][]>(transport, ref, ACCESSIBLE, 'GetChildren'));
   return raw.map(([bus, path]) => createRef(bus, path)).filter((c) => !isNullRef(c));
-}
-
-/** Limits how many of the wrapped async operations run at the same time */
-export function createLimiter(limit: number): Limiter {
-  let active = 0;
-  const waiting: (() => void)[] = [];
-  return async <T>(op: () => Promise<T>) => {
-    if (active >= limit) {
-      await new Promise<void>((resolve) => waiting.push(resolve)); // the finishing call hands its slot over
-    } else {
-      active++;
-    }
-    try {
-      return await op();
-    } finally {
-      const next = waiting.shift();
-      if (next) {
-        next();
-      } else {
-        active--;
-      }
-    }
-  };
 }
 
 interface NodeProps {

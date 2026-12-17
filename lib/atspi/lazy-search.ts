@@ -1,12 +1,13 @@
 import type {PropertyReader, QueryStep, StepAxis} from '../locators/index.js';
 import {comparePaths, createOrderedLimiter} from './document-order.js';
+import type {Limiter} from './document-order.js';
 import {getRoleName} from './roles.js';
 import type {LazyQuery} from './strategies.js';
 import {getRefKey} from './transport.js';
 import type {AtspiTransport, ObjectRef} from './transport.js';
 import {getFieldsForAttributes, isStateOn, matchesRoleName} from './tree.js';
 import {MAX_CONCURRENT_CALLS, MAX_NODES, readChildRefs, readDetails, readRole} from './walker.js';
-import type {Limiter, NodeFields} from './walker.js';
+import type {NodeFields} from './walker.js';
 
 /** Where a search starts */
 export interface SearchScope {
