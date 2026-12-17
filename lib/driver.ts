@@ -17,6 +17,7 @@ import {
   terminateApp,
   waitForApplication,
   waitForStableTree,
+  SUPPORTED_STRATEGIES,
   listScopeChildren,
   walkWindowScope,
   WindowGoneError,
@@ -45,7 +46,6 @@ import {DEFAULT_LAUNCH_TIMEOUT_MS, LINUX_CONSTRAINTS} from './constraints.js';
 import type {LinuxConstraints} from './constraints.js';
 import {ElementRegistry} from './element-registry.js';
 import {executeMethodMap} from './execute-method-map.js';
-import {SUPPORTED_STRATEGIES} from './locators/index.js';
 
 type LinuxDriverOpts = DriverOpts<LinuxConstraints>;
 type LinuxDriverCaps = DriverCaps<LinuxConstraints>;

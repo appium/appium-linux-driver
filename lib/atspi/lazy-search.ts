@@ -1,9 +1,9 @@
-import {matchesRoleName} from '../locators/index.js';
-import type {LazyQuery, PropertyReader, QueryStep, StepAxis} from '../locators/index.js';
+import type {PropertyReader, QueryStep, StepAxis} from '../locators/index.js';
 import {getRoleName} from './roles.js';
+import type {LazyQuery} from './strategies.js';
 import {getRefKey} from './transport.js';
 import type {AtspiTransport, ObjectRef} from './transport.js';
-import {getFieldsForAttributes, isStateOn} from './tree.js';
+import {getFieldsForAttributes, isStateOn, matchesRoleName} from './tree.js';
 import {createLimiter, readChildRefs, readDetails, readRole} from './walker.js';
 import type {NodeFields} from './walker.js';
 
@@ -191,7 +191,7 @@ class TreeSearch {
     if (!predicate) {
       return true;
     }
-    if (predicate.roles && !predicate.roles.has(roleName)) {
+    if (predicate.constraints.get('role')?.has(roleName) === false) {
       return false; // no need to read anything else
     }
     const fields = this.fields.get(step) as NodeFields;

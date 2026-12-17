@@ -1,6 +1,6 @@
 import {InvalidLocatorError} from './errors.js';
 import {combinePredicates, parsePredicate} from './predicate.js';
-import type {Predicate} from './predicate.js';
+import type {Predicate, PropertySchema} from './predicate.js';
 
 /** Which nodes a step looks at, relative to each node that the previous step found */
 export type StepAxis =
@@ -38,9 +38,10 @@ export interface QueryStep {
  * the children; `..` is the parent (it has no role name and no index).
  *
  * @param text - The class chain
+ * @param schema - The properties that its predicates may use
  * @throws {InvalidLocatorError} If the text is not a valid class chain
  */
-export function parseClassChain(text: string): QueryStep[] {
+export function parseClassChain(text: string, schema: PropertySchema): QueryStep[] {
   const steps: QueryStep[] = [];
   let i = 0;
   let deep = false;
@@ -76,7 +77,7 @@ export function parseClassChain(text: string): QueryStep[] {
         if (index !== null) {
           throw fail('Predicates must come before the index');
         }
-        predicates.push(parseNestedPredicate(text, i + 2, close));
+        predicates.push(parseNestedPredicate(text, i + 2, close, schema));
         i = close + 2;
       } else {
         const close = text.indexOf(']', i);
@@ -138,9 +139,9 @@ function parseStepHead(
 }
 
 /** Parses the predicate between the backticks, reporting errors at their place in the whole chain */
-function parseNestedPredicate(text: string, from: number, to: number): Predicate {
+function parseNestedPredicate(text: string, from: number, to: number, schema: PropertySchema): Predicate {
   try {
-    return parsePredicate(text.slice(from, to));
+    return parsePredicate(text.slice(from, to), schema);
   } catch (e) {
     throw e instanceof InvalidLocatorError ? e.rebase(text, from) : e;
   }

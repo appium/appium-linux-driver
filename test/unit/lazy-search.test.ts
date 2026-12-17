@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {describe, it} from 'node:test';
 
 import {searchTree} from '../../lib/atspi/lazy-search.js';
-import {buildLazyQuery} from '../../lib/locators/index.js';
+import {buildLazyQuery} from '../../lib/atspi/strategies.js';
 import {FakeTransport, ROLE, STATE, createCalculatorApp, createRef} from '../helpers/fake-transport.js';
 import type {FakeNode} from '../helpers/fake-transport.js';
 

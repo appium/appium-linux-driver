@@ -1,7 +1,17 @@
-import {parseClassChain} from './class-chain.js';
-import type {QueryStep} from './class-chain.js';
-import {InvalidLocatorError} from './errors.js';
-import {parsePredicate} from './predicate.js';
+import {InvalidLocatorError, parseClassChain, parsePredicate} from '../locators/index.js';
+import type {PropertyKind, PropertySchema, QueryStep} from '../locators/index.js';
+import {BOOLEAN_STATES} from './tree.js';
+
+/** The properties of an element that predicates can test; they are the attributes of the page source */
+export const ELEMENT_PROPERTIES: PropertySchema = new Map<string, PropertyKind>([
+  ['role', 'string'],
+  ['name', 'string'],
+  ['description', 'string'],
+  ['accessibility-id', 'string'],
+  ...BOOLEAN_STATES.map((state): [string, PropertyKind] => [state, 'boolean']),
+  ['states', 'list'],
+  ['interfaces', 'list'],
+]);
 
 /** Strategies that are matched while the tree is read, without building the whole tree first */
 export const LAZY_STRATEGIES = [
@@ -51,7 +61,7 @@ function createLazyQuery(strategy: string, selector: string): LazyQuery | null {
     case '-linux predicate string':
       return buildPredicateQuery(selector);
     case '-linux class chain':
-      return {steps: parseClassChain(selector), includesRoot: false};
+      return {steps: parseClassChain(selector, ELEMENT_PROPERTIES), includesRoot: false};
     default:
       return null;
   }
@@ -59,7 +69,7 @@ function createLazyQuery(strategy: string, selector: string): LazyQuery | null {
 
 function buildPredicateQuery(predicate: string): LazyQuery {
   return {
-    steps: [{axis: 'descendant', role: null, predicate: parsePredicate(predicate), index: null}],
+    steps: [{axis: 'descendant', role: null, predicate: parsePredicate(predicate, ELEMENT_PROPERTIES), index: null}],
     includesRoot: true,
   };
 }

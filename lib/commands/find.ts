@@ -2,16 +2,19 @@ import {errors} from 'appium/driver.js';
 import {util} from 'appium/support.js';
 import {sleep} from 'asyncbox';
 
-import {isGoneError, getFieldsForAttributes, searchTree, selectNodes, buildDocument, walkTree} from '../atspi/index.js';
-import type {ObjectRef} from '../atspi/index.js';
-import type {LinuxDriver} from '../driver.js';
 import {
-  InvalidLocatorError,
   SUPPORTED_STRATEGIES,
+  buildDocument,
   buildLazyQuery,
-  collectRequestedAttributes,
-} from '../locators/index.js';
-import type {LazyQuery} from '../locators/index.js';
+  getFieldsForAttributes,
+  isGoneError,
+  searchTree,
+  selectNodes,
+  walkTree,
+} from '../atspi/index.js';
+import type {LazyQuery, ObjectRef} from '../atspi/index.js';
+import type {LinuxDriver} from '../driver.js';
+import {InvalidLocatorError, collectRequestedAttributes} from '../locators/index.js';
 
 const POLL_INTERVAL_MS = 300;
 

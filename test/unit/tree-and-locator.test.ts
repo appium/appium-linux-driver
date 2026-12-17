@@ -2,9 +2,9 @@ import assert from 'node:assert/strict';
 import {describe, it} from 'node:test';
 
 import {selectNodes} from '../../lib/atspi/locator.js';
-import {buildDocument, getFieldsForAttributes, serializePretty} from '../../lib/atspi/tree.js';
+import {buildDocument, getFieldsForAttributes, getRoleTag, serializePretty} from '../../lib/atspi/tree.js';
 import {walkTree} from '../../lib/atspi/walker.js';
-import {collectRequestedAttributes, getRoleTag} from '../../lib/locators/index.js';
+import {collectRequestedAttributes} from '../../lib/locators/index.js';
 import {FakeTransport, createCalculatorApp, createRef} from '../helpers/fake-transport.js';
 
 async function loadCalculator() {

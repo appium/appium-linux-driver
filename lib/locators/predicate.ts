@@ -6,51 +6,37 @@ export type PropertyValue = string | boolean | readonly string[];
 /** Looks up a property of the element that is being tested */
 export type PropertyReader = (property: string) => PropertyValue;
 
+/** How the values of a property are compared: as text, as TRUE/FALSE, or as a list of words */
+export type PropertyKind = 'string' | 'boolean' | 'list';
+
+/** The properties that predicates can test, with their kinds */
+export type PropertySchema = ReadonlyMap<string, PropertyKind>;
+
 /** A parsed predicate string */
 export interface Predicate {
   /** @returns Whether the element satisfies the predicate */
   test: (read: PropertyReader) => boolean;
   /** The properties that `test` reads */
   properties: ReadonlySet<string>;
-  /** The only role names that can satisfy the predicate, or null when others can too; allows skipping reads */
-  roles: ReadonlySet<string> | null;
+  /** The values that a property must have for the predicate to hold; properties not listed can have any */
+  constraints: ReadonlyMap<string, ReadonlySet<string>>;
 }
-
-type PropertyKind = 'string' | 'boolean' | 'list';
-
-/** The states that can be tested as TRUE/FALSE */
-export const BOOLEAN_PROPERTIES = [
-  'enabled',
-  'showing',
-  'visible',
-  'focused',
-  'selected',
-  'checked',
-  'editable',
-] as const;
-
-const PROPERTY_KINDS: ReadonlyMap<string, PropertyKind> = new Map<string, PropertyKind>([
-  ...['role', 'name', 'description', 'accessibility-id'].map((n): [string, PropertyKind] => [n, 'string']),
-  ...BOOLEAN_PROPERTIES.map((n): [string, PropertyKind] => [n, 'boolean']),
-  ['states', 'list'],
-  ['interfaces', 'list'],
-]);
 
 const WORD_OPERATORS = new Set(['CONTAINS', 'BEGINSWITH', 'ENDSWITH', 'LIKE', 'MATCHES', 'IN']);
 
 /**
  * Parses a predicate string, a subset of the NSPredicate syntax of XCUITest.
  *
- * Properties: `role`, `name`, `description`, `accessibility-id`, the boolean states (`enabled`, `showing`, `visible`,
- * `focused`, `selected`, `checked`, `editable`), and the lists `states` and `interfaces`.
+ * Properties are the ones of the schema: text ones, TRUE/FALSE ones and lists (which only support `CONTAINS`).
  * Operators: `==`, `!=`, `CONTAINS`, `BEGINSWITH`, `ENDSWITH`, `LIKE`, `MATCHES`, `IN {...}`, each with the
  * `[c]` (case-insensitive) and `[d]` (diacritic-insensitive) modifiers; combined with `AND`, `OR`, `NOT` and parentheses.
  *
  * @param text - The predicate string
+ * @param schema - The properties that it may use
  * @throws {InvalidLocatorError} If the text is not a valid predicate
  */
-export function parsePredicate(text: string): Predicate {
-  return new PredicateParser(tokenize(text), text).parse();
+export function parsePredicate(text: string, schema: PropertySchema): Predicate {
+  return new PredicateParser(tokenize(text), text, schema).parse();
 }
 
 /** @returns A predicate that holds only when all of the given ones do */
@@ -112,6 +98,7 @@ class PredicateParser {
   constructor(
     private readonly tokens: Token[],
     private readonly source: string,
+    private readonly schema: PropertySchema,
   ) {}
 
   parse(): Predicate {
@@ -141,7 +128,7 @@ class PredicateParser {
   private parseUnary(): Predicate {
     if (this.acceptKeyword('NOT', '!')) {
       const inner = this.parseUnary();
-      return {test: (r) => !inner.test(r), properties: inner.properties, roles: null};
+      return {test: (r) => !inner.test(r), properties: inner.properties, constraints: NO_CONSTRAINTS};
     }
     if (this.acceptSymbol('(')) {
       const inner = this.parseOr();
@@ -154,10 +141,10 @@ class PredicateParser {
   private parseComparison(): Predicate {
     const propertyToken = this.next('word');
     const property = propertyToken.value;
-    const kind = PROPERTY_KINDS.get(property);
+    const kind = this.schema.get(property);
     if (!kind) {
       throw this.fail(
-        `Unknown property '${property}'; use one of: ${[...PROPERTY_KINDS.keys()].join(', ')}`,
+        `Unknown property '${property}'; use one of: ${[...this.schema.keys()].join(', ')}`,
         propertyToken.position,
       );
     }
@@ -176,7 +163,7 @@ class PredicateParser {
       return {
         test: (r) => (r(property) as readonly string[]).some((v) => fold(v, modifiers) === wanted),
         properties,
-        roles: null,
+        constraints: NO_CONSTRAINTS,
       };
     }
     return this.buildString(operator, modifiers, {property, properties});
@@ -192,7 +179,7 @@ class PredicateParser {
       throw this.fail(`'${property}' must be compared with TRUE or FALSE`, token.position);
     }
     const expected = (word === 'true') === (operator === '==');
-    return {test: (r) => r(property) === expected, properties, roles: null};
+    return {test: (r) => r(property) === expected, properties, constraints: NO_CONSTRAINTS};
   }
 
   private buildString(
@@ -208,10 +195,10 @@ class PredicateParser {
         : [fold(this.next('string').value, modifiers)];
     const matches = this.createMatcher(operator, literals, modifiers, valueAt);
     const read = (r: PropertyReader) => fold(r(property) as string, modifiers);
-    // A role comparison tells the search which nodes to skip without reading anything else
-    const roles =
-      property === 'role' && !modifiers && (operator === '==' || operator === 'IN') ? new Set(literals) : null;
-    return {test: (r) => matches(read(r)), properties, roles};
+    // An equality tells the search which values to look for, so that it can skip reading the other properties
+    const isEquality = !modifiers && (operator === '==' || operator === 'IN');
+    const constraints = isEquality ? new Map([[property, new Set(literals)]]) : NO_CONSTRAINTS;
+    return {test: (r) => matches(read(r)), properties, constraints};
   }
 
   private createMatcher(
@@ -335,21 +322,30 @@ class PredicateParser {
   }
 }
 
+const NO_CONSTRAINTS: ReadonlyMap<string, ReadonlySet<string>> = new Map();
+
 function combine(kind: 'and' | 'or', operands: readonly Predicate[]): Predicate {
   const properties = new Set(operands.flatMap((o) => [...o.properties]));
-  const constrained = operands.filter((o) => o.roles);
-  let roles: ReadonlySet<string> | null = null;
-  if (kind === 'and' && constrained.length > 0) {
-    roles = constrained
-      .map((o) => o.roles as ReadonlySet<string>)
-      .reduce((a, b) => new Set([...a].filter((r) => b.has(r))));
-  } else if (kind === 'or' && constrained.length === operands.length) {
-    roles = new Set(constrained.flatMap((o) => [...(o.roles as ReadonlySet<string>)]));
+  const names = new Set(operands.flatMap((o) => [...o.constraints.keys()]));
+  const constraints = new Map<string, ReadonlySet<string>>();
+  for (const name of names) {
+    const sets = operands.map((o) => o.constraints.get(name));
+    if (kind === 'and') {
+      // Every operand must hold, so a value must pass all of the operands that restrict the property
+      const restricting = sets.filter((v): v is ReadonlySet<string> => Boolean(v));
+      constraints.set(
+        name,
+        restricting.reduce((a, b) => new Set([...a].filter((v) => b.has(v)))),
+      );
+    } else if (sets.every(Boolean)) {
+      // Any operand may hold, so the property is only restricted if every operand restricts it
+      constraints.set(name, new Set(sets.flatMap((v) => [...(v as ReadonlySet<string>)])));
+    }
   }
   return {
     test: kind === 'and' ? (r) => operands.every((o) => o.test(r)) : (r) => operands.some((o) => o.test(r)),
     properties,
-    roles,
+    constraints,
   };
 }
 

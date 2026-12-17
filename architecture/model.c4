@@ -18,11 +18,11 @@ model {
       metadata { paths 'lib/element-registry.ts' }
     }
     atspi = component 'atspi' {
-      description 'AT-SPI client: D-Bus transport, tree walking, XML page source, locators, element operations and app launching'
+      description 'AT-SPI client: D-Bus transport, tree walking, XML page source, locator strategies, element operations and app launching'
       metadata { paths 'lib/atspi/**' }
     }
     locators = component 'locators' {
-      description 'Locator languages (predicate string, class chain): parsing and evaluation, independent of AT-SPI'
+      description 'Locator languages (predicate string, class chain, XPath analysis): parsing and errors, with no knowledge of what is being searched'
       metadata { paths 'lib/locators/**' }
     }
     helper = component 'helper' {
@@ -42,7 +42,6 @@ model {
   linux.driver -> linux.atspi
   linux.driver -> linux.commands
   linux.driver -> linux.protocol
-  linux.driver -> linux.locators
   linux.driver -> linux.registry
   linux.commands -> linux.atspi
   linux.commands -> linux.locators

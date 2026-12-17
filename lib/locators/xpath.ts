@@ -7,8 +7,8 @@ const ATTRIBUTE_BLIND_FUNCTIONS = new Set(['serialize', 'deep-equal']);
 const XQX = 'http://www.w3.org/2005/XQueryX';
 
 /**
- * The attributes of the page source that the expression can read, so that the tree is read with just the data
- * behind them. Whatever cannot be told for sure counts as everything.
+ * The attributes of the elements that the expression can read, so that only the data behind them has to be
+ * provided. Whatever cannot be told for sure counts as everything.
  *
  * @param expression - An XPath expression
  * @returns The names of the attributes, or 'all' for `@*`, `attribute::node()` and the like
