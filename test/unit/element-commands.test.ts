@@ -1,0 +1,56 @@
+import assert from 'node:assert/strict';
+import {describe, it} from 'node:test';
+
+import {LinuxDriver} from '../../lib/driver.js';
+import {FakeTransport, ROLE, ref} from '../helpers/fake-transport.js';
+
+function driverFor(fake: FakeTransport): LinuxDriver {
+  const driver = new LinuxDriver({} as any);
+  driver.atspi = {a11y: fake, session: fake, close() {}};
+  driver.appRef = ref('/root');
+  driver.opts = {} as any;
+  return driver;
+}
+
+const app = () =>
+  new FakeTransport([
+    {path: '/root', role: ROLE.application, children: ['/field', '/label', '/button']},
+    {path: '/field', role: ROLE.text, text: 'ab', interfaces: ['Text', 'EditableText']},
+    {path: '/label', role: ROLE.label, name: 'plain'},
+    {path: '/button', role: ROLE.pushButton, actions: ['click']},
+  ]);
+
+describe('element commands', () => {
+  it('appends typed text to the existing content and clears it', async () => {
+    const fake = app();
+    const driver = driverFor(fake);
+    const id = driver.elements.register(ref('/field'));
+    await driver.setValue('cd', id);
+    assert.equal(await driver.getText(id), 'abcd');
+    await driver.clear(id);
+    assert.equal(await driver.getText(id), '');
+  });
+
+  it('reports an element without text support as unsupported', async () => {
+    const driver = driverFor(app());
+    await assert.rejects(
+      async () => await driver.setValue('x', driver.elements.register(ref('/label'))),
+      /refuses AT-SPI text updates/,
+    );
+  });
+
+  it('reports a vanished element as stale instead of unsupported', async () => {
+    const driver = driverFor(app());
+    await assert.rejects(
+      async () => await driver.setValue('x', driver.elements.register(ref('/gone'))),
+      /no longer exists/,
+    );
+    await assert.rejects(async () => await driver.clear(driver.elements.register(ref('/gone'))), /no longer exists/);
+  });
+
+  it('clicks through the action, and reports an element without actions as unsupported', async () => {
+    const driver = driverFor(app());
+    await driver.click(driver.elements.register(ref('/button')));
+    await assert.rejects(async () => await driver.click(driver.elements.register(ref('/label'))), /no AT-SPI action/);
+  });
+});

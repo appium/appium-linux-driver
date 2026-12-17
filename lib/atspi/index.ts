@@ -12,7 +12,7 @@ export {
   setTextContents,
 } from './element-ops.js';
 export type {Rect} from './element-ops.js';
-export {selectNodes, toXPath} from './locator.js';
+export {SUPPORTED_STRATEGIES, selectNodes, toXPath} from './locator.js';
 export {buildDocument, isEnabled, roleToTag, serializePretty} from './tree.js';
 export {connectAtspi, enableAccessibility, refKey} from './transport.js';
 export type {AtspiConnection, ObjectRef} from './transport.js';

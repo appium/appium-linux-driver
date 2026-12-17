@@ -33,25 +33,47 @@ export interface LaunchOptions {
   env?: Readonly<Record<string, string>>;
 }
 
-/** Spawns the app with the toolkit accessibility environment. The caller owns the process */
+/**
+ * Spawns the app with the toolkit accessibility environment, as the leader of its own process group so that
+ * processes forked by a launcher script are terminated with it. The caller owns the process.
+ */
 export function launchApp({command, args = [], env = {}}: LaunchOptions): ChildProcess {
   return spawn(command, [...args], {
     env: {...process.env, ...ACCESSIBILITY_ENV, ...env},
     stdio: 'ignore',
-    detached: false,
+    detached: true,
   });
 }
 
-/** Terminates a launched app, escalating to SIGKILL if it ignores SIGTERM */
+/** Terminates a launched app and its process group, escalating to SIGKILL if it ignores SIGTERM */
 export async function terminateApp(proc: ChildProcess, graceMs = 3000): Promise<void> {
-  if (proc.exitCode !== null || proc.signalCode !== null) {
+  const pid = proc.pid;
+  if (pid === undefined) {
     return;
   }
-  const exited = new Promise<void>((resolve) => proc.once('exit', () => resolve()));
-  proc.kill('SIGTERM');
-  const timer = setTimeout(() => proc.kill('SIGKILL'), graceMs);
+  const signalGroup = (signal: NodeJS.Signals): boolean => {
+    try {
+      process.kill(-pid, signal);
+      return true;
+    } catch {
+      return false; // the whole group is gone
+    }
+  };
+  const exited = new Promise<void>((resolve) => {
+    if (proc.exitCode !== null || proc.signalCode !== null) {
+      resolve();
+    } else {
+      proc.once('exit', () => resolve());
+    }
+  });
+  if (!signalGroup('SIGTERM')) {
+    return;
+  }
+  const timer = setTimeout(() => signalGroup('SIGKILL'), graceMs);
   try {
     await exited;
+    // The leader may exit first and leave members behind; do not leave stragglers
+    signalGroup('SIGKILL');
   } finally {
     clearTimeout(timer);
   }

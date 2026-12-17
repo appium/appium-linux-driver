@@ -55,13 +55,15 @@ export function toXPath(strategy: string, selector: string): string {
  *
  * @param tree - The tree built by `buildDocument`
  * @param expression - The XPath expression; it must select nodes
- * @param excludeRoot - Whether the root element of the tree is left out of the result
+ * @param excludeRoot - For element-scoped lookups: the root element becomes the XPath context node, so `./button`
+ *   and `*` mean its children, and it is left out of the result
  * @throws {Error} If the expression is malformed or does not select nodes
  */
 export function selectNodes(tree: TreeDocument, expression: string, excludeRoot = false): NodeInfo[] {
   // oxlint-disable-next-line import/no-named-as-default-member -- fontoxpath is CommonJS: Node ESM sees no named exports
   const {evaluateXPath} = fontoxpath;
-  const result = evaluateXPath(expression, tree.doc as unknown as Node, null, null, evaluateXPath.ALL_RESULTS_TYPE);
+  const context = excludeRoot ? tree.root : tree.doc;
+  const result = evaluateXPath(expression, context as unknown as Node, null, null, evaluateXPath.ALL_RESULTS_TYPE);
   const infos: NodeInfo[] = [];
   for (const item of result as unknown[]) {
     if (!isNode(item)) {

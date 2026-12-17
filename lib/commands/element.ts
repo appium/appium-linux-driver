@@ -55,34 +55,27 @@ export async function click(this: LinuxDriver, elementId: string): Promise<void>
 }
 
 /**
- * Replaces the text of an editable element.
+ * Appends text to an editable element, as the W3C Send Keys command does.
  *
- * @param text - The new text
+ * @param text - The text to type
  * @param elementId - The element to update
  * @throws {errors.NotImplementedError} If the element refuses AT-SPI text updates (needs the native input helper)
  */
 export async function setValue(this: LinuxDriver, text: string, elementId: string): Promise<void> {
   const {atspi} = this.requireApp();
   const ref = this.elements.resolve(elementId);
-  const ok = await guarded(async () => {
-    await grabFocus(atspi.a11y, ref).catch(() => false);
-    return await setTextContents(atspi.a11y, ref, text).catch(() => false);
-  });
-  if (!ok) {
-    throw new errors.NotImplementedError(
-      `The element refuses AT-SPI text updates (typical for Chromium/Electron). Typing needs the native input helper, ` +
-        `which is not available yet.`,
-    );
-  }
+  const current = await guarded(async () => await getAtspiText(atspi.a11y, ref).catch(rethrowIfGone(() => '')));
+  await replaceText(this, elementId, current + text);
 }
 
 /**
  * Empties an editable element.
  *
  * @param elementId - The element to clear
+ * @throws {errors.NotImplementedError} If the element refuses AT-SPI text updates (needs the native input helper)
  */
 export async function clear(this: LinuxDriver, elementId: string): Promise<void> {
-  await this.setValue('', elementId);
+  await replaceText(this, elementId, '');
 }
 
 /**
@@ -180,6 +173,31 @@ export async function elementEnabled(this: LinuxDriver, elementId: string): Prom
 export async function elementSelected(this: LinuxDriver, elementId: string): Promise<boolean> {
   const {states} = (await load(this, elementId)).info;
   return states.includes('selected') || states.includes('checked');
+}
+
+async function replaceText(driver: LinuxDriver, elementId: string, text: string): Promise<void> {
+  const {atspi} = driver.requireApp();
+  const ref = driver.elements.resolve(elementId);
+  const ok = await guarded(async () => {
+    await grabFocus(atspi.a11y, ref).catch(rethrowIfGone(() => false));
+    return await setTextContents(atspi.a11y, ref, text).catch(rethrowIfGone(() => false));
+  });
+  if (!ok) {
+    throw new errors.NotImplementedError(
+      `The element refuses AT-SPI text updates (typical for Chromium/Electron). Typing needs the native input helper, ` +
+        `which is not available yet.`,
+    );
+  }
+}
+
+/** For `.catch()`: lets "the object is gone" through, so `guarded` can report it, and uses the fallback otherwise */
+function rethrowIfGone<T>(fallback: () => T): (e: unknown) => T {
+  return (e) => {
+    if (isGoneError(e)) {
+      throw e;
+    }
+    return fallback();
+  };
 }
 
 /** Runs the operation, turning "the object is gone" D-Bus failures into the W3C stale element error */

@@ -19,6 +19,7 @@ import {
   waitForStableTree,
   connectAtspi,
   enableAccessibility,
+  SUPPORTED_STRATEGIES,
 } from './atspi/index.js';
 import type {AppInfo, AtspiConnection, ObjectRef} from './atspi/index.js';
 import {linuxListApplications} from './commands/applications.js';
@@ -59,17 +60,16 @@ export class LinuxDriver
   /** @internal Root accessible of the automated application */
   appRef: ObjectRef | null = null;
   /** @internal */
-  appInfo: AppInfo | null = null;
-  /** @internal */
   elements = new ElementRegistry();
 
+  private appInfo: AppInfo | null = null;
   private launched: ChildProcess | null = null;
 
   /** @param opts - Initial driver options, as passed by the Appium server */
   constructor(opts: InitialOpts = {} as InitialOpts) {
     super(opts);
     this.desiredCapConstraints = structuredClone(LINUX_CONSTRAINTS);
-    this.locatorStrategies = ['xpath', 'id', 'accessibility id', 'name', 'class name'];
+    this.locatorStrategies = [...SUPPORTED_STRATEGIES];
   }
 
   /**
@@ -89,8 +89,12 @@ export class LinuxDriver
     try {
       await this.startSession();
     } catch (e) {
-      await this.deleteSession();
-      throw e;
+      await this.deleteSession().catch((cleanupError) =>
+        this.log.warn(`Cannot clean up the failed session: ${(cleanupError as Error).message}`),
+      );
+      throw e instanceof errors.SessionNotCreatedError || e instanceof errors.InvalidArgumentError
+        ? e
+        : new errors.SessionNotCreatedError((e as Error).message);
     }
     return [sessionId, caps];
   }
@@ -135,6 +139,14 @@ export class LinuxDriver
     }
     if (appPath && processId) {
       throw new errors.InvalidArgumentError(`'appium:appPath' and 'appium:processId' are mutually exclusive`);
+    }
+    const args = this.opts.arguments as unknown[] | undefined;
+    if (args?.some((a) => typeof a !== 'string')) {
+      throw new errors.InvalidArgumentError(`'appium:arguments' must be an array of strings`);
+    }
+    const env = this.opts.environment as Record<string, unknown> | undefined;
+    if (env && Object.values(env).some((v) => typeof v !== 'string')) {
+      throw new errors.InvalidArgumentError(`'appium:environment' must map names to string values`);
     }
     const timeoutMs = (this.opts.launchTimeout as number | undefined) ?? DEFAULT_LAUNCH_TIMEOUT_MS;
 

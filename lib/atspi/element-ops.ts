@@ -39,7 +39,15 @@ export async function listActions(t: AtspiTransport, ref: ObjectRef): Promise<st
  * @returns The name of the action, or null if the element has none
  */
 export async function clickViaAction(t: AtspiTransport, ref: ObjectRef): Promise<string | null> {
-  const names = await listActions(t, ref);
+  let names: string[];
+  try {
+    names = await listActions(t, ref);
+  } catch (e) {
+    if (/UnknownMethod|UnknownInterface|No such interface/i.test((e as Error).message ?? '')) {
+      return null; // the object has no Action interface
+    }
+    throw e;
+  }
   const lower = names.map((n) => n.toLowerCase());
   const preferred = CLICK_ACTIONS.map((a) => lower.indexOf(a)).find((i) => i >= 0);
   const index = preferred ?? (names.length > 0 ? 0 : -1);

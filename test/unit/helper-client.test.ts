@@ -98,16 +98,32 @@ describe('helper lookup', () => {
     }
   });
 
-  it('restores a lost executable bit', {skip: process.platform === 'win32'}, () => {
+  it('leaves the permissions of a user-supplied path alone', {skip: process.platform === 'win32'}, () => {
     const dir = mkdtempSync(path.join(os.tmpdir(), 'helper-'));
     const file = path.join(dir, 'helper');
     writeFileSync(file, '#!/bin/sh\n');
     chmodSync(file, 0o644);
     try {
       assert.equal(resolveHelperPath(file), file);
-      assert.ok(statSync(file).mode & 0o100);
+      assert.equal(statSync(file).mode & 0o111, 0);
     } finally {
       rmSync(dir, {recursive: true, force: true});
+    }
+  });
+
+  it('reports a helper that cannot be started', async () => {
+    const client = HelperClient.start(path.join(os.tmpdir(), 'no-such-helper-binary'), LOG);
+    await assert.rejects(async () => await client.ping(), /Cannot run the helper|not running/);
+    await client.stop();
+  });
+
+  it('ignores messages that are not responses', async () => {
+    const script = `process.stdin.on('data', () => { console.log('null'); console.log('7'); console.log('{"id":1,"result":1}'); });`;
+    const client = HelperClient.start(process.execPath, LOG, ['-e', script]);
+    try {
+      assert.equal(await client.request('x'), 1);
+    } finally {
+      await client.stop();
     }
   });
 });

@@ -1,10 +1,12 @@
 import {errors} from 'appium/driver.js';
 import {util} from 'appium/support.js';
-import {waitForCondition} from 'asyncbox';
+import {sleep} from 'asyncbox';
 
 import {isGoneError, selectNodes, toXPath, buildDocument, walkTree} from '../atspi/index.js';
 import type {NodeInfo} from '../atspi/index.js';
 import type {LinuxDriver} from '../driver.js';
+
+const POLL_INTERVAL_MS = 300;
 
 declare module '../driver.js' {
   interface LinuxDriver {
@@ -56,13 +58,11 @@ export async function findElOrEls(
   };
 
   let matches = await search();
-  const implicitMs = Number(this.implicitWaitMs) || 0;
-  if (matches.length === 0 && implicitMs > 0) {
-    try {
-      await waitForCondition(async () => (matches = await search()).length > 0, {waitMs: implicitMs, intervalMs: 300});
-    } catch {
-      // fall through with no matches
-    }
+  const deadline = Date.now() + (Number(this.implicitWaitMs) || 0);
+  // Errors of a polling round (stale context, bus failure) must surface, so no waitForCondition here
+  while (matches.length === 0 && Date.now() < deadline) {
+    await sleep(Math.min(POLL_INTERVAL_MS, deadline - Date.now()));
+    matches = await search();
   }
   const wrap = (info: NodeInfo) => util.wrapElement(this.elements.register(info.ref));
   if (mult) {

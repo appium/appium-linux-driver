@@ -13,8 +13,8 @@ npm run build:helper     # cargo build --release
 cargo test --manifest-path native/Cargo.toml
 ```
 
-The driver looks for the binary at `appium:helperPath`, `$APPIUM_LINUX_HELPER`, `prebuilds/<platform>-<arch>/`
-(shipped in the npm package), then `native/target/{release,debug}/`.
+The driver looks for the binary at `appium:helperPath`, `$APPIUM_LINUX_HELPER`, `native/target/{release,debug}/`,
+then `prebuilds/<platform>-<arch>/` (shipped in the npm package).
 
 ## Prebuilt binaries
 

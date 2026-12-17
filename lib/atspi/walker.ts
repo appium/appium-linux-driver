@@ -29,6 +29,31 @@ export interface WalkOptions {
 }
 
 const DEFAULT_MAX_NODES = 50_000;
+/** Calls in flight at once; an unbounded burst on a big tree outlasts the per-call timeout of the busy app */
+const MAX_CONCURRENT_CALLS = 64;
+
+/** Limits how many of the wrapped async operations run at the same time */
+function createLimiter(limit: number): <T>(op: () => Promise<T>) => Promise<T> {
+  let active = 0;
+  const waiting: (() => void)[] = [];
+  return async <T>(op: () => Promise<T>): Promise<T> => {
+    if (active >= limit) {
+      await new Promise<void>((resolve) => waiting.push(resolve)); // the finishing call hands its slot over
+    } else {
+      active++;
+    }
+    try {
+      return await op();
+    } finally {
+      const next = waiting.shift();
+      if (next) {
+        next();
+      } else {
+        active--;
+      }
+    }
+  };
+}
 
 /**
  * Walks the accessibility tree below `root`.
@@ -49,6 +74,7 @@ export async function walkTree(
 ): Promise<NodeInfo> {
   const {maxDepth = Number.POSITIVE_INFINITY, maxNodes = DEFAULT_MAX_NODES, onWarning} = options;
   const seen = new Set<string>();
+  const limited = createLimiter(MAX_CONCURRENT_CALLS);
 
   const visit = async (ref: ObjectRef, depth: number): Promise<NodeInfo | null> => {
     const key = refKey(ref);
@@ -57,7 +83,7 @@ export async function walkTree(
     }
     seen.add(key);
     const call = <T>(member: string, iface = ACCESSIBLE, sig?: string, body?: unknown[]) =>
-      transport.call<T>(ref.bus, ref.path, iface, member, sig, body);
+      limited(async () => await transport.call<T>(ref.bus, ref.path, iface, member, sig, body));
     try {
       const [role, states, interfaces, props, childRefs] = await Promise.all([
         call<number>('GetRole'),

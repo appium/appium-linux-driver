@@ -16,6 +16,9 @@ concurrency:
 env:
   CI: true
 
+permissions:
+  contents: read
+
 jobs:
   gnome:
     name: e2e (headless GNOME)

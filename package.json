@@ -69,8 +69,7 @@
     "asyncbox": "^7.1.0",
     "dbus-native": "^0.x",
     "fontoxpath": "^3.34.0",
-    "lru-cache": "^11.6.0",
-    "teen_process": "^5.0.1"
+    "lru-cache": "^11.6.0"
   },
   "devDependencies": {
     "@appium/archward": "^1.2.0",

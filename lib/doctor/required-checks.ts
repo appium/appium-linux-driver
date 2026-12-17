@@ -1,7 +1,7 @@
 import type {AppiumLogger, DoctorCheckResult, IDoctorCheck} from '@appium/types';
 import {console as cliConsole, doctor} from 'appium/support.js';
 
-import {connectAtspi} from '../atspi/index.js';
+import {connectAtspi, listApplications} from '../atspi/index.js';
 
 /** Checks that the host runs Linux */
 export class LinuxPlatformCheck implements IDoctorCheck {
@@ -43,7 +43,11 @@ export class AtspiBusCheck implements IDoctorCheck {
     }
     try {
       const connection = await connectAtspi(5000);
-      connection.close();
+      try {
+        await listApplications(connection.a11y); // proves that the registry answers, not only the launcher
+      } finally {
+        connection.close();
+      }
       return doctor.ok('The AT-SPI accessibility bus is reachable');
     } catch (e) {
       return doctor.nok((e as Error).message);

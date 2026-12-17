@@ -10,6 +10,10 @@ export interface FakeNode {
   stateBits?: number[];
   interfaces?: string[];
   children?: string[];
+  /** Text content; setting it through `EditableText` updates it */
+  text?: string;
+  /** Names of the `Action` interface; the interface is missing when unset */
+  actions?: string[];
   /** Makes every call to this node fail with the given message */
   fail?: string;
 }
@@ -79,9 +83,30 @@ export class FakeTransport implements AtspiTransport {
             : Object.entries(props).map(([k, v]) => [k, variant(typeof v === 'number' ? 'i' : 's', v)])
         ) as T;
       }
+      case 'org.a11y.atspi.Action.GetActions':
+        return this.requireIface(node, 'actions').map((name) => [name, '', '']) as T;
+      case 'org.a11y.atspi.Action.DoAction':
+        this.requireIface(node, 'actions');
+        return true as T;
+      case 'org.a11y.atspi.Text.GetText':
+        return this.requireIface(node, 'text') as T;
+      case 'org.a11y.atspi.EditableText.SetTextContents':
+        this.requireIface(node, 'text');
+        node.text = String(body?.[0]);
+        return true as T;
+      case 'org.a11y.atspi.Component.GrabFocus':
+        return true as T;
       default:
         throw new Error(`FakeTransport: unsupported call ${iface}.${member} (${JSON.stringify(body)})`);
     }
+  }
+
+  private requireIface<K extends 'actions' | 'text'>(node: FakeNode, key: K): NonNullable<FakeNode[K]> {
+    const value = node[key];
+    if (value === undefined) {
+      throw new Error('org.freedesktop.DBus.Error.UnknownMethod: no such interface');
+    }
+    return value as NonNullable<FakeNode[K]>;
   }
 
   close(): void {}

@@ -9,7 +9,7 @@ import {getModuleRoot} from '../../lib/utils/index.js';
 
 const SCRIPT = path.join(getModuleRoot(), 'scripts', 'install.mjs');
 const PLATFORM = `${process.platform}-${process.arch}`;
-const WORKING_HELPER = `#!/bin/sh\ncat >/dev/null\necho '{"id":1,"result":{"protocol":1,"version":"0.0.0"}}'\n`;
+const WORKING_HELPER = `#!/bin/sh\nread -r _line\necho '{"id":1,"result":{"protocol":1,"version":"0.0.0"}}'\n`;
 
 describe('install script', {skip: process.platform !== 'linux'}, () => {
   let root: string;

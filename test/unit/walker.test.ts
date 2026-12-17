@@ -71,3 +71,26 @@ describe('walkTree', () => {
     await assert.rejects(walkTree(new FakeTransport(nodes), ref('/root')), /gone/);
   });
 });
+
+describe('walkTree concurrency', () => {
+  it('never has more than 64 calls in flight', async () => {
+    const children = Array.from({length: 300}, (_, i) => `/c${i}`);
+    const nodes = [{path: '/root', role: 75, children}, ...children.map((path) => ({path}))];
+    const fake = new FakeTransport(nodes);
+    let active = 0;
+    let peak = 0;
+    const inner = fake.call.bind(fake);
+    fake.call = async (...args: Parameters<typeof inner>) => {
+      peak = Math.max(peak, ++active);
+      try {
+        await new Promise((resolve) => setImmediate(resolve));
+        return await inner(...args);
+      } finally {
+        active--;
+      }
+    };
+    const tree = await walkTree(fake, ref('/root'));
+    assert.equal(countNodes(tree), 301);
+    assert.ok(peak <= 64, `peak was ${peak}`);
+  });
+});

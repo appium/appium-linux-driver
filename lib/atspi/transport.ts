@@ -77,8 +77,7 @@ export async function connectAtspi(timeoutMs?: number): Promise<AtspiConnection>
         'of the user that owns the apps to automate.',
     );
   }
-  const sessionBus = dbus.sessionBus();
-  const session = new DbusNativeTransport(sessionBus, timeoutMs);
+  const session = new DbusNativeTransport(dbus.sessionBus(), timeoutMs);
   let address: string;
   try {
     address = await session.call<string>(A11Y_BUS_NAME, '/org/a11y/bus', 'org.a11y.Bus', 'GetAddress');
@@ -90,10 +89,16 @@ export async function connectAtspi(timeoutMs?: number): Promise<AtspiConnection>
       {cause: e},
     );
   }
-  const a11y = new DbusNativeTransport(
-    dbus.createClient({busAddress: address, authMethods: ['EXTERNAL'], direction: 'initiator'}),
-    timeoutMs,
-  );
+  let a11y: DbusNativeTransport;
+  try {
+    a11y = new DbusNativeTransport(
+      dbus.createClient({busAddress: address, authMethods: ['EXTERNAL'], direction: 'initiator'}),
+      timeoutMs,
+    );
+  } catch (e) {
+    session.close();
+    throw e;
+  }
   return {a11y, session, close: () => (a11y.close(), session.close())};
 }
 
@@ -124,10 +129,21 @@ export async function getBusPid(a11y: AtspiTransport, busName: string): Promise<
 }
 
 class DbusNativeTransport implements AtspiTransport {
+  private failure: Error | null = null;
+  private readonly inFlight = new Set<(e: Error) => void>();
+
   constructor(
     private readonly bus: MessageBus,
     private readonly timeoutMs: number = DEFAULT_CALL_TIMEOUT_MS,
-  ) {}
+  ) {
+    // dbus-native emits connection errors without a default handler, which would crash the Appium server
+    bus.connection.on('error', (e: Error) => {
+      this.failure = e;
+      for (const reject of this.inFlight) {
+        reject(e);
+      }
+    });
+  }
 
   call<T = unknown>(
     dest: string,
@@ -137,15 +153,25 @@ class DbusNativeTransport implements AtspiTransport {
     signature?: string,
     body?: unknown[],
   ): Promise<T> {
+    if (this.failure) {
+      return Promise.reject(new Error(`The D-Bus connection failed: ${this.failure.message}`));
+    }
     return new Promise<T>((resolve, reject) => {
       // Some toolkits never answer a call (seen with Chromium's AT-SPI Cache)
-      const timer = setTimeout(
-        () => reject(new Error(`No reply within ${this.timeoutMs}ms to ${iface}.${member} on ${dest}${path}`)),
-        this.timeoutMs,
-      );
+      const timer = setTimeout(() => {
+        this.inFlight.delete(fail);
+        reject(new Error(`No reply within ${this.timeoutMs}ms to ${iface}.${member} on ${dest}${path}`));
+      }, this.timeoutMs);
+      const fail = (e: Error) => {
+        clearTimeout(timer);
+        this.inFlight.delete(fail);
+        reject(new Error(`The D-Bus connection failed: ${e.message}`));
+      };
+      this.inFlight.add(fail);
       // oxlint-disable-next-line promise/prefer-await-to-callbacks -- dbus-native only offers callbacks
       this.bus.invoke({destination: dest, path, interface: iface, member, signature, body}, (err, result) => {
         clearTimeout(timer);
+        this.inFlight.delete(fail);
         if (err) {
           reject(err);
         } else {

@@ -10,6 +10,11 @@ const BOOLEAN_STATES = ['enabled', 'showing', 'visible', 'focused', 'selected', 
 export const isEnabled = (states: readonly string[]): boolean =>
   states.includes('enabled') || states.includes('sensitive');
 
+/** Drops characters that XML 1.0 cannot represent; apps may put anything into names */
+const xmlSafe = (value: string): string =>
+  // oxlint-disable-next-line no-control-regex -- the point is to match control characters
+  value.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]/g, '');
+
 /** XML tag for an AT-SPI role name. `push button` becomes `push_button`, as in KDE's selenium-webdriver-at-spi */
 export function roleToTag(role: string): string {
   return role.replace(/[^A-Za-z0-9_.-]+/g, '_').replace(/^([^A-Za-z_])/, '_$1');
@@ -31,10 +36,10 @@ export function buildDocument(tree: NodeInfo): TreeDocument {
   const build = (info: NodeInfo): Element => {
     const el = doc.createElement(roleToTag(info.roleName));
     nodes.set(el, info);
-    el.setAttribute('name', info.name);
+    el.setAttribute('name', xmlSafe(info.name));
     el.setAttribute('role', info.roleName);
-    el.setAttribute('description', info.description);
-    el.setAttribute('accessibility-id', info.accessibleId);
+    el.setAttribute('description', xmlSafe(info.description));
+    el.setAttribute('accessibility-id', xmlSafe(info.accessibleId));
     for (const state of BOOLEAN_STATES) {
       // GTK sets `sensitive` but not `enabled`, Qt sets both
       const on = state === 'enabled' ? isEnabled(info.states) : info.states.includes(state);

@@ -1,11 +1,13 @@
 import assert from 'node:assert/strict';
+import {existsSync} from 'node:fs';
+import path from 'node:path';
 import {describe, it} from 'node:test';
 
 import {getModuleRoot, isSameOrDescendant} from '../../lib/utils/index.js';
 
 describe('utils', () => {
   it('finds the module root', () => {
-    assert.match(getModuleRoot(), /appium-linux-driver|\/work$/);
+    assert.ok(existsSync(path.join(getModuleRoot(), 'package.json')));
   });
 
   it("recognises a process as its own and its parent's descendant", {skip: process.platform !== 'linux'}, async () => {

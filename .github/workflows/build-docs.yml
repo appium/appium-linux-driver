@@ -16,6 +16,9 @@ on:
       - 'mkdocs.yml'
       - '.github/workflows/build-docs.yml' # this file
 
+permissions:
+  contents: read
+
 jobs:
   docs:
     name: Docs

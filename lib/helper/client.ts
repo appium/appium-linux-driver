@@ -12,6 +12,7 @@ import type {HelperInfo, HelperRequest, HelperResponse} from './protocol.js';
 /** File name of the helper executable */
 export const HELPER_BINARY = 'appium-linux-helper';
 const REQUEST_TIMEOUT_MS = 30_000;
+const MAX_LOGGED_LINE = 200;
 
 /**
  * Where the prebuilt helper of a platform lives inside this package.
@@ -40,7 +41,8 @@ export function resolveHelperPath(explicit?: string): string | null {
     getPrebuiltHelperPath(),
   ];
   const found = candidates.find((c): c is string => !!c && existsSync(c));
-  if (found) {
+  // Only files of this package are repaired: a user-supplied path is never ours to chmod
+  if (found && found.startsWith(path.join(getModuleRoot(), path.sep))) {
     ensureExecutable(found);
   }
   return found ?? null;
@@ -64,6 +66,12 @@ export class HelperClient {
   ) {
     readline.createInterface({input: proc.stdout}).on('line', (line) => this.onLine(line));
     readline.createInterface({input: proc.stderr}).on('line', (line) => this.log.debug(`[helper] ${line}`));
+    // A failed spawn (wrong architecture, no permission) emits 'error' and never 'exit'
+    proc.once('error', (e) => {
+      this.closed = true;
+      this.failAll(new Error(`Cannot run the helper: ${e.message}`));
+    });
+    proc.stdin.on('error', () => {}); // a dead helper is reported through 'exit'
     proc.once('exit', (code, signal) => {
       this.closed = true;
       this.failAll(new Error(`The helper exited unexpectedly (code ${code}, signal ${signal})`));
@@ -119,7 +127,10 @@ export class HelperClient {
     if (this.closed) {
       return;
     }
-    const exited = new Promise<void>((resolve) => this.proc.once('exit', () => resolve()));
+    const exited = new Promise<void>((resolve) => {
+      this.proc.once('exit', () => resolve());
+      this.proc.once('error', () => resolve());
+    });
     this.proc.stdin.end();
     const timer = setTimeout(() => this.proc.kill('SIGKILL'), 2000);
     try {
@@ -134,7 +145,11 @@ export class HelperClient {
     try {
       msg = JSON.parse(line) as HelperResponse;
     } catch {
-      this.log.warn(`Ignoring a non-JSON line from the helper: ${line}`);
+      this.log.warn(`Ignoring a non-JSON line from the helper: ${line.slice(0, MAX_LOGGED_LINE)}`);
+      return;
+    }
+    if (typeof msg !== 'object' || msg === null || typeof msg.id !== 'number') {
+      this.log.warn(`Ignoring an unexpected message from the helper: ${line.slice(0, MAX_LOGGED_LINE)}`);
       return;
     }
     const pending = this.pending.get(msg.id);
@@ -159,7 +174,7 @@ export class HelperClient {
   }
 }
 
-// Package managers and artifact stores may drop the executable bit; repair it when we are allowed to
+// Package managers and artifact stores may drop the executable bit of the files they ship; repair it
 function ensureExecutable(file: string): void {
   try {
     accessSync(file, constants.X_OK);

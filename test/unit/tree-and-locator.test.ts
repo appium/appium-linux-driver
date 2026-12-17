@@ -108,3 +108,25 @@ describe('locators', () => {
     assert.throws(() => toXPath('css selector', 'x'), /Unsupported locator strategy/);
   });
 });
+
+describe('element-scoped selection', () => {
+  it('resolves relative expressions against the scope element', async () => {
+    const tree = await walkTree(new FakeTransport(calculatorApp()), ref('/panel'));
+    const doc = buildDocument(tree);
+    assert.deepEqual(
+      selectNodes(doc, './button', true).map((n) => n.name),
+      ['7', '+'],
+    );
+    assert.equal(selectNodes(doc, '*', true).length, 3);
+    assert.equal(selectNodes(doc, '//*', true).length, 3);
+  });
+});
+
+describe('page source', () => {
+  it('drops characters that XML cannot represent', async () => {
+    const nodes = calculatorApp();
+    nodes.find((n) => n.path === '/display')!.name = 'a\u0001b';
+    const doc = buildDocument(await walkTree(new FakeTransport(nodes), ref('/root')));
+    assert.match(serializePretty(doc.doc), /name="ab"/);
+  });
+});
