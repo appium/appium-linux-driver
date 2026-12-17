@@ -54,7 +54,7 @@ describe('install script', {skip: process.platform !== 'linux'}, () => {
     const result = run();
     assert.equal(result.status, 0);
     assert.match(result.stderr, /does not run on this host/);
-    assert.match(result.stderr, /cargo \(Rust 1\.78 or newer\) was not found/);
+    assert.match(result.stderr, /cargo \(Rust 1\.89 or newer\) was not found/);
   });
 
   it('says so when there is no prebuilt helper for the platform', () => {

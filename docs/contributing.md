@@ -18,9 +18,9 @@ npm run build
 - `lib/atspi/`: AT-SPI client over D-Bus (transport, tree walker, XML tree, element operations).
 - `lib/commands/`: Appium commands, attached to `LinuxDriver`.
 - `lib/helper/`: client of the native helper process.
-- `native/`: the Rust helper (input and capture; only the protocol skeleton exists yet).
+- `native/`: the Rust helper (input injection through libei; capture is planned).
 - `prebuilds/`: the helper binaries per `<platform>-<arch>`. Not in git: CI builds them and the release ships them.
-- `docker/`, `scripts/ci/`: headless test environment.
+- `docker/`, `scripts/ci/`: headless test environment and the development container.
 
 ## Tests
 
@@ -36,6 +36,56 @@ Functional tests need a Linux session with AT-SPI and GNOME Calculator. The easi
 export DOCKER_HOST=unix://$HOME/.colima/default/docker.sock   # Colima on macOS
 docker/run-in-docker.sh 'npm install && dbus-run-session -- scripts/ci/headless-gnome.sh scripts/ci/run-e2e.sh'
 ```
+
+That command builds everything from a clean copy of the sources each time. To work on the driver or the helper, use the
+development container below.
+
+## Developing on macOS
+
+The driver talks to the accessibility bus and the native helper to the compositor, so both need Linux. The TypeScript
+unit tests (`npm test`) and the helper's unit tests (`cargo test`) run on macOS as they are, but everything that
+needs a desktop session runs in a container: `docker/dev.sh` starts one with a headless GNOME session (Mutter, AT-SPI,
+GNOME Calculator, KCalc, the GTK 4 demos, Node.js, Rust with `rustfmt` and `clippy`).
+
+### Setup
+
+1. Install a container runtime, for example [Colima](https://github.com/abiosoft/colima) with the Docker CLI
+   (`brew install colima docker`), or Docker Desktop. Give the VM at least 4 CPUs, 6 GiB of memory and 40 GB of disk:
+   `colima start --cpu 4 --memory 6 --disk 40`.
+2. With Colima, point the Docker CLI at it: `export DOCKER_HOST=unix://$HOME/.colima/default/docker.sock`.
+3. Keep the repository under your home directory. Colima shares only that with the VM, so a clone in `/tmp` is empty
+   inside the container.
+
+The image is Linux for the architecture of the Mac (arm64 on Apple Silicon), which is what the helper's CI builds too.
+
+### Working in the container
+
+```bash
+docker/dev.sh                                 # a shell in a headless GNOME session; leave it with `exit`
+docker/dev.sh npm install                     # once, and after a change of the dependencies
+docker/dev.sh bash -c 'npm run build && npm test'
+docker/dev.sh cargo test --manifest-path native/Cargo.toml
+docker/dev.sh cargo clippy --manifest-path native/Cargo.toml --all-targets
+docker/dev.sh scripts/ci/run-e2e.sh           # builds the helper, starts Appium and runs the functional tests
+```
+
+The repository is mounted, so edits in your editor on macOS are seen at once. The Linux build output does not mix with
+the macOS one: `node_modules`, `native/target` and the cargo cache live in Docker volumes
+(`appium-linux-driver-dev-*`), so a rebuild only compiles what changed. Inside the shell, apps start in the
+session as on a desktop, for example `gnome-calculator &` or `kcalc &`, and `appium` and the helper
+(`native/target/debug/appium-linux-helper`) can talk to them. Format and lint on macOS as usual
+(`npm run format:check`, `npm run lint`, `cargo fmt --check` in `native/`), or run them in the container.
+
+To start over, remove the volumes: `docker volume rm $(docker volume ls -q --filter name=appium-linux-driver-dev)`.
+
+### Troubleshooting
+
+- `error getting credentials ... docker-credential-desktop`: the Docker config of the Mac refers to a credential helper
+  that Colima does not have. Use an empty config for this shell: `export DOCKER_CONFIG=$(mktemp -d)`.
+- `no space left on device`: the images and volumes fill the VM disk. Remove what is unused (`docker image prune -f`,
+  `docker builder prune -f`) or grow the disk with `colima start --disk 60`.
+- A container sees an empty or missing directory: the path is not under your home directory, see the setup.
+- The first run builds two images and downloads the toolchains, which takes a few minutes. Later runs start at once.
 
 ## Regenerating the AT-SPI tables
 
