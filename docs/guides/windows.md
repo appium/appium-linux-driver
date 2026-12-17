@@ -65,10 +65,12 @@ The script copies the extension to `~/.local/share/gnome-shell/extensions` (or `
 and adds it to the enabled extensions. **GNOME Shell finds extensions only when it starts**, so log out and in again
 afterwards; in a headless session, install it before the shell starts, as `scripts/ci/headless-gnome.sh` does.
 
+`appium driver run linux uninstall-gnome-extension` removes it again and takes it out of the enabled extensions. Both
+scripts take these options after `--`:
+
 | Option | Effect |
 |--|--|
-| `--uninstall` | Removes the extension and takes it out of the enabled extensions |
-| `--no-enable` | Only copies or removes the files; enable it yourself, for example with `gnome-extensions enable windows@linux-driver.appium.io` |
+| `--files-only` | Only copies or removes the files and leaves the enabled extensions alone; enable it yourself, for example with `gnome-extensions enable windows@linux-driver.appium.io` |
 | `--dir <path>` | Uses this extensions directory instead of the one of the user |
 
 While it is enabled, any program on the session bus of the user can read and move the windows of the user, which is

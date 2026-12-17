@@ -8,11 +8,11 @@ import {afterEach, beforeEach, describe, it} from 'node:test';
 import {getModuleRoot} from '../../lib/utils/index.js';
 
 const ROOT = getModuleRoot();
-const SCRIPT = path.join(ROOT, 'scripts', 'install-gnome-extension.mjs');
+const script = (name: string) => path.join(ROOT, 'scripts', `${name}-gnome-extension.mjs`);
 const EXTENSION = path.join(ROOT, 'native', 'shell-extension');
 const {uuid} = JSON.parse(readFileSync(path.join(EXTENSION, 'metadata.json'), 'utf8'));
 
-describe('install-gnome-extension script', () => {
+describe('install-gnome-extension and uninstall-gnome-extension scripts', () => {
   let dir: string;
 
   beforeEach(() => {
@@ -23,22 +23,24 @@ describe('install-gnome-extension script', () => {
     rmSync(dir, {recursive: true, force: true});
   });
 
-  const run = (...args: string[]) => spawnSync(process.execPath, [SCRIPT, ...args], {encoding: 'utf8'});
+  const run = (...args: string[]) => spawnSync(process.execPath, [script('install'), ...args], {encoding: 'utf8'});
+  const uninstall = (...args: string[]) =>
+    spawnSync(process.execPath, [script('uninstall'), ...args], {encoding: 'utf8'});
 
   it('copies the extension to the directory, replacing an older copy', () => {
     const target = path.join(dir, uuid);
-    assert.equal(run('--dir', dir, '--no-enable').status, 0);
+    assert.equal(run('--dir', dir, '--files-only').status, 0);
     assert.equal(
       readFileSync(path.join(target, 'extension.js'), 'utf8'),
       readFileSync(path.join(EXTENSION, 'extension.js'), 'utf8'),
     );
     assert.ok(existsSync(path.join(target, 'metadata.json')));
-    assert.equal(run('--dir', dir, '--no-enable').status, 0);
+    assert.equal(run('--dir', dir, '--files-only').status, 0);
   });
 
   it('removes it again', () => {
-    run('--dir', dir, '--no-enable');
-    const result = run('--dir', dir, '--no-enable', '--uninstall');
+    run('--dir', dir, '--files-only');
+    const result = uninstall('--dir', dir, '--files-only');
     assert.equal(result.status, 0);
     assert.ok(!existsSync(path.join(dir, uuid)));
   });

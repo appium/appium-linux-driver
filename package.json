@@ -103,6 +103,7 @@
     "mainClass": "LinuxDriver",
     "scripts": {
       "install-gnome-extension": "scripts/install-gnome-extension.mjs",
+      "uninstall-gnome-extension": "scripts/uninstall-gnome-extension.mjs",
       "configure-gnome-session": "scripts/configure-gnome-session.mjs"
     },
     "doctor": {
