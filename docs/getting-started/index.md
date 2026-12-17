@@ -4,13 +4,35 @@ title: Getting Started
 
 ## Requirements
 
-- A Linux machine with a desktop session, or a headless compositor (see
-  [Headless Sessions](../guides/headless-sessions.md)).
-- `at-spi2-core` (provides the accessibility bus). Run `appium driver doctor linux` to check.
-- Appium 3 or newer, and Node.js as required by Appium.
+| Component | Minimum | Notes |
+|--|--|--|
+| Appium | 4.0.0 | |
+| Node.js | 22.22.2, 24.15.0 or 26 | npm 10 or newer |
+| Operating system | Linux, x64 or arm64 | Not macOS or Windows |
+| glibc | 2.35 | Needed by the prebuilt helper only, see below. Ubuntu 22.04, Debian 12, Fedora and RHEL 10 or newer qualify |
+| Accessibility bus | `at-spi2-core` | Provides `org.a11y.Bus`; GNOME and KDE install it by default |
+| Session | A user D-Bus session | `DBUS_SESSION_BUS_ADDRESS` must be set; `WAYLAND_DISPLAY` or `DISPLAY` for the apps' windows |
 
 Appium has to run **inside the session that owns the applications**: it needs the session's
-`DBUS_SESSION_BUS_ADDRESS` and, for Wayland apps, its `WAYLAND_DISPLAY`.
+`DBUS_SESSION_BUS_ADDRESS` and, for Wayland apps, its `WAYLAND_DISPLAY`. A headless compositor works too, see
+[Headless Sessions](../guides/headless-sessions.md).
+
+The applications must publish an accessibility tree: GTK 3 and 4 do by default, Qt and Electron need the
+settings from [Accessibility Setup](../guides/accessibility-setup.md).
+
+### Native helper
+
+Pointer and keyboard input and screen capture need the native helper, which is optional. The npm package ships
+prebuilt binaries for `linux-x64` and `linux-arm64`, so no toolchain is needed on those. The binaries are built
+on Ubuntu 22.04 and need **glibc 2.35 or newer**.
+
+When the package is installed, a hook runs the prebuilt binary. If it does not run on the host (older or
+musl-based distributions such as RHEL 9, Debian 11 and Alpine, or another architecture), the hook builds the
+helper from source with `cargo`, which needs Rust 1.78 or newer. The install never fails because of the helper:
+without a working binary only pointer and keyboard input and screen capture are unavailable. You can also point
+`appium:helperPath` to your own binary. Set `APPIUM_LINUX_SKIP_HELPER_BUILD=1` to skip the hook.
+
+Run `appium driver doctor linux` to check all of this.
 
 ## Installation
 
@@ -19,7 +41,7 @@ appium driver install --source=npm appium-linux-driver
 appium driver doctor linux
 ```
 
-To build the optional native helper (needs a Rust toolchain):
+To build the optional native helper from source instead of using the prebuilt one (needs Rust 1.78+):
 
 ```bash
 cd "$(appium driver list --installed --json | jq -r '.linux.installPath')" && npm run build:helper

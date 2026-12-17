@@ -19,6 +19,7 @@ npm run build
 - `lib/commands/`: Appium commands, attached to `LinuxDriver`.
 - `lib/helper/`: client of the native helper process.
 - `native/`: the Rust helper (input and capture; only the protocol skeleton exists yet).
+- `prebuilds/`: the helper binaries per `<platform>-<arch>`. Not in git: CI builds them and the release ships them.
 - `docker/`, `scripts/ci/`: headless test environment.
 
 ## Tests

@@ -2,6 +2,8 @@
 # Runs the same on Apple Silicon (arm64) and CI (amd64).  See docs/guides/headless-sessions.md
 FROM ubuntu:26.04
 ENV DEBIAN_FRONTEND=noninteractive
+# The e2e image runs against the sources; the install hook would only add a needless cargo build
+ENV APPIUM_LINUX_SKIP_HELPER_BUILD=1
 ARG NODE_VERSION=24.15.0
 
 RUN apt-get update && apt-get install -y --no-install-recommends \

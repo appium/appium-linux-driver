@@ -1,6 +1,6 @@
 import {spawn} from 'node:child_process';
 import type {ChildProcessWithoutNullStreams} from 'node:child_process';
-import {existsSync} from 'node:fs';
+import {accessSync, chmodSync, constants, existsSync} from 'node:fs';
 import path from 'node:path';
 import readline from 'node:readline';
 
@@ -14,7 +14,19 @@ export const HELPER_BINARY = 'appium-linux-helper';
 const REQUEST_TIMEOUT_MS = 30_000;
 
 /**
- * Looks the helper up: explicit path, `APPIUM_LINUX_HELPER`, then the in-tree cargo build.
+ * Where the prebuilt helper of a platform lives inside this package.
+ *
+ * @param platform - Node.js platform name, the running one by default
+ * @param arch - Node.js CPU architecture, the running one by default
+ * @returns The path, e.g. `<module root>/prebuilds/linux-x64/appium-linux-helper`; the file may not exist
+ */
+export function getPrebuiltHelperPath(platform: string = process.platform, arch: string = process.arch): string {
+  return path.join(getModuleRoot(), 'prebuilds', `${platform}-${arch}`, HELPER_BINARY);
+}
+
+/**
+ * Looks the helper up: explicit path, `APPIUM_LINUX_HELPER`, the cargo build of this checkout (the install
+ * script makes one when the prebuilt binary does not run), then the prebuilt binary of this platform.
  *
  * @param explicit - A path given by the user, e.g. through `appium:helperPath`
  * @returns The first existing candidate, or null if the helper is not installed
@@ -25,8 +37,13 @@ export function resolveHelperPath(explicit?: string): string | null {
     process.env.APPIUM_LINUX_HELPER,
     path.join(getModuleRoot(), 'native', 'target', 'release', HELPER_BINARY),
     path.join(getModuleRoot(), 'native', 'target', 'debug', HELPER_BINARY),
+    getPrebuiltHelperPath(),
   ];
-  return candidates.find((c): c is string => !!c && existsSync(c)) ?? null;
+  const found = candidates.find((c): c is string => !!c && existsSync(c));
+  if (found) {
+    ensureExecutable(found);
+  }
+  return found ?? null;
 }
 
 interface Pending {
@@ -138,6 +155,19 @@ export class HelperClient {
       clearTimeout(pending.timer);
       pending.reject(error);
       this.pending.delete(id);
+    }
+  }
+}
+
+// Package managers and artifact stores may drop the executable bit; repair it when we are allowed to
+function ensureExecutable(file: string): void {
+  try {
+    accessSync(file, constants.X_OK);
+  } catch {
+    try {
+      chmodSync(file, 0o755);
+    } catch {
+      // not ours to change; spawning reports the problem
     }
   }
 }

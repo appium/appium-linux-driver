@@ -1,0 +1,67 @@
+name: Build the native helper (Reusable)
+
+# Prebuilt appium-linux-helper binaries for every supported architecture, built natively on each runner
+# (like appium-ios' tuntap). Called as a PR smoke build (upload-artifacts: false) and from publish.js.yml
+# before publishing, so a release always ships the binaries.
+
+on:
+  workflow_call:
+    inputs:
+      upload-artifacts:
+        description: Upload each platform's binary as a workflow artifact
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+env:
+  # The oldest glibc the prebuilt binaries may need; they are built on ubuntu-22.04 (glibc 2.35) on purpose
+  MAX_GLIBC: '2.35'
+
+jobs:
+  prebuild:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runs-on: ubuntu-22.04
+            artifact: linux-x64
+          - runs-on: ubuntu-22.04-arm
+            artifact: linux-arm64
+    runs-on: ${{ matrix.runs-on }}
+    steps:
+    - uses: actions/checkout@v7
+
+    - name: Build the helper
+      run: cargo build --release --locked --manifest-path native/Cargo.toml
+
+    - name: Stage the binary
+      run: |
+        mkdir -p "prebuilds/${{ matrix.artifact }}"
+        install -m 755 native/target/release/appium-linux-helper "prebuilds/${{ matrix.artifact }}/"
+        strip "prebuilds/${{ matrix.artifact }}/appium-linux-helper"
+        file "prebuilds/${{ matrix.artifact }}/appium-linux-helper"
+
+    - name: Check the glibc requirement
+      run: |
+        binary="prebuilds/${{ matrix.artifact }}/appium-linux-helper"
+        needed="$(objdump -T "$binary" | grep -o 'GLIBC_[0-9.]*' | sed 's/GLIBC_//' | sort -V | tail -1)"
+        echo "The binary needs glibc ${needed:-none}"
+        if [ -n "$needed" ] && [ "$(printf '%s\n%s\n' "$needed" "$MAX_GLIBC" | sort -V | tail -1)" != "$MAX_GLIBC" ]; then
+          echo "::error::The helper needs glibc $needed, newer than the allowed $MAX_GLIBC"
+          exit 1
+        fi
+
+    - name: Smoke test
+      run: |
+        reply="$(echo '{"id":1,"method":"version"}' | "prebuilds/${{ matrix.artifact }}/appium-linux-helper" | head -1)"
+        echo "$reply"
+        echo "$reply" | grep -q '"protocol":1'
+
+    - name: Upload the prebuild
+      if: ${{ inputs.upload-artifacts }}
+      uses: actions/upload-artifact@v7
+      with:
+        name: helper-prebuild-${{ matrix.artifact }}
+        path: prebuilds/

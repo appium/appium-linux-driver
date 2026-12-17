@@ -162,3 +162,4 @@ site/
 
 # Rust helper
 native/target/
+prebuilds/

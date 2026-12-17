@@ -43,4 +43,4 @@ Exactly one of `appium:appPath` and `appium:processId` is required.
 
 | Name | Type | Default | Description |
 | -- | -- | -- | -- |
-| `appium:helperPath` | `string` | Not specified | Path to the `appium-linux-helper` binary. Otherwise `$APPIUM_LINUX_HELPER`, then `native/target/{release,debug}`. |
+| `appium:helperPath` | `string` | Not specified | Path to the `appium-linux-helper` binary. Otherwise `$APPIUM_LINUX_HELPER`, the prebuilt binary of the host (`prebuilds/<platform>-<arch>`), then `native/target/{release,debug}`. |

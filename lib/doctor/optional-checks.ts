@@ -11,7 +11,9 @@ export class OptionalHelperCheck implements IDoctorCheck {
   async diagnose(): Promise<DoctorCheckResult> {
     const helper = resolveHelperPath();
     if (!helper) {
-      return doctor.nokOptional('The native helper binary cannot be found (needed for pointer/keyboard input)');
+      return doctor.nokOptional(
+        `No native helper binary for ${process.platform}-${process.arch} was found (needed for pointer/keyboard input)`,
+      );
     }
     const client = HelperClient.start(helper, this.log);
     try {
@@ -27,8 +29,9 @@ export class OptionalHelperCheck implements IDoctorCheck {
   /** @returns What the user should do to make the check pass */
   async fix(): Promise<string> {
     return (
-      `Build the helper with ${cliConsole.styleText('bold', 'npm run build:helper')} (needs a Rust toolchain), ` +
-      `or point ${cliConsole.styleText('bold', 'APPIUM_LINUX_HELPER')} to a prebuilt binary`
+      `Prebuilt binaries ship for linux-x64 and linux-arm64. Elsewhere build the helper with ` +
+      `${cliConsole.styleText('bold', 'npm run build:helper')} (needs a Rust toolchain), ` +
+      `or point ${cliConsole.styleText('bold', 'APPIUM_LINUX_HELPER')} to a binary`
     );
   }
 

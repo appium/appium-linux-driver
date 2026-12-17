@@ -25,6 +25,7 @@
     "build/lib",
     "scripts",
     "!scripts/ci",
+    "prebuilds",
     "native/Cargo.toml",
     "native/Cargo.lock",
     "native/src",
@@ -57,6 +58,7 @@
     "dev:docs": "appium-docs build --serve",
     "publish:docs": "appium-docs build --deploy --push -b docs-site -m 'docs: build docs for appium-linux-driver@%s' --alias latest --use-prefixed-major-deploy-version",
     "install-docs-deps": "appium-docs init --no-mkdocs",
+    "install": "node scripts/install.mjs",
     "prepare": "npm run build",
     "prepublishOnly": "echo 'appium-linux-driver is private and must not be published yet' >&2 && exit 1",
     "test": "node --enable-source-maps --test --test-timeout=60000 \"build/test/unit/**/*.test.js\"",
@@ -86,6 +88,9 @@
   "engines": {
     "node": "^22.22.2 || ^24.15.0 || >=26.0.0",
     "npm": ">=10"
+  },
+  "allowScripts": {
+    "appium-linux-driver": true
   },
   "appium": {
     "driverName": "linux",

@@ -57,3 +57,8 @@ jobs:
       name: Run clippy
     - run: cargo test --manifest-path native/Cargo.toml
       name: Run helper tests
+
+  prebuild:
+    uses: ./.github/workflows/helper-prebuild.yml
+    with:
+      upload-artifacts: false
