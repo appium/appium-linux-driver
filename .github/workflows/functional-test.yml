@@ -47,6 +47,4 @@ jobs:
       run: |
         export NPM_CACHE_DIR="$HOME/.npm-docker"
         mkdir -p "$NPM_CACHE_DIR" && chmod -R a+rwX "$NPM_CACHE_DIR"
-        docker/run-in-docker.sh \
-          'npm install --no-package-lock
-          && dbus-run-session -- scripts/ci/headless-gnome.sh scripts/ci/run-e2e.sh'
+        docker/run-in-docker.sh 'npm install --no-package-lock && dbus-run-session -- scripts/ci/headless-gnome.sh scripts/ci/run-e2e.sh'
