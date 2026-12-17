@@ -124,18 +124,7 @@ pub fn connect() -> Result<Box<dyn Backend>, String> {
     libei.wait_for_devices(deadline)?;
     libei.settle()?;
     libei.load_keymap();
-    // A helper that was killed in the middle of a text leaves its scratch keys in the keymap of the session
-    if libei.can_set_keymap && libei.keymap.as_ref().is_some_and(Keymap::has_scratch) {
-        libei
-            .reset_keymap()
-            .map_err(|_| "cannot reset the keymap that an earlier helper left".to_string())?;
-        libei.load_keymap();
-    }
-    if let Some(keymap) = libei.keymap.as_ref().filter(|_| libei.can_set_keymap) {
-        if keymap.capacity() == 0 {
-            eprintln!("the keymap has no free keys, so only characters of the layout can be typed");
-        }
-    }
+    libei.reset_left_keymap();
     Ok(Box::new(libei))
 }
 
@@ -296,6 +285,26 @@ impl Libei {
             .map(|t| &t.device)
     }
 
+    /// Resets the keymap if a helper that was killed in the middle of a text left scratch keys in it. A failure is
+    /// logged and costs only the characters beyond the layout, not the input.
+    fn reset_left_keymap(&mut self) {
+        if !self.can_set_keymap {
+            return;
+        }
+        if self.keymap.as_ref().is_some_and(Keymap::has_scratch) {
+            match self.reset_keymap() {
+                Ok(()) => self.load_keymap(),
+                Err(BackendError::Lost(e) | BackendError::Failed(e) | BackendError::Invalid(e)) => {
+                    eprintln!("cannot reset the keymap that an earlier helper left: {e}");
+                    self.keymap = None;
+                }
+            }
+        }
+        if self.keymap.as_ref().is_some_and(|k| k.capacity() == 0) {
+            eprintln!("the keymap has no free keys, so only characters of the layout can be typed");
+        }
+    }
+
     fn load_keymap(&mut self) {
         let keymap = self.read_keymap();
         self.layout = keymap.as_deref().and_then(layout_of_keymap);
@@ -349,7 +358,8 @@ impl Libei {
         Ok(())
     }
 
-    /// Puts the compositor's own keymap back; the flag stays set if that fails, so that the next call tries again
+    /// Puts the compositor's own keymap back; the flag stays set if that fails, so that the next input call tries
+    /// again (see `emulate`)
     fn reset_keymap(&mut self) -> Result<(), BackendError> {
         self.set_keymap(None)?;
         self.keymap_changed = false;
@@ -367,6 +377,9 @@ impl Libei {
     where
         F: FnOnce(&Device),
     {
+        if self.keymap_changed {
+            self.reset_keymap()?;
+        }
         self.pump(Duration::ZERO).map_err(BackendError::Lost)?;
         if self.disconnected {
             return Err(BackendError::Lost(
@@ -497,11 +510,11 @@ impl Backend for Libei {
         })
     }
 
-    fn keysyms(&self) -> Option<&dyn Keysyms> {
+    fn get_keysyms(&self) -> Option<&dyn Keysyms> {
         Some(self)
     }
 
-    fn keysyms_mut(&mut self) -> Option<&mut dyn Keysyms> {
+    fn get_keysyms_mut(&mut self) -> Option<&mut dyn Keysyms> {
         Some(self)
     }
 }

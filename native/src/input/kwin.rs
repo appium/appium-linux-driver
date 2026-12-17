@@ -40,10 +40,11 @@ const ROUNDTRIP_TIMEOUT: Duration = Duration::from_secs(5);
 const BATCH: u32 = 64;
 /// The version of the interface that has `keyboard_keysym` (KWin 6.5)
 const KEYSYM_VERSION: u32 = 6;
-/// The first KWin that gives a keysym without a key a scratch key; 6.5 only types the keysyms that a key has
-const SCRATCH_KEYS_FROM: (u32, u32, u32) = (6, 6, 0);
-/// The first KWin that keeps held modifiers for a keysym that a key has (6.8 beta); before it they are replaced
-const KEEPS_MODIFIERS_FROM: (u32, u32, u32) = (6, 7, 91);
+/// The first KWin that gives a keysym without a key a scratch key: the 6.6 beta, which is tagged 6.5.90; 6.5.0 to
+/// 6.5.6 only type the keysyms that a key has
+const SCRATCH_KEYS_FROM: (u32, u32, u32) = (6, 5, 90);
+/// How long the KWin version may take to read; the D-Bus setup has no timeout of its own
+const VERSION_TIMEOUT: Duration = Duration::from_secs(3);
 
 /// The logical position and size of an output; the parts arrive in separate events
 #[derive(Default, Clone, Copy)]
@@ -164,12 +165,36 @@ pub fn connect() -> Result<Box<dyn Backend>, String> {
         last_motion: None,
         last_position: None,
         pending: 0,
-        version: kwin_version(),
+        version: read_version_logged(),
     }))
 }
 
+fn read_version_logged() -> Option<(u32, u32, u32)> {
+    let version = read_kwin_version();
+    if version.is_none() {
+        eprintln!("cannot read the KWin version: characters beyond the layout are not typed");
+    }
+    version
+}
+
+/// Whether a keysym that a key has keeps the held modifiers. KWin 6.5 never reset them, 6.6.0 to 6.6.5 do, and 6.6.6
+/// and 6.7.0 or later keep them again (KDE bug 519690); the betas in between are not known to have the fix.
+fn keeps_modifiers(version: (u32, u32, u32)) -> bool {
+    !((6, 5, 90)..(6, 7, 0)).contains(&version) || ((6, 6, 6)..(6, 6, 90)).contains(&version)
+}
+
+/// Reads the version of KWin, within `VERSION_TIMEOUT`
+fn read_kwin_version() -> Option<(u32, u32, u32)> {
+    let (sender, receiver) = std::sync::mpsc::channel();
+    // A thread bounds the bus setup, which has no timeout; one that hangs is left behind
+    std::thread::spawn(move || {
+        let _ = sender.send(query_kwin_version());
+    });
+    receiver.recv_timeout(VERSION_TIMEOUT).ok().flatten()
+}
+
 /// Reads the version from KWin's support information; the Wayland interface has the same version in 6.5 and 6.6
-fn kwin_version() -> Option<(u32, u32, u32)> {
+fn query_kwin_version() -> Option<(u32, u32, u32)> {
     let bus = BusBuilder::session()
         .ok()?
         .method_timeout(ROUNDTRIP_TIMEOUT)
@@ -180,6 +205,7 @@ fn kwin_version() -> Option<(u32, u32, u32)> {
     parse_version(&info)
 }
 
+/// The version in the support information of KWin, e.g. `KWin version: 6.6.7`
 fn parse_version(info: &str) -> Option<(u32, u32, u32)> {
     let version = info
         .lines()
@@ -333,11 +359,11 @@ impl Backend for Kwin {
         Ok(())
     }
 
-    fn keysyms(&self) -> Option<&dyn Keysyms> {
+    fn get_keysyms(&self) -> Option<&dyn Keysyms> {
         Some(self)
     }
 
-    fn keysyms_mut(&mut self) -> Option<&mut dyn Keysyms> {
+    fn get_keysyms_mut(&mut self) -> Option<&mut dyn Keysyms> {
         Some(self)
     }
 }
@@ -365,9 +391,17 @@ impl Keysyms for Kwin {
         }
     }
 
+    fn layout_only_reason(&self) -> Option<String> {
+        Some(match self.version {
+            Some((major, minor, patch)) => {
+                format!("KWin {major}.{minor}.{patch} is older than 6.5.90")
+            }
+            None => "the KWin version could not be read".into(),
+        })
+    }
+
     fn keysym_keeps_held(&self, c: char) -> bool {
-        self.version.is_some_and(|v| v >= KEEPS_MODIFIERS_FROM)
-            && keysym_of(c).is_some_and(|k| self.has_key(k))
+        self.version.is_some_and(keeps_modifiers) && keysym_of(c).is_some_and(|k| self.has_key(k))
     }
 
     /// KWin gives the keysyms their keys itself
@@ -562,8 +596,24 @@ mod tests {
         assert_eq!(parse_version("KWin version: 6.7.91"), Some((6, 7, 91)));
         assert_eq!(parse_version("KWin version: 6.8"), Some((6, 8, 0)));
         assert_eq!(parse_version("Qt Version: 6.10.2"), None);
-        assert!(parse_version("KWin version: 6.7.91") >= Some(KEEPS_MODIFIERS_FROM));
-        assert!(parse_version("KWin version: 6.7.6") < Some(KEEPS_MODIFIERS_FROM));
+    }
+
+    #[test]
+    fn knows_the_kwin_versions_that_keep_held_modifiers() {
+        for (version, keeps) in [
+            ((6, 5, 6), true),
+            ((6, 5, 90), false),
+            ((6, 6, 0), false),
+            ((6, 6, 5), false),
+            ((6, 6, 6), true),
+            ((6, 6, 7), true),
+            ((6, 6, 90), false),
+            ((6, 7, 0), true),
+            ((6, 7, 6), true),
+            ((6, 8, 0), true),
+        ] {
+            assert_eq!(keeps_modifiers(version), keeps, "{version:?}");
+        }
     }
 
     #[test]

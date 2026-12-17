@@ -30,7 +30,8 @@ Input goes through the first backend that the session offers:
    until the pointer has rested for 150 ms, an empirical delay after which Qt clients do not miss it.
    A character beyond the layout goes by `keyboard_keysym` (interface version 6). KWin 6.5 serves that version but only
    types a keysym that a key has, so the helper reads the KWin version from `org.kde.KWin.supportInformation` and
-   reports `layout` instead of `any` before 6.6 or when it cannot tell. Before 6.8 a keysym also drops the held modifiers.
+   reports `layout` instead of `any` before 6.6 (the betas from 6.5.90 count) or when it cannot tell. KWin 6.6.0 to 6.6.5 and
+   the 6.6 betas also replace the held modifiers for a keysym, which the helper treats as dropping them.
 
 Without either, the helper answers with the error code `-32001` that names what was tried, and tries again after
 5 seconds; a lost connection is opened again on the next call. A key or button that is held keeps its libei device

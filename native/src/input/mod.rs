@@ -69,10 +69,11 @@ pub trait Backend {
         Ok(())
     }
     /// The way to type by keysym, if the backend has one
-    fn keysyms(&self) -> Option<&dyn Keysyms> {
+    fn get_keysyms(&self) -> Option<&dyn Keysyms> {
         None
     }
-    fn keysyms_mut(&mut self) -> Option<&mut dyn Keysyms> {
+    /// The same, to type with
+    fn get_keysyms_mut(&mut self) -> Option<&mut dyn Keysyms> {
         None
     }
 }
@@ -84,6 +85,10 @@ pub trait Keysyms {
     fn unicode(&self) -> Unicode;
     /// Whether `keysym` can type the character
     fn can_keysym(&self, c: char) -> bool;
+    /// Why only the characters of the layout can be typed, if that is the case, for the error message
+    fn layout_only_reason(&self) -> Option<String> {
+        None
+    }
     /// Whether `keysym` leaves the keys that are held alone: a character without a key of the layout does not
     fn keysym_keeps_held(&self, c: char) -> bool;
     /// Whether the character takes one of the keys that `prepare_keysyms` gives out
@@ -105,43 +110,6 @@ pub trait Keysyms {
     fn keysym(&mut self, c: char) -> Result<(), BackendError>;
     /// Undoes `prepare_keysyms`; it is called after every prepare, also after a failed one or a failed typing
     fn finish_keysyms(&mut self) -> Result<(), BackendError>;
-}
-
-/// The keysym typing of a backend, which is none for a backend without it
-impl dyn Backend + '_ {
-    fn unicode(&self) -> Unicode {
-        self.keysyms().map_or(Unicode::None, |k| k.unicode())
-    }
-    fn can_keysym(&self, c: char) -> bool {
-        self.keysyms().is_some_and(|k| k.can_keysym(c))
-    }
-    fn keysym_keeps_held(&self, c: char) -> bool {
-        self.keysyms().is_some_and(|k| k.keysym_keeps_held(c))
-    }
-    fn needs_key(&self, c: char) -> bool {
-        self.keysyms().is_none_or(|k| k.needs_key(c))
-    }
-    fn keysym_batch(&self) -> usize {
-        self.keysyms().map_or(usize::MAX, |k| k.keysym_batch())
-    }
-    fn mixes_codes_and_keysyms(&self) -> bool {
-        self.keysyms().is_none_or(|k| k.mixes_codes_and_keysyms())
-    }
-    fn prepare_keysyms(&mut self, chars: &[char]) -> Result<(), BackendError> {
-        self.keysyms_mut()
-            .map_or(Ok(()), |k| k.prepare_keysyms(chars))
-    }
-    fn keysym(&mut self, c: char) -> Result<(), BackendError> {
-        match self.keysyms_mut() {
-            Some(k) => k.keysym(c),
-            None => Err(BackendError::Failed(
-                "the backend cannot type by keysym".into(),
-            )),
-        }
-    }
-    fn finish_keysyms(&mut self) -> Result<(), BackendError> {
-        self.keysyms_mut().map_or(Ok(()), |k| k.finish_keysyms())
-    }
 }
 
 /// Why an `input.*` call failed
@@ -458,6 +426,45 @@ pub fn ensure_inside(
     Ok(())
 }
 
+/// The keysym typing of a backend, which is none for a backend without it
+impl dyn Backend + '_ {
+    fn unicode(&self) -> Unicode {
+        self.get_keysyms().map_or(Unicode::None, |k| k.unicode())
+    }
+    fn can_keysym(&self, c: char) -> bool {
+        self.get_keysyms().is_some_and(|k| k.can_keysym(c))
+    }
+    fn keysym_keeps_held(&self, c: char) -> bool {
+        self.get_keysyms().is_some_and(|k| k.keysym_keeps_held(c))
+    }
+    fn needs_key(&self, c: char) -> bool {
+        self.get_keysyms().is_none_or(|k| k.needs_key(c))
+    }
+    fn keysym_batch(&self) -> usize {
+        self.get_keysyms().map_or(usize::MAX, |k| k.keysym_batch())
+    }
+    fn mixes_codes_and_keysyms(&self) -> bool {
+        self.get_keysyms()
+            .is_none_or(|k| k.mixes_codes_and_keysyms())
+    }
+    fn prepare_keysyms(&mut self, chars: &[char]) -> Result<(), BackendError> {
+        self.get_keysyms_mut()
+            .map_or(Ok(()), |k| k.prepare_keysyms(chars))
+    }
+    fn keysym(&mut self, c: char) -> Result<(), BackendError> {
+        match self.get_keysyms_mut() {
+            Some(k) => k.keysym(c),
+            None => Err(BackendError::Failed(
+                "the backend cannot type by keysym".into(),
+            )),
+        }
+    }
+    fn finish_keysyms(&mut self) -> Result<(), BackendError> {
+        self.get_keysyms_mut()
+            .map_or(Ok(()), |k| k.finish_keysyms())
+    }
+}
+
 /// What `input.key` presses
 enum Key {
     Code(u32),
@@ -494,8 +501,12 @@ fn route(backend: &dyn Backend, c: char) -> Result<Route, BackendError> {
             "cannot type {c:?}: only characters of the US keyboard layout are supported by this compositor"
         ),
         (Unicode::Layout, layout) => format!(
-            "cannot type {c:?}: it is not on the keyboard layout{} and this compositor types only those",
-            layout.map_or(String::new(), |l| format!(" '{l}'"))
+            "cannot type {c:?}: it is not on the keyboard layout{} and this compositor types only those{}",
+            layout.map_or(String::new(), |l| format!(" '{l}'")),
+            backend
+                .get_keysyms()
+                .and_then(|k| k.layout_only_reason())
+                .map_or(String::new(), |r| format!(" ({r})"))
         ),
         (Unicode::Any, _) => format!("cannot type {c:?}: it has no keysym"),
     }))
@@ -784,10 +795,10 @@ mod tests {
             self.behaviour.flushes.set(self.behaviour.flushes.get() + 1);
             Ok(())
         }
-        fn keysyms(&self) -> Option<&dyn Keysyms> {
+        fn get_keysyms(&self) -> Option<&dyn Keysyms> {
             Some(self)
         }
-        fn keysyms_mut(&mut self) -> Option<&mut dyn Keysyms> {
+        fn get_keysyms_mut(&mut self) -> Option<&mut dyn Keysyms> {
             Some(self)
         }
     }

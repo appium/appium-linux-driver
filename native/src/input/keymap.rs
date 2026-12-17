@@ -8,8 +8,8 @@ const UNICODE_KEYSYM: u32 = 0x0100_0000;
 const SCRATCH_CODES: [std::ops::RangeInclusive<u32>; 2] = [360..=445, 488..=550];
 /// The range of the free key codes that new scratch keys are declared in
 const DECLARED_CODES: std::ops::RangeInclusive<u32> = 488..=550;
-/// The keysyms of `scratch_keysym`: no layout key beyond the XKB key code 360 types one of these
-const UNICODE_KEYSYMS: std::ops::RangeInclusive<u32> = 0x0100_0100..=0x0110_ffff;
+/// Appended to the name of the keycodes of a keymap with scratch keys, which marks them as ours
+const SCRATCH_MARK: &str = "+appium-scratch";
 /// How many scratch keys one keymap gets; Mutter has about 130 usable ones
 const MAX_SCRATCH_KEYS: usize = 120;
 
@@ -39,7 +39,7 @@ pub struct Keymap {
     /// The keysyms of group 1 at levels 0 to 2, which Mutter's `NotifyKeyboardKeysym` can press
     reachable: HashSet<u32>,
     slots: Vec<Slot>,
-    /// Whether a key beyond the layout types a character, which a helper that was killed has left
+    /// Whether the keymap has the mark of `with_scratch`, which a helper that was killed has left
     scratch: bool,
 }
 
@@ -54,7 +54,6 @@ impl Keymap {
         let maximum = codes.maximum;
         let mut reachable = HashSet::new();
         let mut slots = Vec::new();
-        let mut scratch = false;
         for (name, body) in keys(symbols) {
             let levels = first_levels(body);
             reachable.extend(levels.iter().take(3).copied());
@@ -63,7 +62,6 @@ impl Keymap {
                 && code.is_some_and(|c| SCRATCH_CODES.iter().any(|r| r.contains(&c)))
             {
                 slots.push(Slot::Repoint(name.to_owned()));
-                scratch |= UNICODE_KEYSYMS.contains(&levels[0]);
             }
         }
         let used: HashSet<u32> = codes.by_name.values().copied().collect();
@@ -77,6 +75,7 @@ impl Keymap {
                     .map(Slot::Declare),
             );
         }
+        let scratch = keycodes_name(&text).is_some_and(|name| name.contains(SCRATCH_MARK));
         Self {
             text,
             reachable,
@@ -117,16 +116,22 @@ impl Keymap {
                 }
             }
         }
-        if declarations.is_empty() {
-            return Some(text);
+        if !declarations.is_empty() {
+            text = text.replacen(
+                "\tminimum = 8;",
+                &format!("\tminimum = 8;\n{declarations}"),
+                1,
+            );
+            let at = text.find("\tmodifier_map ")?;
+            text = format!("{}{definitions}{}", &text[..at], &text[at..]);
         }
-        let text = text.replacen(
-            "\tminimum = 8;",
-            &format!("\tminimum = 8;\n{declarations}"),
-            1,
-        );
-        let at = text.find("\tmodifier_map ")?;
-        Some(format!("{}{definitions}{}", &text[..at], &text[at..]))
+        let name_end = text.find("xkb_keycodes \"")? + "xkb_keycodes \"".len();
+        let name_end = name_end + text[name_end..].find('"')?;
+        Some(format!(
+            "{}{SCRATCH_MARK}{}",
+            &text[..name_end],
+            &text[name_end..]
+        ))
     }
 }
 
@@ -141,12 +146,18 @@ fn repoint(text: &str, name: &str, keysym: u32) -> Option<String> {
     let marker = format!("key <{name}> {{");
     let body_start = text.find(&marker)? + marker.len();
     let body = &text[body_start..];
-    let list = symbol_list(&body[..body.find('}')?])?;
+    let list = find_symbol_list(&body[..body.find('}')?])?;
     Some(format!(
         "{} {keysym:#x} {}",
         &text[..body_start + list.start],
         &text[body_start + list.end..]
     ))
+}
+
+/// The name of the keycodes section, e.g. `evdev_aliases(qwerty)`
+fn keycodes_name(text: &str) -> Option<&str> {
+    let rest = text.split_once("xkb_keycodes \"")?.1;
+    Some(rest.split_once('"')?.0)
 }
 
 /// The body of a top-level `name "..." { ... };` section
@@ -190,7 +201,7 @@ fn keys(symbols: &str) -> impl Iterator<Item = (&str, &str)> {
 
 /// The offsets inside the first symbol list of a key: the `[ ... ]` that follows `{` or `=`, not the group index of
 /// `symbols[1]`
-fn symbol_list(body: &str) -> Option<std::ops::Range<usize>> {
+fn find_symbol_list(body: &str) -> Option<std::ops::Range<usize>> {
     let mut previous = '{';
     let mut start = None;
     for (i, c) in body.char_indices() {
@@ -208,7 +219,7 @@ fn symbol_list(body: &str) -> Option<std::ops::Range<usize>> {
 
 /// The keysyms of the first symbol list of a key (its first group) that are numeric
 fn first_levels(body: &str) -> Vec<u32> {
-    symbol_list(body)
+    find_symbol_list(body)
         .map(|list| {
             body[list]
                 .split(',')
