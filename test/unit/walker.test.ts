@@ -94,3 +94,17 @@ describe('walkTree concurrency', () => {
     assert.ok(peak <= 64, `peak was ${peak}`);
   });
 });
+
+describe('walkTree detail', () => {
+  it('skips states and interfaces with detail "identity"', async () => {
+    const t = new FakeTransport(calculatorApp());
+    const tree = await walkTree(t, ref('/root'), {detail: 'identity'});
+    const button = tree.children[0].children[0].children[0];
+    assert.equal(button.name, '7');
+    assert.equal(button.accessibleId, 'calc_7_button');
+    assert.equal(button.partial, true);
+    assert.deepEqual(button.states, []);
+    assert.ok(!t.calls.includes('org.a11y.atspi.Accessible.GetState'));
+    assert.ok(!t.calls.includes('org.a11y.atspi.Accessible.GetInterfaces'));
+  });
+});

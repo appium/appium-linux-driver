@@ -50,6 +50,19 @@ export function toXPath(strategy: string, selector: string): string {
   }
 }
 
+/** Attributes that exist only in a full tree read: the states and the interfaces */
+const STATE_ATTRIBUTES =
+  /\b(?:enabled|showing|visible|focused|selected|checked|editable|states|interfaces)\b|@\s*\*|attribute\s*(?:::|\()/;
+
+/**
+ * @param expression - An XPath expression
+ * @returns Whether it may read the states or interfaces of elements; false means that a walk with
+ *   `detail: 'identity'` yields the same result. Errs on the side of true.
+ */
+export function needsStateAttributes(expression: string): boolean {
+  return STATE_ATTRIBUTES.test(expression);
+}
+
 /**
  * Evaluates the expression (XPath 2.0 and newer, up to 3.1) and returns the matching accessible objects in document order.
  *

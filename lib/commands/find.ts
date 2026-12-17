@@ -2,7 +2,7 @@ import {errors} from 'appium/driver.js';
 import {util} from 'appium/support.js';
 import {sleep} from 'asyncbox';
 
-import {isGoneError, selectNodes, toXPath, buildDocument, walkTree} from '../atspi/index.js';
+import {isGoneError, needsStateAttributes, selectNodes, toXPath, buildDocument, walkTree} from '../atspi/index.js';
 import type {NodeInfo} from '../atspi/index.js';
 import type {LinuxDriver} from '../driver.js';
 
@@ -38,12 +38,14 @@ export async function findElOrEls(
   } catch (e) {
     throw new errors.InvalidSelectorError((e as Error).message);
   }
+  // Most locators only look at names and ids; skipping states and interfaces saves 2 of 5 D-Bus calls per node
+  const detail = needsStateAttributes(expression) ? 'full' : 'identity';
   const scope = context ? this.elements.resolve(util.unwrapElement(context)) : appRef;
 
   const search = async (): Promise<NodeInfo[]> => {
     let tree: NodeInfo;
     try {
-      tree = await walkTree(atspi.a11y, scope, {onWarning: (m) => this.log.debug(m)});
+      tree = await walkTree(atspi.a11y, scope, {detail, onWarning: (m) => this.log.debug(m)});
     } catch (e) {
       if (context && isGoneError(e)) {
         throw new errors.StaleElementReferenceError(`The context element no longer exists`);

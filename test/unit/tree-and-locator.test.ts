@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {describe, it} from 'node:test';
 
-import {selectNodes, toXPath, xpathLiteral} from '../../lib/atspi/locator.js';
+import {needsStateAttributes, selectNodes, toXPath, xpathLiteral} from '../../lib/atspi/locator.js';
 import {buildDocument, roleToTag, serializePretty} from '../../lib/atspi/tree.js';
 import {walkTree} from '../../lib/atspi/walker.js';
 import {FakeTransport, calculatorApp, ref} from '../helpers/fake-transport.js';
@@ -128,5 +128,43 @@ describe('page source', () => {
     nodes.find((n) => n.path === '/display')!.name = 'a\u0001b';
     const doc = buildDocument(await walkTree(new FakeTransport(nodes), ref('/root')));
     assert.match(serializePretty(doc.doc), /name="ab"/);
+  });
+});
+
+describe('needsStateAttributes', () => {
+  it('is false for the built-in name and id locators', () => {
+    for (const [strategy, value] of [
+      ['id', 'calc_7_button'],
+      ['accessibility id', '7'],
+      ['name', '7'],
+      ['class name', 'push button'],
+    ]) {
+      assert.equal(needsStateAttributes(toXPath(strategy, value)), false, strategy);
+    }
+    assert.equal(needsStateAttributes("//button[@name='7' and @role='button']"), false);
+  });
+
+  it('is true when the expression may read states or interfaces', () => {
+    for (const xpath of [
+      '//*[@showing="true"]',
+      "//*[contains(@states, 'checkable')]",
+      '//*[@enabled]',
+      '//*[@*]',
+      '//*[attribute::*]',
+      '//*[@interfaces]',
+    ]) {
+      assert.equal(needsStateAttributes(xpath), true, xpath);
+    }
+  });
+
+  it('gives the same matches as a full walk for expressions that do not need states', async () => {
+    const t = new FakeTransport(calculatorApp());
+    const full = buildDocument(await walkTree(t, ref('/root')));
+    const slim = buildDocument(await walkTree(t, ref('/root'), {detail: 'identity'}));
+    const xpath = toXPath('name', '7');
+    assert.deepEqual(
+      selectNodes(slim, xpath).map((n) => n.ref),
+      selectNodes(full, xpath).map((n) => n.ref),
+    );
   });
 });

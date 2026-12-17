@@ -15,6 +15,8 @@ export interface NodeInfo {
   accessibleId: string;
   states: string[];
   interfaces: string[];
+  /** Set when the walk skipped the states and interfaces (`detail: 'identity'`); they are empty then */
+  partial?: boolean;
   children: NodeInfo[];
 }
 
@@ -24,6 +26,11 @@ export interface WalkOptions {
   maxDepth?: number;
   /** Stop after collecting this many nodes; protects against runaway trees */
   maxNodes?: number;
+  /**
+   * `identity` reads only role, name, description and id, which saves 2 of 5 D-Bus calls per node.
+   * `full` (default) also reads states and interfaces.
+   */
+  detail?: 'full' | 'identity';
   /** Receives non-fatal problems, e.g. a node that vanished during the walk */
   onWarning?: (message: string) => void;
 }
@@ -72,7 +79,8 @@ export async function walkTree(
   root: ObjectRef,
   options: WalkOptions = {},
 ): Promise<NodeInfo> {
-  const {maxDepth = Number.POSITIVE_INFINITY, maxNodes = DEFAULT_MAX_NODES, onWarning} = options;
+  const {maxDepth = Number.POSITIVE_INFINITY, maxNodes = DEFAULT_MAX_NODES, detail = 'full', onWarning} = options;
+  const full = detail === 'full';
   const seen = new Set<string>();
   const limited = createLimiter(MAX_CONCURRENT_CALLS);
 
@@ -87,8 +95,8 @@ export async function walkTree(
     try {
       const [role, states, interfaces, props, childRefs] = await Promise.all([
         call<number>('GetRole'),
-        call<number[]>('GetState'),
-        call<string[]>('GetInterfaces'),
+        full ? call<number[]>('GetState') : Promise.resolve([] as number[]),
+        full ? call<string[]>('GetInterfaces') : Promise.resolve([] as string[]),
         call<unknown>('GetAll', 'org.freedesktop.DBus.Properties', 's', [ACCESSIBLE]),
         depth < maxDepth ? call<string[][]>('GetChildren') : Promise.resolve([] as string[][]),
       ]);
@@ -105,6 +113,7 @@ export async function walkTree(
         ...parseProps(props),
         states: decodeStates(states),
         interfaces: interfaces.map((i) => i.replace(`${ATSPI}.`, '')),
+        ...(full ? {} : {partial: true}),
         children: children.filter((c): c is NodeInfo => c !== null),
       };
     } catch (e) {

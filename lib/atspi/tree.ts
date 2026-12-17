@@ -40,13 +40,15 @@ export function buildDocument(tree: NodeInfo): TreeDocument {
     el.setAttribute('role', info.roleName);
     el.setAttribute('description', xmlSafe(info.description));
     el.setAttribute('accessibility-id', xmlSafe(info.accessibleId));
-    for (const state of BOOLEAN_STATES) {
-      // GTK sets `sensitive` but not `enabled`, Qt sets both
-      const on = state === 'enabled' ? isEnabled(info.states) : info.states.includes(state);
-      el.setAttribute(state, String(on));
+    if (!info.partial) {
+      for (const state of BOOLEAN_STATES) {
+        // GTK sets `sensitive` but not `enabled`, Qt sets both
+        const on = state === 'enabled' ? isEnabled(info.states) : info.states.includes(state);
+        el.setAttribute(state, String(on));
+      }
+      el.setAttribute('states', info.states.join(' '));
+      el.setAttribute('interfaces', info.interfaces.join(' '));
     }
-    el.setAttribute('states', info.states.join(' '));
-    el.setAttribute('interfaces', info.interfaces.join(' '));
     for (const child of info.children) {
       el.appendChild(build(child));
     }
