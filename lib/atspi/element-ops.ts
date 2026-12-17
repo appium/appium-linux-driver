@@ -27,10 +27,13 @@ export async function readNode(t: AtspiTransport, ref: ObjectRef): Promise<NodeI
   return await walkTree(t, ref, {maxDepth: 0});
 }
 
-/** @returns The names of the AT-SPI actions the object supports */
+/** @returns The non-localized names of the AT-SPI actions the object supports */
 export async function listActions(t: AtspiTransport, ref: ObjectRef): Promise<string[]> {
-  const actions = await call<string[][]>(t, ref, 'Action', 'GetActions');
-  return actions.map((a) => a[0]);
+  // GetActions only has localized names; GetName gives the stable ones that CLICK_ACTIONS refers to
+  const count = (await call<string[][]>(t, ref, 'Action', 'GetActions')).length;
+  return await Promise.all(
+    Array.from({length: count}, async (_, i) => await call<string>(t, ref, 'Action', 'GetName', 'i', [i])),
+  );
 }
 
 /**
@@ -98,7 +101,9 @@ export async function getCurrentValue(t: AtspiTransport, ref: ObjectRef): Promis
 /** Whether a D-Bus error means that the accessible object no longer exists */
 export function isGoneError(e: unknown): boolean {
   const msg = (e as Error)?.message ?? '';
-  return /UnknownObject|ServiceUnknown|NameHasNoOwner|NoReply|Disconnected|No such object/i.test(msg);
+  return /UnknownObject|ServiceUnknown|NameHasNoOwner|NoReply|Disconnected|No such object|does not exist|Connection closed/i.test(
+    `${(e as {dbusName?: string})?.dbusName ?? ''} ${msg}`,
+  );
 }
 
 const call = <T>(t: AtspiTransport, ref: ObjectRef, iface: string, member: string, sig?: string, body?: unknown[]) =>

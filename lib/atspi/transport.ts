@@ -1,3 +1,6 @@
+import {existsSync} from 'node:fs';
+import path from 'node:path';
+
 import dbus from 'dbus-native';
 import type {MessageBus} from 'dbus-native';
 
@@ -64,6 +67,15 @@ export interface AtspiConnection {
   close(): void;
 }
 
+/** The session bus address: the environment, else the standard per-user socket that systemd creates */
+function sessionBusAddress(): string | null {
+  if (process.env.DBUS_SESSION_BUS_ADDRESS) {
+    return process.env.DBUS_SESSION_BUS_ADDRESS;
+  }
+  const socket = process.env.XDG_RUNTIME_DIR ? path.join(process.env.XDG_RUNTIME_DIR, 'bus') : null;
+  return socket && existsSync(socket) ? `unix:path=${socket}` : null;
+}
+
 /**
  * Connects to the session bus, asks it for the AT-SPI bus address and connects to that bus.
  *
@@ -71,13 +83,14 @@ export interface AtspiConnection {
  * @throws {Error} If there is no session bus or at-spi2-core is not running
  */
 export async function connectAtspi(timeoutMs?: number): Promise<AtspiConnection> {
-  if (!process.env.DBUS_SESSION_BUS_ADDRESS) {
+  const busAddress = sessionBusAddress();
+  if (!busAddress) {
     throw new Error(
-      'DBUS_SESSION_BUS_ADDRESS is not set. Start Appium inside the desktop session (or under `dbus-run-session`) ' +
-        'of the user that owns the apps to automate.',
+      'DBUS_SESSION_BUS_ADDRESS is not set and there is no $XDG_RUNTIME_DIR/bus. Start Appium inside the desktop ' +
+        'session (or under `dbus-run-session`) of the user that owns the apps to automate.',
     );
   }
-  const session = new DbusNativeTransport(dbus.sessionBus(), timeoutMs);
+  const session = new DbusNativeTransport(dbus.sessionBus({busAddress}), timeoutMs);
   let address: string;
   try {
     address = await session.call<string>(A11Y_BUS_NAME, '/org/a11y/bus', 'org.a11y.Bus', 'GetAddress');
@@ -91,10 +104,7 @@ export async function connectAtspi(timeoutMs?: number): Promise<AtspiConnection>
   }
   let a11y: DbusNativeTransport;
   try {
-    a11y = new DbusNativeTransport(
-      dbus.createClient({busAddress: address, authMethods: ['EXTERNAL'], direction: 'initiator'}),
-      timeoutMs,
-    );
+    a11y = new DbusNativeTransport(dbus.createClient({busAddress: address, authMethods: ['EXTERNAL']}), timeoutMs);
   } catch (e) {
     session.close();
     throw e;
@@ -109,11 +119,23 @@ export async function connectAtspi(timeoutMs?: number): Promise<AtspiConnection>
  * @param session - The session bus transport
  */
 export async function enableAccessibility(session: AtspiTransport): Promise<void> {
-  await session.call(A11Y_BUS_NAME, '/org/a11y/bus', 'org.freedesktop.DBus.Properties', 'Set', 'ssv', [
-    'org.a11y.Status',
-    'IsEnabled',
-    ['b', true],
-  ]);
+  const props = 'org.freedesktop.DBus.Properties';
+  try {
+    // Setting the flag also persists toolkit-accessibility in the user's settings, so leave it alone if it is on
+    const enabled = unwrapVariant(
+      await session.call(A11Y_BUS_NAME, '/org/a11y/bus', props, 'Get', 'ss', ['org.a11y.Status', 'IsEnabled']),
+    );
+    if (enabled === true) {
+      return;
+    }
+    await session.call(A11Y_BUS_NAME, '/org/a11y/bus', props, 'Set', 'ssv', [
+      'org.a11y.Status',
+      'IsEnabled',
+      ['b', true],
+    ]);
+  } catch {
+    // Not fatal: toolkits that expose accessibility by default work without the flag
+  }
 }
 
 /** Process id that owns the given unique bus name on the AT-SPI bus */

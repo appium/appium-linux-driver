@@ -46,4 +46,5 @@ model {
   linux.helper -> linux.utils
   linux.doctor -> linux.atspi
   linux.doctor -> linux.helper
+  linux.doctor -> linux.utils
 }

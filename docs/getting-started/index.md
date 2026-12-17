@@ -26,11 +26,10 @@ Pointer and keyboard input and screen capture need the native helper, which is o
 prebuilt binaries for `linux-x64` and `linux-arm64`, so no toolchain is needed on those. The binaries are built
 on Ubuntu 22.04 and need **glibc 2.35 or newer**.
 
-When the package is installed, a hook runs the prebuilt binary. If it does not run on the host (older or
-musl-based distributions such as RHEL 9, Debian 11 and Alpine, or another architecture), the hook builds the
-helper from source with `cargo`, which needs Rust 1.78 or newer. The install never fails because of the helper:
-without a working binary only pointer and keyboard input and screen capture are unavailable. You can also point
-`appium:helperPath` to your own binary. Set `APPIUM_LINUX_SKIP_HELPER_BUILD=1` to skip the hook.
+If the prebuilt binary does not run on the host (older or musl-based distributions such as RHEL 9, Debian 11 and
+Alpine, or another architecture), build the helper from source with `appium driver doctor linux`: it offers to
+run the build, which needs Rust 1.78 or newer. Without a working binary only pointer and keyboard input and screen
+capture are unavailable. You can also point `APPIUM_LINUX_HELPER` to your own binary.
 
 Run `appium driver doctor linux` to check all of this.
 
@@ -41,11 +40,8 @@ appium driver install --source=npm appium-linux-driver
 appium driver doctor linux
 ```
 
-To build the optional native helper from source instead of using the prebuilt one (needs Rust 1.78+):
-
-```bash
-cd "$(appium driver list --installed --json | jq -r '.linux.installPath')" && npm run build:helper
-```
+To build the optional native helper from source instead of using the prebuilt one (needs Rust 1.78+), accept the
+fix offered by `appium driver doctor linux`.
 
 ## Your First Session
 

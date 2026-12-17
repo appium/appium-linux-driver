@@ -85,6 +85,8 @@ export class FakeTransport implements AtspiTransport {
       }
       case 'org.a11y.atspi.Action.GetActions':
         return this.requireIface(node, 'actions').map((name) => [name, '', '']) as T;
+      case 'org.a11y.atspi.Action.GetName':
+        return this.requireIface(node, 'actions')[Number(body?.[0])] as T;
       case 'org.a11y.atspi.Action.DoAction':
         this.requireIface(node, 'actions');
         return true as T;

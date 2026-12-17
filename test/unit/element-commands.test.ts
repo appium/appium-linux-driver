@@ -54,3 +54,13 @@ describe('element commands', () => {
     await assert.rejects(async () => await driver.click(driver.elements.register(ref('/label'))), /no AT-SPI action/);
   });
 });
+
+describe('isGoneError', () => {
+  it('recognises the failures of vanished objects', async () => {
+    const {isGoneError} = await import('../../lib/atspi/element-ops.js');
+    assert.ok(isGoneError(new Error('Name ":1.52" does not exist')));
+    assert.ok(isGoneError(new Error('Connection closed before a reply was received')));
+    assert.ok(isGoneError(Object.assign(new Error('x'), {dbusName: 'org.freedesktop.DBus.Error.NameHasNoOwner'})));
+    assert.ok(!isGoneError(new Error('Invalid arguments')));
+  });
+});

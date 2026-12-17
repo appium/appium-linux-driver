@@ -16,11 +16,10 @@ declare module 'dbus-native' {
   export interface ClientOptions {
     busAddress: string;
     authMethods?: string[];
-    direction?: string;
   }
 
   const dbus: {
-    sessionBus(opts?: Record<string, unknown>): MessageBus;
+    sessionBus(opts?: {busAddress?: string}): MessageBus;
     createClient(opts: ClientOptions): MessageBus;
   };
   export default dbus;

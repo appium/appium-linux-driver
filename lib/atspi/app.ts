@@ -127,11 +127,15 @@ export async function waitForApplication(a11y: AtspiTransport, pid: number, time
       },
       {waitMs: timeoutMs, intervalMs: 300},
     );
-  } catch {
+  } catch (e) {
+    if (!/Condition unmet/i.test((e as Error).message)) {
+      throw e; // a D-Bus failure, not a missing app
+    }
     throw new Error(
       `The application with process id ${pid} did not appear on the AT-SPI bus within ${timeoutMs}ms. ` +
         `It might have crashed, or it does not expose accessibility (Qt needs QT_ACCESSIBILITY=1, ` +
         `Electron needs --force-renderer-accessibility).`,
+      {cause: e},
     );
   }
   return found as AppInfo;
