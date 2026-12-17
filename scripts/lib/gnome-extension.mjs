@@ -8,7 +8,7 @@ import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {parseArgs} from 'node:util';
 
-const source = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'native', 'shell-extension');
+const source = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'native', 'shell-extension');
 const {uuid} = JSON.parse(readFileSync(path.join(source, 'metadata.json'), 'utf8'));
 
 function log(message) {
