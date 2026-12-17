@@ -13,6 +13,10 @@ export APPIUM_LINUX_FOCUS_NEW_WINDOWS=1
 export XDG_SESSION_TYPE=wayland WAYLAND_DISPLAY=wayland-0 GDK_BACKEND=wayland
 log="${SHELL_LOG:-/tmp/gnome-shell.log}"
 
+# Whatever started is stopped when the script ends, also when a step in between fails
+bus_pid="" mock_pid="" shell_pid=""
+trap 'kill $shell_pid $mock_pid $bus_pid 2>/dev/null || true' EXIT
+
 export DBUS_SYSTEM_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/system-bus"
 dbus-daemon --session --address="$DBUS_SYSTEM_BUS_ADDRESS" --nofork >/dev/null 2>&1 &
 bus_pid=$!
@@ -22,6 +26,8 @@ for _ in $(seq 1 50); do
 done
 python3 -m dbusmock --system -t logind >/dev/null 2>&1 &
 mock_pid=$!
+# The shell asks logind when it starts, so the mock has to be there by then
+gdbus wait --system --timeout 10 org.freedesktop.login1
 
 # GNOME Shell loads extensions when it starts, so the extension goes in first
 node "$root/scripts/install-gnome-extension.mjs" >/dev/null
@@ -32,7 +38,6 @@ node "$root/scripts/configure-gnome-session.mjs" >/dev/null
 gnome-shell --headless --wayland --no-x11 --virtual-monitor "${VIRTUAL_MONITOR:-1280x800}" \
   --wayland-display "$WAYLAND_DISPLAY" >"$log" 2>&1 &
 shell_pid=$!
-trap 'kill "$shell_pid" "$mock_pid" "$bus_pid" 2>/dev/null || true' EXIT
 
 # The extension owns its bus name once the shell is up
 if ! gdbus wait --session --timeout 60 io.appium.LinuxDriver.Windows; then

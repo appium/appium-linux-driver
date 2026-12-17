@@ -11,6 +11,7 @@ const INTERFACE = `
 <node>
   <interface name="io.appium.LinuxDriver.Windows">
     <method name="List"><arg type="s" direction="out" name="windows"/></method>
+    <method name="Get"><arg type="s" direction="in" name="id"/><arg type="s" direction="out" name="window"/></method>
     <method name="Update"><arg type="s" direction="in" name="change"/><arg type="s" direction="out" name="window"/></method>
   </interface>
 </node>`;
@@ -25,18 +26,6 @@ const POPUP_TYPES = new Set([
   Meta.WindowType.DND,
   Meta.WindowType.OVERRIDE_OTHER,
 ]);
-
-/** The shell may take the focus back while a window is still coming up, so it is asked for a few times */
-function focusWhenReady(window, attempt = 0) {
-  if (POPUP_TYPES.has(window.get_window_type()) || window.has_focus() || attempt >= 10) {
-    return;
-  }
-  Main.activateWindow(window);
-  GLib.timeout_add(GLib.PRIORITY_DEFAULT, 100, () => {
-    focusWhenReady(window, attempt + 1);
-    return GLib.SOURCE_REMOVE;
-  });
-}
 
 const toRect = (r) => ({x: r.x, y: r.y, width: r.width, height: r.height});
 
@@ -58,14 +47,24 @@ function describe(w) {
   };
 }
 
+/** @returns The window with the id, or undefined */
+const findWindow = (id) => global.display.list_all_windows().find((w) => String(w.get_id()) === id);
+
 export default class WindowsExtension extends Extension {
   enable() {
+    this._sources = new Set();
     this._dbus = Gio.DBusExportedObject.wrapJSObject(INTERFACE, this);
     this._dbus.export(Gio.DBus.session, OBJECT_PATH);
-    this._owner = Gio.bus_own_name_on_connection(Gio.DBus.session, BUS_NAME, Gio.BusNameOwnerFlags.NONE, null, null);
+    this._owner = Gio.bus_own_name_on_connection(
+      Gio.DBus.session,
+      BUS_NAME,
+      Gio.BusNameOwnerFlags.NONE,
+      null,
+      () => console.error(`${BUS_NAME} is taken by another program, so the windows cannot be served`),
+    );
     // In a session that nobody sits at, the shell's focus-stealing prevention would leave every new window unfocused
     if (GLib.getenv('APPIUM_LINUX_FOCUS_NEW_WINDOWS')) {
-      this._mapped = global.window_manager.connect('map', (_wm, actor) => focusWhenReady(actor.meta_window));
+      this._mapped = global.window_manager.connect('map', (_wm, actor) => this._focusWhenReady(actor.meta_window));
     }
   }
 
@@ -74,18 +73,33 @@ export default class WindowsExtension extends Extension {
       global.window_manager.disconnect(this._mapped);
       this._mapped = null;
     }
-    Gio.bus_unown_name(this._owner);
-    this._dbus.unexport();
-    this._dbus = null;
+    for (const source of this._sources ?? []) {
+      GLib.source_remove(source);
+    }
+    this._sources = null;
+    if (this._owner) {
+      Gio.bus_unown_name(this._owner);
+      this._owner = null;
+    }
+    if (this._dbus) {
+      this._dbus.unexport();
+      this._dbus = null;
+    }
   }
 
   List() {
     return JSON.stringify(global.display.list_all_windows().map(describe));
   }
 
+  /** @returns The window as JSON, or `null` if there is none with the id */
+  Get(id) {
+    const window = findWindow(id);
+    return JSON.stringify(window ? describe(window) : null);
+  }
+
   Update(json) {
     const change = JSON.parse(json);
-    const window = global.display.list_all_windows().find((w) => String(w.get_id()) === change.id);
+    const window = findWindow(change.id);
     if (!window) {
       return JSON.stringify({gone: true});
     }
@@ -102,5 +116,20 @@ export default class WindowsExtension extends Extension {
     }
     if (change.minimized === true) window.minimize();
     return JSON.stringify({window: describe(window)});
+  }
+
+  /** The shell may take the focus back while a window is still coming up, so it is asked for a few times */
+  _focusWhenReady(window, attempt = 0) {
+    const gone = !window.get_compositor_private();
+    if (gone || POPUP_TYPES.has(window.get_window_type()) || window.has_focus() || attempt >= 10) {
+      return;
+    }
+    Main.activateWindow(window);
+    const source = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 100, () => {
+      this._sources?.delete(source);
+      this._focusWhenReady(window, attempt + 1);
+      return GLib.SOURCE_REMOVE;
+    });
+    this._sources.add(source);
   }
 }

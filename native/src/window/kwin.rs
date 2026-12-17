@@ -10,20 +10,18 @@ use std::time::Duration;
 
 use serde::Deserialize;
 use serde_json::{json, Value};
-use zbus::blocking::connection::Builder as BusBuilder;
 use zbus::blocking::{Connection, Proxy as BusProxy};
 use zbus::message::Header;
 
-use super::{wait_until_applied, Backend, Change, Window, WindowError, SETTLING};
+use super::{
+    connect_to_service, wait_until_applied, Backend, Change, Window, WindowError, SETTLING,
+};
 
 const KWIN: &str = "org.kde.KWin";
 const SCRIPTING_PATH: &str = "/Scripting";
 const SCRIPTING: &str = "org.kde.kwin.Scripting";
 /// The interface that the scripts call back
 const REPLY_INTERFACE: &str = "org.appium.LinuxHelper.Windows";
-/// How long a call to the bus may take. A request makes three (load, start, unload) and may wait for the script
-/// and for the client, so that a request ends well within the 30 s that the driver allows.
-const TIMEOUT: Duration = Duration::from_secs(3);
 /// How long a script may take to answer for the first time; it only reads and sets a few properties
 const FIRST_REPLY: Duration = Duration::from_secs(3);
 /// The answers that wait for the helper; a peer that floods the helper is dropped beyond it
@@ -136,20 +134,9 @@ pub fn connect() -> Result<Box<dyn Backend>, String> {
     let dir = script_dir()?;
     let (queue, replies) = sync_channel(QUEUE);
     let expected = Arc::new(Mutex::new(None));
-    let bus = BusBuilder::session()
-        .and_then(|builder| builder.method_timeout(TIMEOUT).build())
-        .map_err(|e| format!("cannot connect to the session bus: {e}"))?;
-    let running: bool = BusProxy::new(
-        &bus,
-        "org.freedesktop.DBus",
-        "/org/freedesktop/DBus",
-        "org.freedesktop.DBus",
-    )
-    .and_then(|dbus| dbus.call("NameHasOwner", &(KWIN,)))
-    .map_err(|e| format!("cannot ask the session bus: {e}"))?;
-    if !running {
+    let Some((bus, _)) = connect_to_service(KWIN)? else {
         return Err("KWin is not running".into());
-    }
+    };
     bus.object_server()
         .at(
             "/",

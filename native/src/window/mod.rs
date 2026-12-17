@@ -14,6 +14,38 @@ use std::time::{Duration, Instant};
 /// How long a failed connection is not tried again
 const RETRY_AFTER: Duration = Duration::from_secs(5);
 
+/// How long a call to a service on the session bus may take. A KWin request makes three (load, start, unload) and may
+/// wait for the script and for the client, so that a request ends well within the 30 s that the driver allows.
+#[cfg(target_os = "linux")]
+const BUS_TIMEOUT: Duration = Duration::from_secs(3);
+
+/// Connects to the session bus and looks for the owner of a service
+///
+/// @returns The connection and the unique name of the owner, or `None` if nobody owns the name
+#[cfg(target_os = "linux")]
+fn connect_to_service(name: &str) -> Result<Option<(zbus::blocking::Connection, String)>, String> {
+    use zbus::blocking::connection::Builder;
+    use zbus::blocking::{Connection, Proxy};
+
+    let bus: Connection = Builder::session()
+        .and_then(|builder| builder.method_timeout(BUS_TIMEOUT).build())
+        .map_err(|e| format!("cannot connect to the session bus: {e}"))?;
+    let ask = |e: zbus::Error| format!("cannot ask the session bus: {e}");
+    let dbus = Proxy::new(
+        &bus,
+        "org.freedesktop.DBus",
+        "/org/freedesktop/DBus",
+        "org.freedesktop.DBus",
+    )
+    .map_err(ask)?;
+    let running: bool = dbus.call("NameHasOwner", &(name,)).map_err(ask)?;
+    if !running {
+        return Ok(None);
+    }
+    let owner: String = dbus.call("GetNameOwner", &(name,)).map_err(ask)?;
+    Ok(Some((bus, owner)))
+}
+
 /// A position and size in logical pixels of the compositor space
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Rect {

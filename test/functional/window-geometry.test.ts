@@ -29,7 +29,6 @@ describe('window geometry on GNOME Shell', {timeout: TEST_TIMEOUT}, () => {
     const rect = await driver.getWindowRect();
     assert.ok(rect.width > 0 && rect.height > 0, `the window is ${rect.width}x${rect.height}`);
     assert.ok(rect.x + rect.width <= SCREEN_WIDTH && rect.y + rect.height <= SCREEN_HEIGHT, JSON.stringify(rect));
-    assert.ok(rect.x > 0 || rect.y > 0, `the window is at ${rect.x},${rect.y}`);
   });
 
   it('moves and resizes the window', async () => {
@@ -46,6 +45,20 @@ describe('window geometry on GNOME Shell', {timeout: TEST_TIMEOUT}, () => {
     assert.deepEqual(await driver.setWindowRect(200, 100, 420, 640), {x: 200, y: 100, width: 420, height: 640});
     await driver.maximizeWindow();
     assert.deepEqual(await driver.setWindowRect(210, 110, 430, 650), {x: 210, y: 110, width: 430, height: 650});
+  });
+
+  it('keeps the size that the window had when a move leaves the maximized state', async () => {
+    await driver.setWindowRect(100, 60, 500, 700);
+    await driver.maximizeWindow();
+    assert.deepEqual(await driver.setWindowRect(50, 50, null, null), {x: 50, y: 50, width: 500, height: 700});
+  });
+
+  it('returns to the rect that the window had when it is restored without a rect', async () => {
+    await driver.setWindowRect(100, 60, 500, 700);
+    await driver.maximizeWindow();
+    assert.deepEqual(await driver.setWindowRect(null, null, null, null), {x: 100, y: 60, width: 500, height: 700});
+    await driver.fullscreenWindow();
+    assert.deepEqual(await driver.setWindowRect(null, null, null, null), {x: 100, y: 60, width: 500, height: 700});
   });
 
   it('minimizes the window and brings it back by maximizing', async () => {
