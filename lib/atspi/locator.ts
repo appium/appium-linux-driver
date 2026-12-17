@@ -3,7 +3,7 @@ import type {Element} from '@xmldom/xmldom';
 import fontoxpath from 'fontoxpath';
 
 import type {TreeDocument} from './tree.js';
-import {roleToTag} from './tree.js';
+import {getRoleTag} from './tree.js';
 import type {NodeInfo} from './walker.js';
 
 /**
@@ -15,11 +15,11 @@ const LEGACY_ROLE_NAMES: Readonly<Record<string, string>> = {
   push_button: 'button',
 };
 
-/** Locator strategies that `toXPath` understands */
+/** Locator strategies that `buildXPath` understands */
 export const SUPPORTED_STRATEGIES = ['xpath', 'id', 'accessibility id', 'name', 'class name'] as const;
 
 /** Quotes a string as an XPath 1.0 literal, handling values that contain both quote kinds */
-export function xpathLiteral(value: string): string {
+export function quoteXPathLiteral(value: string): string {
   if (!value.includes('"')) {
     return `"${value}"`;
   }
@@ -33,8 +33,8 @@ export function xpathLiteral(value: string): string {
 }
 
 /** Translates a W3C/Appium locator to an XPath expression over the tree built by `buildDocument` */
-export function toXPath(strategy: string, selector: string): string {
-  const lit = xpathLiteral(selector);
+export function buildXPath(strategy: string, selector: string): string {
+  const lit = quoteXPathLiteral(selector);
   switch (strategy) {
     case 'xpath':
       return selector;
@@ -45,7 +45,7 @@ export function toXPath(strategy: string, selector: string): string {
     case 'name':
       return `//*[@name=${lit}]`;
     case 'class name':
-      return `//*[@role=${xpathLiteral(LEGACY_ROLE_NAMES[selector] ?? selector)} or local-name()=${xpathLiteral(roleToTag(LEGACY_ROLE_NAMES[selector] ?? selector))}]`;
+      return `//*[@role=${quoteXPathLiteral(LEGACY_ROLE_NAMES[selector] ?? selector)} or local-name()=${quoteXPathLiteral(getRoleTag(LEGACY_ROLE_NAMES[selector] ?? selector))}]`;
     default:
       throw new Error(`Unsupported locator strategy '${strategy}'`);
   }
@@ -62,7 +62,7 @@ const XQX = 'http://www.w3.org/2005/XQueryX';
  * @param expression - An XPath expression
  * @returns The names of the attributes, or 'all' for `@*`, `attribute::node()` and the like
  */
-export function requestedAttributes(expression: string): ReadonlySet<string> | 'all' {
+export function collectRequestedAttributes(expression: string): ReadonlySet<string> | 'all' {
   let ast: Element;
   try {
     // oxlint-disable-next-line import/no-named-as-default-member -- fontoxpath is CommonJS: Node ESM sees no named exports
@@ -77,15 +77,18 @@ export function requestedAttributes(expression: string): ReadonlySet<string> | '
   while (stack.length > 0) {
     const node = stack.pop() as Element;
     if (node.namespaceURI === XQX) {
-      if (node.localName === 'functionCallExpr' && ATTRIBUTE_BLIND_FUNCTIONS.has(textOf(child(node, 'functionName')))) {
+      if (
+        node.localName === 'functionCallExpr' &&
+        ATTRIBUTE_BLIND_FUNCTIONS.has(getNodeText(getChildElement(node, 'functionName')))
+      ) {
         return 'all';
       }
-      if (node.localName === 'stepExpr' && textOf(child(node, 'xpathAxis')) === 'attribute') {
-        const test = child(node, 'nameTest');
+      if (node.localName === 'stepExpr' && getNodeText(getChildElement(node, 'xpathAxis')) === 'attribute') {
+        const test = getChildElement(node, 'nameTest');
         if (!test || test.getAttributeNS(XQX, 'prefix')) {
           return 'all'; // a wildcard, a kind test or a namespaced name
         }
-        names.add(textOf(test));
+        names.add(getNodeText(test));
       }
     }
     for (let c = node.firstChild; c; c = c.nextSibling) {
@@ -99,7 +102,7 @@ export function requestedAttributes(expression: string): ReadonlySet<string> | '
 
 const AST_DOCUMENT = new DOMImplementation().createDocument(null, '', null);
 
-function child(node: Element, localName: string): Element | null {
+function getChildElement(node: Element, localName: string): Element | null {
   for (let c = node.firstChild; c; c = c.nextSibling) {
     if (c.nodeType === 1 && (c as Element).localName === localName) {
       return c as Element;
@@ -108,7 +111,7 @@ function child(node: Element, localName: string): Element | null {
   return null;
 }
 
-const textOf = (node: Element | null): string => node?.textContent ?? '';
+const getNodeText = (node: Element | null): string => node?.textContent ?? '';
 
 /**
  * Evaluates the expression (XPath 2.0 and newer, up to 3.1) and returns the matching accessible objects in document order.

@@ -15,12 +15,16 @@ const STATE_ATTRIBUTES: readonly string[] = [...BOOLEAN_STATES, 'states'];
  * @param attributes - Attribute names of the document, or 'all'
  * @returns The fields to pass to `walkTree`
  */
-export function fieldsForAttributes(attributes: ReadonlySet<string> | 'all'): NodeFields {
+export function getFieldsForAttributes(attributes: ReadonlySet<string> | 'all'): NodeFields {
   if (attributes === 'all') {
     return ALL_FIELDS;
   }
-  const wants = (names: readonly string[]) => names.some((n) => attributes.has(n));
-  return {props: wants(PROP_ATTRIBUTES), states: wants(STATE_ATTRIBUTES), interfaces: attributes.has('interfaces')};
+  const hasAnyAttribute = (names: readonly string[]) => names.some((n) => attributes.has(n));
+  return {
+    props: hasAnyAttribute(PROP_ATTRIBUTES),
+    states: hasAnyAttribute(STATE_ATTRIBUTES),
+    interfaces: attributes.has('interfaces'),
+  };
 }
 
 /** Whether the object accepts input: toolkits differ in whether they set `enabled`, `sensitive` or both */
@@ -28,12 +32,12 @@ export const isEnabled = (states: readonly string[]): boolean =>
   states.includes('enabled') || states.includes('sensitive');
 
 /** Drops characters that XML 1.0 cannot represent; apps may put anything into names */
-const xmlSafe = (value: string): string =>
+const stripInvalidXmlChars = (value: string): string =>
   // oxlint-disable-next-line no-control-regex -- the point is to match control characters
   value.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]/g, '');
 
 /** XML tag for an AT-SPI role name. `push button` becomes `push_button`, as in KDE's selenium-webdriver-at-spi */
-export function roleToTag(role: string): string {
+export function getRoleTag(role: string): string {
   return role.replace(/[^A-Za-z0-9_.-]+/g, '_').replace(/^([^A-Za-z_])/, '_$1');
 }
 
@@ -51,16 +55,16 @@ export function buildDocument(tree: NodeInfo): TreeDocument {
   const nodes = new WeakMap<Element, NodeInfo>();
 
   const build = (info: NodeInfo): Element => {
-    const el = doc.createElement(roleToTag(info.roleName));
+    const el = doc.createElement(getRoleTag(info.roleName));
     nodes.set(el, info);
     // Attributes of data that the walk skipped are left out, so they cannot show up as misleading empty values
     if (info.fields.props) {
-      el.setAttribute('name', xmlSafe(info.name));
+      el.setAttribute('name', stripInvalidXmlChars(info.name));
     }
     el.setAttribute('role', info.roleName);
     if (info.fields.props) {
-      el.setAttribute('description', xmlSafe(info.description));
-      el.setAttribute('accessibility-id', xmlSafe(info.accessibleId));
+      el.setAttribute('description', stripInvalidXmlChars(info.description));
+      el.setAttribute('accessibility-id', stripInvalidXmlChars(info.accessibleId));
     }
     if (info.fields.states) {
       for (const state of BOOLEAN_STATES) {

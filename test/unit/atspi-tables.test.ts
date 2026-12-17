@@ -1,18 +1,18 @@
 import assert from 'node:assert/strict';
 import {describe, it} from 'node:test';
 
-import {ROLE_NAMES, roleName} from '../../lib/atspi/roles.js';
+import {ROLE_NAMES, getRoleName} from '../../lib/atspi/roles.js';
 import {decodeStates} from '../../lib/atspi/states.js';
 
 describe('AT-SPI tables', () => {
   it('names well-known roles', () => {
-    assert.equal(roleName(43), 'button'); // libatspi's name; Qt sends 'push button' itself
-    assert.equal(roleName(75), 'application');
-    assert.equal(roleName(130), 'switch');
+    assert.equal(getRoleName(43), 'button'); // libatspi's name; Qt sends 'push button' itself
+    assert.equal(getRoleName(75), 'application');
+    assert.equal(getRoleName(130), 'switch');
   });
 
   it('keeps unknown roles stable instead of failing', () => {
-    assert.equal(roleName(9999), 'role-9999');
+    assert.equal(getRoleName(9999), 'role-9999');
   });
 
   it('covers a contiguous range of role ids', () => {

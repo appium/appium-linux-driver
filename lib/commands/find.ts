@@ -4,10 +4,10 @@ import {sleep} from 'asyncbox';
 
 import {
   isGoneError,
-  fieldsForAttributes,
-  requestedAttributes,
+  getFieldsForAttributes,
+  collectRequestedAttributes,
   selectNodes,
-  toXPath,
+  buildXPath,
   buildDocument,
   walkTree,
 } from '../atspi/index.js';
@@ -42,12 +42,12 @@ export async function findElOrEls(
   const {atspi, appRef} = this.requireApp();
   let expression: string;
   try {
-    expression = toXPath(strategy, selector);
+    expression = buildXPath(strategy, selector);
   } catch (e) {
     throw new errors.InvalidSelectorError((e as Error).message);
   }
   // Only read what the expression looks at: every skipped group of attributes saves a D-Bus call per node
-  const fields = fieldsForAttributes(requestedAttributes(expression));
+  const fields = getFieldsForAttributes(collectRequestedAttributes(expression));
   const scope = context ? this.elements.resolve(util.unwrapElement(context)) : appRef;
 
   const search = async (): Promise<NodeInfo[]> => {

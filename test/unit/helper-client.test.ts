@@ -22,11 +22,11 @@ rl.on('line', (line) => {
 `;
 
 const LOG = {debug() {}, warn() {}} as unknown as AppiumLogger;
-const start = () => HelperClient.start(process.execPath, LOG, ['-e', FAKE_HELPER]);
+const startHelper = () => HelperClient.start(process.execPath, LOG, ['-e', FAKE_HELPER]);
 
 describe('HelperClient', () => {
   it('matches responses to requests', async () => {
-    const client = start();
+    const client = startHelper();
     try {
       const [a, b] = await Promise.all([client.info(), client.request('ping')]);
       assert.deepEqual(a, {version: '9.9.9', protocol: 1});
@@ -37,7 +37,7 @@ describe('HelperClient', () => {
   });
 
   it('turns error responses into exceptions', async () => {
-    const client = start();
+    const client = startHelper();
     try {
       await assert.rejects(client.request('input.click'), /nope \(helper error -32601\)/);
     } finally {
@@ -46,7 +46,7 @@ describe('HelperClient', () => {
   });
 
   it('ignores non-JSON noise on stdout', async () => {
-    const client = start();
+    const client = startHelper();
     try {
       await assert.rejects(client.request('noise'), /nope/);
       await client.ping();
@@ -56,13 +56,13 @@ describe('HelperClient', () => {
   });
 
   it('fails pending requests when the helper dies', async () => {
-    const client = start();
+    const client = startHelper();
     await assert.rejects(client.request('die'), /exited unexpectedly \(code 3/);
     await assert.rejects(client.ping(), /not running/);
   });
 
   it('stops cleanly', async () => {
-    const client = start();
+    const client = startHelper();
     await client.ping();
     await client.stop();
     await client.stop();
