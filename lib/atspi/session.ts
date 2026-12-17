@@ -14,7 +14,7 @@ import {prepareLookup, readPageSource} from './lookup.js';
 import type {LookupOptions, LookupScope} from './lookup.js';
 import {connectAtspi, enableAccessibility} from './transport.js';
 import type {AtspiTransport, ObjectRef} from './transport.js';
-import {listWindows} from './windows.js';
+import {findWindowOf, listWindows} from './windows.js';
 import type {WindowInfo} from './windows.js';
 
 /**
@@ -83,6 +83,11 @@ export class AtspiSession {
   /** @returns The windows of the application, in the order the toolkit reports them */
   async listWindows(appRef: ObjectRef): Promise<WindowInfo[]> {
     return await listWindows(this.a11y, appRef);
+  }
+
+  /** @returns The window that contains the object, or null if it is in a menu or another transient top-level object */
+  async findWindowOf(appRef: ObjectRef, ref: ObjectRef): Promise<WindowInfo | null> {
+    return await findWindowOf(this.a11y, appRef, ref);
   }
 
   /** @returns The bounds of the element, in the coordinate space given by `CoordType` (the window by default) */

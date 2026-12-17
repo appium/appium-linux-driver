@@ -1,7 +1,7 @@
 import {createHash} from 'node:crypto';
 
 import {isGoneError} from './element-ops.js';
-import {getRefKey} from './transport.js';
+import {ATSPI, callObject, createRef, getRefKey, isNullRef, unwrapVariant} from './transport.js';
 import type {AtspiTransport, ObjectRef} from './transport.js';
 import {walkTree} from './walker.js';
 import type {NodeInfo, WalkOptions} from './walker.js';
@@ -45,6 +45,37 @@ export async function listWindows(t: AtspiTransport, appRef: ObjectRef): Promise
   return top.children
     .filter((n) => isWindowRole(n.roleName))
     .map((n) => ({handle: buildWindowHandle(n.ref), ref: n.ref, name: n.name, active: n.states.includes('active')}));
+}
+
+/** The most parents that are followed up from an element, which stops a cycle of a broken tree */
+const MAX_PARENTS = 512;
+
+/**
+ * @param t - The AT-SPI bus transport
+ * @param appRef - Root accessible of the application
+ * @param ref - An accessible object of the application
+ * @returns The window that contains the object, or null if it is in a transient top-level object such as a menu
+ */
+export async function findWindowOf(t: AtspiTransport, appRef: ObjectRef, ref: ObjectRef): Promise<WindowInfo | null> {
+  let top = ref;
+  for (let depth = 0; depth < MAX_PARENTS; depth++) {
+    const parent = await readParent(t, top);
+    if (!parent || isNullRef(parent) || getRefKey(parent) === getRefKey(appRef)) {
+      const key = getRefKey(top);
+      return (await listWindows(t, appRef)).find((w) => getRefKey(w.ref) === key) ?? null;
+    }
+    top = parent;
+  }
+  return null;
+}
+
+async function readParent(t: AtspiTransport, ref: ObjectRef): Promise<ObjectRef | null> {
+  const variant = await callObject<unknown>(t, ref, 'org.freedesktop.DBus.Properties', 'Get', 'ss', [
+    `${ATSPI}.Accessible`,
+    'Parent',
+  ]);
+  const value = unwrapVariant<[string, string] | undefined>(variant);
+  return Array.isArray(value) ? createRef(value[0], value[1]) : null;
 }
 
 /**

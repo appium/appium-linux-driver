@@ -25,6 +25,10 @@ model {
       description 'Locator languages (predicate string, class chain, XPath analysis): parsing and errors, with no knowledge of what is being searched'
       metadata { paths 'lib/locators/**' }
     }
+    actions = component 'actions' {
+      description 'W3C actions: checking of the action sequences and the run of a pointer source, independent of the driver (it gets the session through a host interface)'
+      metadata { paths 'lib/actions/**' }
+    }
     helper = component 'helper' {
       description 'Client of the native sidecar (JSON-RPC over stdio), the keyboard input that goes through it and the window geometry that it reads and changes'
       metadata { paths 'lib/helper/**' }
@@ -44,10 +48,12 @@ model {
   linux.driver -> linux.helper
   linux.driver -> linux.protocol
   linux.driver -> linux.registry
+  linux.commands -> linux.actions
   linux.commands -> linux.atspi
   linux.commands -> linux.locators
   linux.commands -> linux.driver
   linux.commands -> linux.helper
+  linux.actions -> linux.helper
   linux.registry -> linux.atspi
   linux.atspi -> linux.locators
   linux.atspi -> linux.utils

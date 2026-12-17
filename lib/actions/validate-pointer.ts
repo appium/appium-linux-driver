@@ -1,0 +1,72 @@
+import {errors} from 'appium/driver.js';
+import {util} from 'appium/support.js';
+
+import {MAX_BUTTON, readDuration} from './limits.js';
+import type {PointerAction, PointerOrigin} from './types.js';
+
+/**
+ * @param parameters - The `parameters` of a pointer source
+ * @throws {errors.UnsupportedOperationError} If the pointer is a pen or a touch screen
+ * @throws {errors.InvalidArgumentError} If the pointer type is unknown
+ */
+export function ensureMouse(parameters: unknown): void {
+  const pointerType = (parameters as {pointerType?: unknown} | undefined)?.pointerType;
+  if (pointerType === undefined || pointerType === 'mouse') {
+    return;
+  }
+  if (pointerType === 'pen' || pointerType === 'touch') {
+    throw new errors.UnsupportedOperationError(`The '${pointerType}' pointer is not supported, only 'mouse'`);
+  }
+  throw new errors.InvalidArgumentError(`Unknown pointer type '${JSON.stringify(pointerType)}'`);
+}
+
+/**
+ * @param type - The type of the action
+ * @param action - The action as the client sent it
+ * @returns The action with the defaults filled in, or null if it is not a pointer action
+ * @throws {errors.InvalidArgumentError} If a pointer action is malformed
+ */
+export function validatePointerAction(type: string, action: Record<string, unknown>): PointerAction | null {
+  switch (type) {
+    case 'pointerDown':
+    case 'pointerUp': {
+      const {button} = action;
+      if (!Number.isInteger(button) || (button as number) < 0 || (button as number) > MAX_BUTTON) {
+        throw new errors.InvalidArgumentError(
+          `The button '${JSON.stringify(button)}' is not an integer from 0 to ${MAX_BUTTON}`,
+        );
+      }
+      return {type, button: button as number};
+    }
+    case 'pointerMove': {
+      const {x, y} = action;
+      if (!Number.isInteger(x) || !Number.isInteger(y)) {
+        throw new errors.InvalidArgumentError('A pointerMove needs whole numbers x and y');
+      }
+      return {
+        type,
+        x: x as number,
+        y: y as number,
+        duration: readDuration(action.duration, 'pointerMove') ?? 0,
+        origin: readOrigin(action.origin),
+      };
+    }
+    case 'pointerCancel':
+      return {type};
+    default:
+      return null;
+  }
+}
+
+function readOrigin(origin: unknown): PointerOrigin {
+  if (origin === undefined || origin === 'viewport' || origin === 'pointer') {
+    return origin ?? 'viewport';
+  }
+  const element = typeof origin === 'object' && origin !== null ? util.unwrapElement(origin as never) : null;
+  if (typeof element !== 'string' || !element) {
+    throw new errors.InvalidArgumentError(
+      `The origin '${JSON.stringify(origin)}' is not viewport, pointer or an element`,
+    );
+  }
+  return {element};
+}

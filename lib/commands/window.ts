@@ -1,7 +1,7 @@
 import type {Rect as W3CRect} from '@appium/types';
 import {errors} from 'appium/driver.js';
 
-import {CoordType, getRefKey} from '../atspi/index.js';
+import {CoordType, getRefKey, isGoneError} from '../atspi/index.js';
 import type {WindowInfo} from '../atspi/index.js';
 import type {LinuxDriver} from '../driver.js';
 import type {CompositorWindow, WindowChange} from '../helper/index.js';
@@ -19,6 +19,8 @@ declare module '../driver.js' {
     fullScreenWindow(): Promise<W3CRect>;
     /** @internal */
     getWindowOrigin(): Promise<{x: number; y: number}>;
+    /** @internal */
+    getElementCenter(elementId: string): Promise<{x: number; y: number}>;
   }
 }
 
@@ -157,6 +159,35 @@ export async function fullScreenWindow(this: LinuxDriver): Promise<W3CRect> {
 export async function getWindowOrigin(this: LinuxDriver): Promise<{x: number; y: number}> {
   const {client} = await locateWindow(this, await resolveCurrentWindow(this));
   return {x: client.x, y: client.y};
+}
+
+/**
+ * @param elementId - An element of the application
+ * @returns The center of the element on the screen, measured from the window that contains the element, which is
+ *   not necessarily the current one
+ * @throws {errors.StaleElementReferenceError} If the element no longer exists
+ * @throws {errors.UnsupportedOperationError} If the session has no window channel, or the element is in a menu or
+ *   popup, which the compositor does not know as a window
+ */
+export async function getElementCenter(this: LinuxDriver, elementId: string): Promise<{x: number; y: number}> {
+  const {atspi, appRef} = this.requireApp();
+  const ref = this.elements.resolve(elementId);
+  try {
+    const window = await atspi.findWindowOf(appRef, ref);
+    if (!window) {
+      throw new errors.UnsupportedOperationError(
+        'The element is in a menu or popup, which the compositor does not know as a window',
+      );
+    }
+    const {client} = await locateWindow(this, window);
+    const rect = await atspi.getExtents(ref, CoordType.Window);
+    return {x: client.x + rect.x + rect.width / 2, y: client.y + rect.y + rect.height / 2};
+  } catch (e) {
+    if (isGoneError(e)) {
+      throw new errors.StaleElementReferenceError('The element no longer exists');
+    }
+    throw e;
+  }
 }
 
 async function changeWindow(driver: LinuxDriver, change: WindowChange): Promise<W3CRect> {

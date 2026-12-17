@@ -30,6 +30,7 @@ const createVariant = (type: string, value: unknown) => [[{type, child: []}], [v
 export class FakeTransport implements AtspiTransport {
   readonly calls: string[] = [];
   private readonly nodes = new Map<string, FakeNode>();
+  private readonly parents = new Map<string, string>();
 
   /** `object` is what dbus-native 0.16 returns for a{sv}; `pairs` is the array-of-variants form of older versions */
   constructor(
@@ -40,6 +41,9 @@ export class FakeTransport implements AtspiTransport {
   ) {
     for (const n of nodes) {
       this.nodes.set(n.path, n);
+      for (const child of n.children ?? []) {
+        this.parents.set(child, n.path);
+      }
     }
   }
 
@@ -76,6 +80,10 @@ export class FakeTransport implements AtspiTransport {
       case 'org.a11y.atspi.Accessible.GetChildren':
         return (node.children ?? []).map((c) => [dest, c]) as T;
       case 'org.freedesktop.DBus.Properties.Get': {
+        if (body?.[1] === 'Parent') {
+          const parent = this.parents.get(path);
+          return createVariant('(so)', parent ? [dest, parent] : ['', '/org/a11y/atspi/null']) as T;
+        }
         const [name, value] = (
           {
             Name: ['Name', node.name ?? ''],

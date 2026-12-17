@@ -1,11 +1,10 @@
+import {setTimeout as delay} from 'node:timers/promises';
+
 import type {ActionSequence} from '@appium/types';
 
-import {CoordType} from '../atspi/index.js';
+import {PointerRun, getDuration, validateSequences} from '../actions/index.js';
+import type {InputAction, PointerHost, Sequence} from '../actions/index.js';
 import type {LinuxDriver} from '../driver.js';
-import {durationOf, validateSequences} from './actions-validate.js';
-import type {Sequence} from './actions-validate.js';
-import {PointerRun} from './pointer-actions.js';
-import type {PointerHost} from './pointer-actions.js';
 
 declare module '../driver.js' {
   interface LinuxDriver {
@@ -30,14 +29,17 @@ export async function performActions(this: LinuxDriver, actions: ActionSequence[
   const ticks = Math.max(0, ...sequences.map((s) => s.actions.length));
   // The keys that this run pressed and has not released, in the order of pressing
   const pressed: string[] = [];
-  const pointer = new PointerRun(buildPointerHost(this));
+  const abort = new AbortController();
+  const pointer = new PointerRun(buildPointerHost(this), abort.signal);
+  // What the current tick still waits for; none of it rejects
+  let running: Promise<Error | null>[] = [];
   try {
     for (let tick = 0; tick < ticks; tick++) {
-      const running: Promise<Error | null>[] = [];
+      running = [];
       for (const sequence of sequences) {
         const action = sequence.actions[tick];
         if (action && action.type !== 'pause') {
-          const timed = await perform(this, sequence, action, pressed, pointer);
+          const timed = await perform(this, sequence, action as InputAction, pressed, pointer);
           if (timed) {
             running.push(timed.finished);
           }
@@ -45,17 +47,25 @@ export async function performActions(this: LinuxDriver, actions: ActionSequence[
       }
       const pauseMs = Math.max(
         0,
-        ...sequences.map((s) => (s.actions[tick]?.type === 'pause' ? durationOf(s.actions[tick]) : 0)),
+        ...sequences.map((s) => (s.actions[tick]?.type === 'pause' ? getDuration(s.actions[tick]) : 0)),
       );
       if (pauseMs > 0) {
-        running.push(new Promise((resolve) => setTimeout(() => resolve(null), pauseMs)));
+        running.push(wait(pauseMs, abort.signal));
       }
-      const failure = (await Promise.all(running)).find((outcome) => outcome !== null);
-      if (failure) {
-        throw failure;
-      }
+      // The first failure ends the tick, without waiting for the pauses and moves of the other sources
+      await Promise.all(
+        running.map(async (outcome) => {
+          const failure = await outcome;
+          if (failure) {
+            throw failure;
+          }
+        }),
+      );
     }
   } catch (e) {
+    abort.abort();
+    // A step that is on its way must end before the input is released, or it would move the pointer afterwards
+    await Promise.all(running);
     // A failed run must not leave Ctrl or Shift pressed in the compositor; keys of earlier runs stay as they are
     for (const value of pressed.reverse()) {
       await this.helper.pressKey(value, false).catch(() => {});
@@ -65,8 +75,12 @@ export async function performActions(this: LinuxDriver, actions: ActionSequence[
   }
 }
 
-/** Releases the keys and mouse buttons that action sequences hold; does nothing if no input was used */
+/**
+ * Releases the keys and mouse buttons that action sequences hold and forgets where they left the pointer; does
+ * nothing if no input was used.
+ */
 export async function releaseActions(this: LinuxDriver): Promise<void> {
+  this.pointerAt = null;
   await this.helper.releaseHeldInput();
 }
 
@@ -74,7 +88,7 @@ export async function releaseActions(this: LinuxDriver): Promise<void> {
 async function perform(
   driver: LinuxDriver,
   sequence: Sequence,
-  action: Exclude<Sequence['actions'][number], {type: 'pause'}>,
+  action: InputAction,
   pressed: string[],
   pointer: PointerRun,
 ): Promise<{finished: Promise<Error | null>} | null> {
@@ -87,7 +101,20 @@ async function perform(
   if (down && changed) {
     pressed.push(value);
   } else if (!down) {
-    pressed.splice(pressed.lastIndexOf(value), 1);
+    const index = pressed.lastIndexOf(value);
+    if (index >= 0) {
+      pressed.splice(index, 1);
+    }
+  }
+  return null;
+}
+
+/** Waits for the time, or less if the run is aborted; never rejects */
+async function wait(ms: number, signal: AbortSignal): Promise<null> {
+  try {
+    await delay(ms, undefined, {signal});
+  } catch {
+    // aborted: the run failed, and nothing needs to wait any longer
   }
   return null;
 }
@@ -102,9 +129,6 @@ function buildPointerHost(driver: LinuxDriver): PointerHost {
       driver.pointerAt = value;
     },
     getWindowOrigin: async () => await driver.getWindowOrigin(),
-    getElementCenter: async (elementId) => {
-      const rect = await driver.requireApp().atspi.getExtents(driver.elements.resolve(elementId), CoordType.Window);
-      return {x: rect.x + rect.width / 2, y: rect.y + rect.height / 2};
-    },
+    getElementCenter: async (elementId) => await driver.getElementCenter(elementId),
   };
 }

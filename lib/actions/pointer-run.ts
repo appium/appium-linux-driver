@@ -1,5 +1,7 @@
+import {setTimeout as delay} from 'node:timers/promises';
+
 import type {HelperManager} from '../helper/index.js';
-import type {PointerAction} from './actions-validate.js';
+import type {PointerAction, PointerMoveAction} from './types.js';
 
 /** A position on the screen, in logical pixels */
 interface Point {
@@ -14,7 +16,7 @@ export interface PointerHost {
   pointerAt: Point | null;
   /** @returns The screen position of the corner of the content area of the current window */
   getWindowOrigin(): Promise<Point>;
-  /** @returns The center of the element, relative to that corner */
+  /** @returns The center of the element on the screen, in the window that contains it */
   getElementCenter(elementId: string): Promise<Point>;
 }
 
@@ -27,10 +29,15 @@ export class PointerRun {
   readonly pressed: number[] = [];
   /** The window origin is read once per run: a run that moves the window itself is not supported */
   private origin: Promise<Point> | null = null;
-  /** Set when the run failed, so that a move that takes time stops where it is */
-  private stopped = false;
 
-  constructor(private readonly host: PointerHost) {}
+  /**
+   * @param host - The session that the pointer moves in
+   * @param signal - Aborted when the run failed: a move that takes time then stops where it is
+   */
+  constructor(
+    private readonly host: PointerHost,
+    private readonly signal: AbortSignal,
+  ) {}
 
   /**
    * Runs one action. A move that takes time is not awaited here, so that other sources go on meanwhile.
@@ -48,10 +55,10 @@ export class PointerRun {
       case 'pointerMove': {
         const target = await this.resolveTarget(action);
         if (action.duration === 0) {
-          await this.moveTo(target.x, target.y);
+          await this.moveTo(target);
           return null;
         }
-        return {finished: this.glide(target.x, target.y, action.duration)};
+        return {finished: this.glide(target, action.duration)};
       }
       default:
         return null; // a mouse has nothing to cancel
@@ -60,7 +67,6 @@ export class PointerRun {
 
   /** Releases the buttons that this run left pressed, the last pressed first */
   async releasePressed(): Promise<void> {
-    this.stopped = true;
     for (const button of this.pressed.splice(0).reverse()) {
       await this.host.helper.pressButton(button, false).catch(() => {});
     }
@@ -78,47 +84,46 @@ export class PointerRun {
     }
   }
 
-  private async moveTo(x: number, y: number): Promise<void> {
+  private async moveTo({x, y}: Point): Promise<void> {
     await this.host.helper.movePointer(x, y);
     this.host.pointerAt = {x, y};
   }
 
-  private async glide(x: number, y: number, durationMs: number): Promise<Error | null> {
+  private async glide(target: Point, durationMs: number): Promise<Error | null> {
     try {
-      await this.glideTo(x, y, durationMs);
+      await this.glideTo(target, durationMs);
       return null;
     } catch (e) {
       return e as Error;
     }
   }
 
-  private async glideTo(x: number, y: number, durationMs: number): Promise<void> {
-    const from = this.host.pointerAt;
-    const steps = from ? Math.max(1, Math.round(durationMs / GLIDE_STEP_MS)) : 1;
+  /** Moves in steps that are due at fixed times, so that the time of the requests does not add to the duration */
+  private async glideTo(target: Point, durationMs: number): Promise<void> {
+    const from = this.host.pointerAt ?? (await this.getWindowOrigin());
+    const steps = Math.max(1, Math.round(durationMs / GLIDE_STEP_MS));
+    const start = Date.now();
     for (let step = 1; step <= steps; step++) {
-      await new Promise((resolve) => setTimeout(resolve, durationMs / steps));
-      if (this.stopped) {
-        return;
+      try {
+        await delay(Math.max(0, start + (step * durationMs) / steps - Date.now()), undefined, {signal: this.signal});
+      } catch {
+        return; // the run failed: stop where the pointer is
       }
       const done = step / steps;
-      await this.moveTo(from ? from.x + (x - from.x) * done : x, from ? from.y + (y - from.y) * done : y);
+      await this.moveTo({x: from.x + (target.x - from.x) * done, y: from.y + (target.y - from.y) * done});
     }
   }
 
   /** @returns The position on the screen that the move goes to */
-  private async resolveTarget(move: Extract<PointerAction, {type: 'pointerMove'}>): Promise<Point> {
+  private async resolveTarget(move: PointerMoveAction): Promise<Point> {
     const {origin} = move;
-    if (origin === 'pointer') {
-      const from = this.host.pointerAt ?? (await this.getWindowOrigin());
-      return {x: from.x + move.x, y: from.y + move.y};
+    if (typeof origin === 'object') {
+      const center = await this.host.getElementCenter(origin.element);
+      return {x: Math.round(center.x + move.x), y: Math.round(center.y + move.y)};
     }
-    const window = await this.getWindowOrigin();
-    if (origin === 'viewport') {
-      return {x: window.x + move.x, y: window.y + move.y};
-    }
-    // The center of the element, in the window that AT-SPI measures its position from
-    const center = await this.host.getElementCenter(origin.element);
-    return {x: Math.round(window.x + center.x + move.x), y: Math.round(window.y + center.y + move.y)};
+    const from =
+      origin === 'pointer' ? (this.host.pointerAt ?? (await this.getWindowOrigin())) : await this.getWindowOrigin();
+    return {x: from.x + move.x, y: from.y + move.y};
   }
 
   private async getWindowOrigin(): Promise<Point> {

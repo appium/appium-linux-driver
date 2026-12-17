@@ -1,0 +1,28 @@
+import {errors} from 'appium/driver.js';
+
+/** The longest pause or timed move, and the longest total of them, that a call accepts: it blocks the session */
+export const MAX_PAUSE_MS = 5 * 60 * 1000;
+export const MAX_TOTAL_PAUSE_MS = 10 * 60 * 1000;
+export const MAX_ACTIONS = 10_000;
+/** The most input sources of one call: each pointer move over time sends its own stream of requests */
+export const MAX_SOURCES = 32;
+/** The mouse buttons of W3C: left, middle, right, back, forward */
+export const MAX_BUTTON = 4;
+
+/**
+ * @param duration - The value that the client sent, if any
+ * @param name - What it is the duration of, for the error message
+ * @returns The duration in milliseconds, or undefined if none was given
+ * @throws {errors.InvalidArgumentError} If it is not an integer from 0 to `MAX_PAUSE_MS`
+ */
+export function readDuration(duration: unknown, name: string): number | undefined {
+  if (duration === undefined) {
+    return undefined;
+  }
+  if (!Number.isInteger(duration) || (duration as number) < 0 || (duration as number) > MAX_PAUSE_MS) {
+    throw new errors.InvalidArgumentError(
+      `The ${name} duration '${JSON.stringify(duration)}' is not an integer from 0 to ${MAX_PAUSE_MS}`,
+    );
+  }
+  return duration as number;
+}

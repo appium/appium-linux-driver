@@ -13,7 +13,7 @@ const BUTTON_9 = `${KCALC}.numericPad.pb9`;
 const BUTTON_7 = `${KCALC}.numericPad.pb7`;
 const CLEAR = `${KCALC}.rightPad.pbClear`;
 
-const mouse = (...actions: object[]) => [{type: 'pointer', id: 'mouse', actions}] as ActionSequence[];
+const buildMouseActions = (...actions: object[]) => [{type: 'pointer', id: 'mouse', actions}] as ActionSequence[];
 
 // W3C pointer actions through the driver against a real KWin; KCalc has a title bar that KWin draws, so the frame
 // and the content area differ and the origin of the pointer has to be the content area
@@ -21,19 +21,19 @@ describe('pointer actions on KWin', {timeout: 120_000}, () => {
   let driver: LinuxDriver;
 
   const find = async (id: string) => await driver.findElement('accessibility id', id);
-  const display = async () => await driver.getText(util.unwrapElement(await find(INPUT_DISPLAY)));
+  const readDisplay = async () => await driver.getText(util.unwrapElement(await find(INPUT_DISPLAY)));
   const expectDisplay = async (expected: string) => {
     const deadline = Date.now() + 5000;
-    let actual = await display();
+    let actual = await readDisplay();
     while (actual !== expected && Date.now() < deadline) {
       await new Promise((resolve) => setTimeout(resolve, 50));
-      actual = await display();
+      actual = await readDisplay();
     }
     assert.equal(actual, expected);
   };
   const click = async (element: object, x = 0, y = 0) =>
     await driver.performActions(
-      mouse(
+      buildMouseActions(
         {type: 'pointerMove', x, y, origin: element},
         {type: 'pointerDown', button: 0},
         {type: 'pointerUp', button: 0},
@@ -75,7 +75,7 @@ describe('pointer actions on KWin', {timeout: 120_000}, () => {
     const id = util.unwrapElement(await find(BUTTON_9));
     const {x, y, width, height} = await driver.getElementRect(id);
     await driver.performActions(
-      mouse(
+      buildMouseActions(
         {type: 'pointerMove', x: x + Math.floor(width / 2), y: y + Math.floor(height / 2)},
         {type: 'pointerDown', button: 0},
         {type: 'pointerUp', button: 0},
@@ -88,7 +88,7 @@ describe('pointer actions on KWin', {timeout: 120_000}, () => {
     await click(await find(CLEAR));
     await click(await find(BUTTON_9), -30, 0);
     await driver.performActions(
-      mouse(
+      buildMouseActions(
         {type: 'pointerMove', x: 0, y: 0, origin: await find(BUTTON_9), duration: 0},
         {type: 'pointerMove', x: 0, y: 0, origin: 'pointer', duration: 200},
         {type: 'pointerDown', button: 0},
@@ -99,13 +99,13 @@ describe('pointer actions on KWin', {timeout: 120_000}, () => {
   });
 
   it('releases a pressed button on releaseActions', async () => {
-    await driver.performActions(mouse({type: 'pointerMove', x: 1, y: 1}, {type: 'pointerDown', button: 0}));
+    await driver.performActions(buildMouseActions({type: 'pointerMove', x: 1, y: 1}, {type: 'pointerDown', button: 0}));
     await driver.releaseActions();
   });
 
   it('refuses a position outside the screen', async () => {
     await assert.rejects(
-      async () => await driver.performActions(mouse({type: 'pointerMove', x: 100_000, y: 1})),
+      async () => await driver.performActions(buildMouseActions({type: 'pointerMove', x: 100_000, y: 1})),
       (e: Error) => e.name === 'MoveTargetOutOfBoundsError',
     );
   });
