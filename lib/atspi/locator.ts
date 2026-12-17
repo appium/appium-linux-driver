@@ -1,5 +1,5 @@
 import type {Element} from '@xmldom/xmldom';
-import xpath from 'xpath';
+import fontoxpath from 'fontoxpath';
 
 import type {TreeDocument} from './tree.js';
 import {roleToTag} from './tree.js';
@@ -50,18 +50,31 @@ export function toXPath(strategy: string, selector: string): string {
   }
 }
 
-/** Evaluates the expression and returns the matching accessible objects in document order */
+/**
+ * Evaluates the expression (XPath 2.0 and newer, up to 3.1) and returns the matching accessible objects in document order.
+ *
+ * @param tree - The tree built by `buildDocument`
+ * @param expression - The XPath expression; it must select nodes
+ * @param excludeRoot - Whether the root element of the tree is left out of the result
+ * @throws {Error} If the expression is malformed or does not select nodes
+ */
 export function selectNodes(tree: TreeDocument, expression: string, excludeRoot = false): NodeInfo[] {
-  const result = xpath.select(expression, tree.doc as unknown as Node);
-  if (!Array.isArray(result)) {
-    throw new TypeError(`XPath '${expression}' must select nodes, but it evaluated to a ${typeof result} value`);
-  }
+  // oxlint-disable-next-line import/no-named-as-default-member -- fontoxpath is CommonJS: Node ESM sees no named exports
+  const {evaluateXPath} = fontoxpath;
+  const result = evaluateXPath(expression, tree.doc as unknown as Node, null, null, evaluateXPath.ALL_RESULTS_TYPE);
   const infos: NodeInfo[] = [];
-  for (const node of result as unknown as Element[]) {
-    const info = tree.nodes.get(node);
-    if (info && !(excludeRoot && node === tree.root)) {
+  for (const item of result as unknown[]) {
+    if (!isNode(item)) {
+      throw new TypeError(`XPath '${expression}' must select nodes, but it evaluated to a ${typeof item} value`);
+    }
+    const info = tree.nodes.get(item as unknown as Element);
+    if (info && !(excludeRoot && (item as unknown) === tree.root)) {
       infos.push(info);
     }
   }
   return infos;
+}
+
+function isNode(item: unknown): item is Node {
+  return typeof item === 'object' && item !== null && 'nodeType' in item;
 }

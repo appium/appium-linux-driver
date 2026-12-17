@@ -73,6 +73,19 @@ describe('locators', () => {
     assert.deepEqual(names('xpath', '//frame//label'), ['42']);
   });
 
+  it('supports XPath 2.0 and newer expressions', async () => {
+    const tree = await calculator();
+    const names = (expression: string) => selectNodes(tree, expression).map((n) => n.name);
+    assert.deepEqual(names('//button[matches(@name, "^[0-9]$")]'), ['7']);
+    assert.deepEqual(names('//*[@name = ("7", "42")]'), ['7', '42']);
+    assert.deepEqual(names('//button[lower-case(@role) = "button"][ends-with(@accessibility-id, "_button")]'), [
+      '7',
+      '+',
+    ]);
+    assert.deepEqual(names('(//button)[last()]'), ['+']);
+    assert.deepEqual(names('for $b in //button return $b'), ['7', '+']);
+  });
+
   it('matches several elements in document order', async () => {
     const tree = await calculator();
     assert.equal(selectNodes(tree, '//*').length, 6);

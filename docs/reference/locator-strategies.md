@@ -12,7 +12,7 @@ the implicit wait timeout.
 | `accessibility id` | `accessibility-id` attribute, else the accessible name | `calc_7_button`, `Seven` |
 | `name` | accessible name | `7` |
 | `class name` | role name | `button`, `text`, `frame` |
-| `xpath` | any XPath 1.0 expression | `//button[@name="7"][@showing="true"]` |
+| `xpath` | any XPath 2.0+ expression (XPath 3.1 is supported) | `//button[@name="7"][@showing="true"]` |
 
 !!! info "Role names"
 
