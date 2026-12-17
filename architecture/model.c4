@@ -1,0 +1,56 @@
+// Each component owns the files in `metadata.paths`; each `a -> b` below ALLOWS a to import b.
+model {
+  linux = container 'appium-linux-driver' {
+    driver = component 'driver' {
+      description 'LinuxDriver: session lifecycle, capability validation and wiring of the command modules'
+      metadata { paths ['lib/driver.ts', 'lib/index.ts'] }
+    }
+    commands = component 'commands' {
+      description 'WebDriver and linux: execute commands, attached to the driver as mixins'
+      metadata { paths 'lib/commands/**' }
+    }
+    protocol = component 'protocol' {
+      description 'Declarative driver surface: capability constraints, route map and execute-method map'
+      metadata { paths ['lib/constraints.ts', 'lib/method-map.ts', 'lib/execute-method-map.ts'] }
+    }
+    registry = component 'element-registry' {
+      description 'Maps W3C element ids to accessible objects within a session'
+      metadata { paths 'lib/element-registry.ts' }
+    }
+    atspi = component 'atspi' {
+      description 'AT-SPI client: D-Bus transport, tree walking, XML page source, locators, element operations and app launching'
+      metadata { paths 'lib/atspi/**' }
+    }
+    helper = component 'helper' {
+      description 'Client of the native sidecar (JSON-RPC over stdio)'
+      metadata { paths 'lib/helper/**' }
+    }
+    doctor = component 'doctor' {
+      description 'Doctor checks that verify the host can automate Linux apps'
+      metadata { paths 'lib/doctor/**' }
+    }
+    logger = component 'logger' {
+      description 'Shared logger'
+      metadata { paths 'lib/logger.ts' }
+    }
+    utils = component 'utils' {
+      description 'Dependency-free helpers (/proc process tree, module root)'
+      metadata { paths 'lib/utils.ts' }
+    }
+  }
+
+  linux.driver -> linux.atspi
+  linux.driver -> linux.commands
+  linux.driver -> linux.protocol
+  linux.driver -> linux.registry
+  linux.driver -> linux.logger
+  linux.commands -> linux.atspi
+  linux.commands -> linux.driver
+  linux.commands -> linux.logger
+  linux.registry -> linux.atspi
+  linux.atspi -> linux.utils
+  linux.helper -> linux.logger
+  linux.helper -> linux.utils
+  linux.doctor -> linux.atspi
+  linux.doctor -> linux.helper
+}
