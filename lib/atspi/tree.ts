@@ -31,11 +31,6 @@ export function getFieldsForAttributes(attributes: ReadonlySet<string> | 'all'):
 export const isEnabled = (states: readonly string[]): boolean =>
   states.includes('enabled') || states.includes('sensitive');
 
-/** Drops characters that XML 1.0 cannot represent; apps may put anything into names */
-const stripInvalidXmlChars = (value: string): string =>
-  // oxlint-disable-next-line no-control-regex -- the point is to match control characters
-  value.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]/g, '');
-
 /** XML tag for an AT-SPI role name. `push button` becomes `push_button`, as in KDE's selenium-webdriver-at-spi */
 export function getRoleTag(role: string): string {
   return role.replace(/[^A-Za-z0-9_.-]+/g, '_').replace(/^([^A-Za-z_])/, '_$1');
@@ -115,3 +110,8 @@ export function serializePretty(doc: Document): string {
   }
   return lines.join('\n');
 }
+
+/** Drops characters that XML 1.0 cannot represent; apps may put anything into names */
+const stripInvalidXmlChars = (value: string): string =>
+  // oxlint-disable-next-line no-control-regex -- the point is to match control characters
+  value.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]/g, '');

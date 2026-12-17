@@ -49,29 +49,6 @@ const DEFAULT_MAX_NODES = 50_000;
 /** Calls in flight at once; an unbounded burst on a big tree outlasts the per-call timeout of the busy app */
 const MAX_CONCURRENT_CALLS = 64;
 
-/** Limits how many of the wrapped async operations run at the same time */
-function createLimiter(limit: number): <T>(op: () => Promise<T>) => Promise<T> {
-  let active = 0;
-  const waiting: (() => void)[] = [];
-  return async <T>(op: () => Promise<T>): Promise<T> => {
-    if (active >= limit) {
-      await new Promise<void>((resolve) => waiting.push(resolve)); // the finishing call hands its slot over
-    } else {
-      active++;
-    }
-    try {
-      return await op();
-    } finally {
-      const next = waiting.shift();
-      if (next) {
-        next();
-      } else {
-        active--;
-      }
-    }
-  };
-}
-
 /**
  * Walks the accessibility tree below `root`.
  *
@@ -176,4 +153,27 @@ function parseProps(raw: unknown): NodeProps {
     return typeof v === 'string' ? v : '';
   };
   return {name: readString('Name'), description: readString('Description'), accessibleId: readString('AccessibleId')};
+}
+
+/** Limits how many of the wrapped async operations run at the same time */
+function createLimiter(limit: number): <T>(op: () => Promise<T>) => Promise<T> {
+  let active = 0;
+  const waiting: (() => void)[] = [];
+  return async <T>(op: () => Promise<T>): Promise<T> => {
+    if (active >= limit) {
+      await new Promise<void>((resolve) => waiting.push(resolve)); // the finishing call hands its slot over
+    } else {
+      active++;
+    }
+    try {
+      return await op();
+    } finally {
+      const next = waiting.shift();
+      if (next) {
+        next();
+      } else {
+        active--;
+      }
+    }
+  };
 }

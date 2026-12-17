@@ -100,19 +100,6 @@ export function collectRequestedAttributes(expression: string): ReadonlySet<stri
   return names;
 }
 
-const AST_DOCUMENT = new DOMImplementation().createDocument(null, '', null);
-
-function getChildElement(node: Element, localName: string): Element | null {
-  for (let c = node.firstChild; c; c = c.nextSibling) {
-    if (c.nodeType === 1 && (c as Element).localName === localName) {
-      return c as Element;
-    }
-  }
-  return null;
-}
-
-const getNodeText = (node: Element | null): string => node?.textContent ?? '';
-
 /**
  * Evaluates the expression (XPath 2.0 and newer, up to 3.1) and returns the matching accessible objects in document order.
  *
@@ -143,3 +130,16 @@ export function selectNodes(tree: TreeDocument, expression: string, excludeRoot 
 function isNode(item: unknown): item is Node {
   return typeof item === 'object' && item !== null && 'nodeType' in item;
 }
+
+const AST_DOCUMENT = new DOMImplementation().createDocument(null, '', null);
+
+function getChildElement(node: Element, localName: string): Element | null {
+  for (let c = node.firstChild; c; c = c.nextSibling) {
+    if (c.nodeType === 1 && (c as Element).localName === localName) {
+      return c as Element;
+    }
+  }
+  return null;
+}
+
+const getNodeText = (node: Element | null): string => node?.textContent ?? '';

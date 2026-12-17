@@ -67,15 +67,6 @@ export interface AtspiConnection {
   close(): void;
 }
 
-/** The session bus address: the environment, else the standard per-user socket that systemd creates */
-async function resolveSessionBusAddress(): Promise<string | null> {
-  if (process.env.DBUS_SESSION_BUS_ADDRESS) {
-    return process.env.DBUS_SESSION_BUS_ADDRESS;
-  }
-  const socket = process.env.XDG_RUNTIME_DIR ? path.join(process.env.XDG_RUNTIME_DIR, 'bus') : null;
-  return socket && (await fs.exists(socket)) ? `unix:path=${socket}` : null;
-}
-
 /**
  * Connects to the session bus, asks it for the AT-SPI bus address and connects to that bus.
  *
@@ -206,4 +197,13 @@ class DbusNativeTransport implements AtspiTransport {
   close(): void {
     this.bus.connection.end();
   }
+}
+
+/** The session bus address: the environment, else the standard per-user socket that systemd creates */
+async function resolveSessionBusAddress(): Promise<string | null> {
+  if (process.env.DBUS_SESSION_BUS_ADDRESS) {
+    return process.env.DBUS_SESSION_BUS_ADDRESS;
+  }
+  const socket = process.env.XDG_RUNTIME_DIR ? path.join(process.env.XDG_RUNTIME_DIR, 'bus') : null;
+  return socket && (await fs.exists(socket)) ? `unix:path=${socket}` : null;
 }
