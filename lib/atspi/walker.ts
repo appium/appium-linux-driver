@@ -45,9 +45,10 @@ export interface WalkOptions {
   onWarning?: (message: string) => void;
 }
 
-const DEFAULT_MAX_NODES = 50_000;
+/** How many nodes a walk or search reads at most; protects against runaway trees */
+export const MAX_NODES = 50_000;
 /** Calls in flight at once; an unbounded burst on a big tree outlasts the per-call timeout of the busy app */
-const MAX_CONCURRENT_CALLS = 64;
+export const MAX_CONCURRENT_CALLS = 64;
 
 /**
  * Walks the accessibility tree below `root`.
@@ -66,7 +67,7 @@ export async function walkTree(
   root: ObjectRef,
   options: WalkOptions = {},
 ): Promise<NodeInfo> {
-  const {maxDepth = Number.POSITIVE_INFINITY, maxNodes = DEFAULT_MAX_NODES, fields = ALL_FIELDS, onWarning} = options;
+  const {maxDepth = Number.POSITIVE_INFINITY, maxNodes = MAX_NODES, fields = ALL_FIELDS, onWarning} = options;
   const seen = new Set<string>();
   const limited = createLimiter(MAX_CONCURRENT_CALLS);
 

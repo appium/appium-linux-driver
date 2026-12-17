@@ -10,7 +10,7 @@ at the first match. Every lookup reads a fresh snapshot of the tree, and honours
 | Strategy | Matches | Example |
 |--|--|--|
 | `id` | `accessibility-id` attribute | `calc_7_button` |
-| `accessibility id` | `accessibility-id` attribute, else the accessible name | `calc_7_button`, `Seven` |
+| `accessibility id` | `accessibility-id` attribute; the accessible name of elements that have no id | `calc_7_button`, `Seven` |
 | `name` | accessible name | `7` |
 | `class name` | role name | `button`, `text`, `frame` |
 | `xpath` | any XPath 2.0+ expression (XPath 3.1 is supported) | `//button[@name="7"][@showing="true"]` |
@@ -59,7 +59,7 @@ The syntax of the [class chain of the Mac2 driver](https://github.com/appium/app
 with role names instead of element types. Steps are separated by `/`. A step is a role name or `*`, followed by
 predicates in backticks (the [predicate string](#predicate-string) syntax) and at most one position. The first step
 is looked up among the children of the search root, which cannot match itself; a `**` step before a step lets it
-match at any depth.
+match at any depth. A backtick inside a predicate is written twice (` `` `), as in Mac2.
 
 | Chain | Matches |
 |--|--|
@@ -99,8 +99,9 @@ order for `>` and `~`, and from the opposite end when negative. Results are alwa
 !!! note "Differences from Mac2"
 
     - Lookups from an element never leave that element: its parent, ancestors and siblings are not reachable, so an
-      axis indicator at the start of a chain finds nothing.
-    - The `[$predicate$]` form (a descendant satisfies the predicate) is not supported.
+      axis indicator at the start of a chain finds nothing. The element itself, or the application root of a
+      lookup in the whole application, is never a result.
+    - The `[$predicate$]` form (a descendant satisfies the predicate) is not supported, and says so.
 
 ## Errors
 
@@ -114,3 +115,10 @@ Invalid '-linux predicate string' locator 'colour == 'red'': Unknown property 'c
 ```
 
 A well-formed locator that matches nothing fails with `no such element`.
+
+## Limits
+
+- A lookup reads at most 50,000 elements, like the page source; a warning in the server log says when it stopped.
+- Parentheses and `NOT` in a predicate may nest 50 levels deep.
+- Regular expressions of `MATCHES` and XPath expressions run inside the Appium server and are not time-limited, so
+  they are as trusted as the client that sends them.

@@ -43,6 +43,13 @@ describe('buildLazyQuery', () => {
     assert.equal(buildLazyQuery('css selector', 'a'), null);
   });
 
+  it('rejects an empty class name instead of matching everything', () => {
+    assert.throws(
+      () => buildLazyQuery('class name', ''),
+      /Invalid 'class name' locator '': the role name must not be empty/,
+    );
+  });
+
   it('names the strategy in the errors', () => {
     assert.throws(
       () => buildLazyQuery('-linux predicate string', 'colour == 1'),

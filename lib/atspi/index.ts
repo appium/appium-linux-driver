@@ -3,7 +3,7 @@ export type {AppInfo} from './app.js';
 export {CoordType, isGoneError} from './element-ops.js';
 export type {Rect} from './element-ops.js';
 export {ElementGoneError} from './lookup.js';
-export type {LookupScope} from './lookup.js';
+export type {LookupOptions, LookupScope} from './lookup.js';
 export {AtspiSession} from './session.js';
 export {SUPPORTED_STRATEGIES} from './strategies.js';
 export {getRefKey} from './transport.js';

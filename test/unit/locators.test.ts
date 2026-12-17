@@ -65,6 +65,32 @@ describe('parsePredicate', () => {
     assert.ok(parse('enabled != FALSE').test(button));
   });
 
+  it('leaves the pattern of MATCHES as it was written', () => {
+    // The predicate has `\\S`: its strings treat a backslash as the escape character
+    assert.ok(parse("name MATCHES[c] 'S\\\\S+t'").test(button));
+    assert.ok(!parse("name MATCHES[c] '\\\\s+'").test(reader({name: 'abc'})));
+    assert.ok(parse("name MATCHES[c] 'SÜBMIT'").test(button));
+  });
+
+  it('keeps a pattern from leaving its group', () => {
+    assert.throws(() => parse("name MATCHES 'x)|(y'"), /Invalid regular expression/);
+    assert.ok(!parse("name MATCHES 'S|x'").test(button));
+  });
+
+  it('limits the nesting', () => {
+    const deep = (n: number) => `${'('.repeat(n)}name == 'a'${')'.repeat(n)}`;
+    assert.ok(parse(deep(40)).test(reader({name: 'a'})));
+    assert.throws(() => parse(deep(5000)), /Nested more than 50 levels deep/);
+    assert.throws(() => parse(`${'NOT '.repeat(5000)}name == 'a'`), /Nested more than 50 levels deep/);
+  });
+
+  it('matches the wildcards of LIKE without backtracking blow-up', () => {
+    assert.ok(parse("name LIKE '***Sü***it'").test(button));
+    assert.ok(parse("name LIKE '?übmit'").test(button));
+    assert.ok(!parse("name LIKE 'Sübmi'").test(button));
+    assert.ok(!parse(`name LIKE '${'*a'.repeat(30)}b'`).test(reader({name: 'a'.repeat(5000)})));
+  });
+
   it('reports the properties that it reads', () => {
     assert.deepEqual([...parse("role == 'a' AND (name == 'b' OR NOT checked == TRUE)").properties].sort(), [
       'checked',
@@ -145,6 +171,16 @@ describe('parseClassChain', () => {
       ],
     );
     assert.ok(parseChain('..[`name == "a"`]')[0].predicate);
+  });
+
+  it('reads a doubled backtick in a predicate as one', () => {
+    const [step] = parseChain("*[`name == 'a``]b'`]");
+    assert.ok(step.predicate?.test(reader({name: 'a`]b'})));
+    assert.ok(!step.predicate?.test(reader({name: 'a``]b'})));
+  });
+
+  it('says that a containing predicate is not supported', () => {
+    assert.throws(() => parseChain("cell[$name == 'x'$]"), /containing predicate '\[\$\.\.\.\$\]' is not supported/);
   });
 
   it('keeps role names with spaces', () => {

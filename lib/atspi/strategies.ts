@@ -14,7 +14,7 @@ export const ELEMENT_PROPERTIES: PropertySchema = new Map<string, PropertyKind>(
 ]);
 
 /** Strategies that are matched while the tree is read, without building the whole tree first */
-export const LAZY_STRATEGIES = [
+const LAZY_STRATEGIES = [
   'id',
   'accessibility id',
   'name',
@@ -53,10 +53,14 @@ function createLazyQuery(strategy: string, selector: string): LazyQuery | null {
     case 'id':
       return buildPredicateQuery(`accessibility-id == ${literal}`);
     case 'accessibility id':
-      return buildPredicateQuery(`accessibility-id == ${literal} OR name == ${literal}`);
+      // The name stands in for an id that the element does not have
+      return buildPredicateQuery(`accessibility-id == ${literal} OR (accessibility-id == '' AND name == ${literal})`);
     case 'name':
       return buildPredicateQuery(`name == ${literal}`);
     case 'class name':
+      if (!selector) {
+        throw new InvalidLocatorError('the role name must not be empty', {selector, position: 0});
+      }
       return {steps: [{axis: 'descendant', role: selector, predicate: null, index: null}], includesRoot: true};
     case '-linux predicate string':
       return buildPredicateQuery(selector);

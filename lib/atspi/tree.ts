@@ -35,15 +35,6 @@ export const isEnabled = (states: readonly string[]): boolean =>
 export const isStateOn = (states: readonly string[], state: string): boolean =>
   state === 'enabled' ? isEnabled(states) : states.includes(state);
 
-/**
- * Toolkits disagree on the strings they send (Qt/ATK: `push button`), so the legacy ATK spellings are accepted
- * wherever users type a role name.
- */
-const LEGACY_ROLE_NAMES: Readonly<Record<string, string>> = {
-  'push button': 'button',
-  push_button: 'button',
-};
-
 /** @returns The role name that the user's spelling stands for */
 export const resolveRoleName = (selector: string): string => LEGACY_ROLE_NAMES[selector] ?? selector;
 
@@ -133,3 +124,12 @@ export function serializePretty(doc: Document): string {
 const stripInvalidXmlChars = (value: string): string =>
   // oxlint-disable-next-line no-control-regex -- the point is to match control characters
   value.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]/g, '');
+
+/**
+ * Toolkits disagree on the strings they send (Qt/ATK: `push button`), so the legacy ATK spellings are accepted
+ * wherever users type a role name.
+ */
+const LEGACY_ROLE_NAMES: Readonly<Record<string, string>> = {
+  'push button': 'button',
+  push_button: 'button',
+};

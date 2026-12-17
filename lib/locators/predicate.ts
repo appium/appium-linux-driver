@@ -22,8 +22,6 @@ export interface Predicate {
   constraints: ReadonlyMap<string, ReadonlySet<string>>;
 }
 
-const WORD_OPERATORS = new Set(['CONTAINS', 'BEGINSWITH', 'ENDSWITH', 'LIKE', 'MATCHES', 'IN']);
-
 /**
  * Parses a predicate string, a subset of the NSPredicate syntax of XCUITest.
  *
@@ -94,6 +92,7 @@ function tokenize(text: string): Token[] {
 
 class PredicateParser {
   private position = 0;
+  private depth = 0;
 
   constructor(
     private readonly tokens: Token[],
@@ -127,15 +126,26 @@ class PredicateParser {
 
   private parseUnary(): Predicate {
     if (this.acceptKeyword('NOT', '!')) {
-      const inner = this.parseUnary();
+      const inner = this.nested(() => this.parseUnary());
       return {test: (r) => !inner.test(r), properties: inner.properties, constraints: NO_CONSTRAINTS};
     }
     if (this.acceptSymbol('(')) {
-      const inner = this.parseOr();
+      const inner = this.nested(() => this.parseOr());
       this.expectSymbol(')');
       return inner;
     }
     return this.parseComparison();
+  }
+
+  private nested(parse: () => Predicate): Predicate {
+    if (++this.depth > MAX_NESTING) {
+      throw this.fail(`Nested more than ${MAX_NESTING} levels deep`, this.tokens[this.position - 1]?.position);
+    }
+    try {
+      return parse();
+    } finally {
+      this.depth--;
+    }
   }
 
   private parseComparison(): Predicate {
@@ -189,12 +199,12 @@ class PredicateParser {
   ): Predicate {
     const {property, properties} = target;
     const valueAt = this.tokens[this.position]?.position;
+    // A regular expression is not folded: `[c]` is its `i` flag, and folding would change what `\S` or `\P{..}` mean
+    const folding = operator === 'MATCHES' ? '' : modifiers;
     const literals =
-      operator === 'IN'
-        ? this.parseList().map((v) => fold(v, modifiers))
-        : [fold(this.next('string').value, modifiers)];
+      operator === 'IN' ? this.parseList().map((v) => fold(v, folding)) : [fold(this.next('string').value, folding)];
     const matches = this.createMatcher(operator, literals, modifiers, valueAt);
-    const read = (r: PropertyReader) => fold(r(property) as string, modifiers);
+    const read = (r: PropertyReader) => fold(r(property) as string, folding);
     // An equality tells the search which values to look for, so that it can skip reading the other properties
     const isEquality = !modifiers && (operator === '==' || operator === 'IN');
     const constraints = isEquality ? new Map([[property, new Set(literals)]]) : NO_CONSTRAINTS;
@@ -222,17 +232,16 @@ class PredicateParser {
       case 'ENDSWITH':
         return (v) => v.endsWith(first);
       case 'LIKE': {
-        const pattern = Array.from(first, (c) =>
-          c === '*' ? '.*' : c === '?' ? '.' : c.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'),
-        ).join('');
-        const regex = new RegExp(`^${pattern}$`, 'su');
-        return (v) => regex.test(v);
+        const pattern = Array.from(first);
+        return (v) => matchesWildcards(pattern, Array.from(v));
       }
       default: {
         // MATCHES: the whole value must match; the pattern is the user's, so only the `i` flag is derived
+        const flags = modifiers.includes('c') ? 'isu' : 'su';
         let regex: RegExp;
         try {
-          regex = new RegExp(`^(?:${first})$`, modifiers.includes('c') ? 'isu' : 'su');
+          new RegExp(first, flags); // on its own, so that a stray `)` cannot close the group below
+          regex = new RegExp(`^(?:${first})$`, flags);
         } catch (e) {
           throw this.fail(`Invalid regular expression: ${(e as Error).message}`, valueAt);
         }
@@ -322,8 +331,6 @@ class PredicateParser {
   }
 }
 
-const NO_CONSTRAINTS: ReadonlyMap<string, ReadonlySet<string>> = new Map();
-
 function combine(kind: 'and' | 'or', operands: readonly Predicate[]): Predicate {
   const properties = new Set(operands.flatMap((o) => [...o.properties]));
   const names = new Set(operands.flatMap((o) => [...o.constraints.keys()]));
@@ -356,4 +363,34 @@ function fold(value: string, modifiers: string): string {
     result = result.normalize('NFD').replace(/\p{M}/gu, '');
   }
   return modifiers.includes('c') ? result.toLowerCase() : result;
+}
+
+const WORD_OPERATORS = new Set(['CONTAINS', 'BEGINSWITH', 'ENDSWITH', 'LIKE', 'MATCHES', 'IN']);
+
+const NO_CONSTRAINTS: ReadonlyMap<string, ReadonlySet<string>> = new Map();
+
+/** How deeply parentheses and NOT may nest; keeps a hostile selector from exhausting the stack */
+const MAX_NESTING = 50;
+
+/** Matches `*` (any run) and `?` (any one character) against the whole value, in time proportional to both lengths */
+function matchesWildcards(pattern: readonly string[], value: readonly string[]): boolean {
+  let p = 0;
+  let v = 0;
+  let starAt = -1;
+  let resumeAt = 0;
+  while (v < value.length) {
+    if (p < pattern.length && pattern[p] === '*') {
+      starAt = p++;
+      resumeAt = v;
+    } else if (p < pattern.length && (pattern[p] === '?' || pattern[p] === value[v])) {
+      p++;
+      v++;
+    } else if (starAt >= 0) {
+      p = starAt + 1;
+      v = ++resumeAt;
+    } else {
+      return false;
+    }
+  }
+  return pattern.slice(p).every((c) => c === '*');
 }

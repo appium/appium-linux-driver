@@ -4,8 +4,8 @@ import type {LazyQuery} from './strategies.js';
 import {getRefKey} from './transport.js';
 import type {AtspiTransport, ObjectRef} from './transport.js';
 import {getFieldsForAttributes, isStateOn, matchesRoleName} from './tree.js';
-import {createLimiter, readChildRefs, readDetails, readRole} from './walker.js';
-import type {NodeFields} from './walker.js';
+import {MAX_CONCURRENT_CALLS, MAX_NODES, createLimiter, readChildRefs, readDetails, readRole} from './walker.js';
+import type {Limiter, NodeFields} from './walker.js';
 
 /** Where a search starts */
 export interface SearchScope {
@@ -21,12 +21,6 @@ export interface SearchOptions {
   /** Receives non-fatal problems, e.g. a node that vanished during the search */
   onWarning?: (message: string) => void;
 }
-
-/** What a node reads as when nothing but its role was asked for */
-const NO_DETAILS = {name: '', description: '', accessibleId: '', states: [], interfaces: []};
-
-/** Calls in flight at once; see `walkTree` */
-const MAX_CONCURRENT_CALLS = 64;
 
 /**
  * Finds the nodes that match a query while reading the tree, so that only the data that the query looks at is
@@ -56,9 +50,18 @@ interface Candidate {
   parent: Candidate | null;
 }
 
+/** Thrown inside a search for a read that is not needed anymore because a better match is already known */
+class PrunedError extends Error {}
+
 class TreeSearch {
   private readonly limited = createLimiter(MAX_CONCURRENT_CALLS);
   private readonly fields = new Map<QueryStep, NodeFields>();
+  // Every node is read at most once per search, whichever context node or axis reaches it
+  private readonly childCache = new Map<string, Promise<ObjectRef[]>>();
+  private readonly roleCache = new Map<string, Promise<string>>();
+  private readonly matchCache = new Map<QueryStep, Map<string, Promise<boolean>>>();
+  private readonly visited = new Set<string>();
+  private isOverBudget = false;
   /** The first match in document order found so far; everything after it is not needed */
   private best: number[] | null = null;
   /** Whether the current step may stop at the first match */
@@ -72,6 +75,7 @@ class TreeSearch {
   ) {
     for (const step of query.steps) {
       this.fields.set(step, getFieldsForAttributes(step.predicate?.properties ?? new Set()));
+      this.matchCache.set(step, new Map());
     }
   }
 
@@ -80,9 +84,12 @@ class TreeSearch {
     let contexts: Candidate[] = [{ref: this.scope.root, path: [], parent: null}];
     for (const [n, step] of steps.entries()) {
       const isFirst = n === 0;
-      this.stopEarly = this.options.limit === 1 && n === steps.length - 1 && step.index === null;
+      const isLast = n === steps.length - 1;
+      this.stopEarly = this.options.limit === 1 && isLast && canStopEarly(step);
+      // The descendants of a nested context node are descendants of the outer one as well
+      const starts = step.axis === 'descendant' ? dropNested(contexts) : contexts;
       const found = await Promise.all(
-        contexts.map(async (context) => await this.matchAxis(context, step, isFirst && this.query.includesRoot)),
+        starts.map(async (context) => await this.matchAxis(context, step, isFirst && this.query.includesRoot)),
       );
       // The position counts among all matches of the step, in the order of its axis
       contexts = mergeCandidates(applyIndex(pool(found.flat(), step.axis), step.index));
@@ -90,7 +97,9 @@ class TreeSearch {
         break;
       }
     }
-    return contexts.slice(0, this.options.limit).map((c) => c.ref);
+    // A step such as `..` can lead back to the root, which is only a result if the query asks for it
+    const results = this.query.includesRoot ? contexts : contexts.filter((c) => c.path.length > 0);
+    return results.slice(0, this.options.limit).map((c) => c.ref);
   }
 
   /** @returns The nodes of the axis that match the step, in the order of the axis: nearest first when it runs backwards */
@@ -111,7 +120,12 @@ class TreeSearch {
       }
       default: {
         const siblings = context.parent ? await this.listChildren(context.parent) : [];
-        const position = context.path.at(-1) ?? 0;
+        // The children are read again for a context that was found earlier, so find it by identity
+        const key = getRefKey(context.ref);
+        const position = siblings.findIndex((s) => getRefKey(s.ref) === key);
+        if (position < 0) {
+          return [];
+        }
         const ahead = siblings.slice(position + 1);
         const behind = siblings.slice(0, position);
         const wanted =
@@ -125,9 +139,15 @@ class TreeSearch {
     }
   }
 
+  /** @returns The children of the node; none if it vanished, unless it is the root of the search */
   private async listChildren(node: Candidate): Promise<Candidate[]> {
-    const refs = await this.getChildRefs(node);
-    return refs.map((ref, i) => ({ref, path: [...node.path, i], parent: node}));
+    try {
+      const refs = await this.getChildRefs(node);
+      return refs.map((ref, i) => ({ref, path: [...node.path, i], parent: node}));
+    } catch (e) {
+      this.skip(node, e);
+      return [];
+    }
   }
 
   /** Keeps the candidates that match the step, in their order */
@@ -138,9 +158,9 @@ class TreeSearch {
           return null;
         }
         try {
-          return (await this.isMatch(candidate.ref, step)) ? this.keep(candidate) : null;
+          return (await this.isMatch(candidate, step)) ? this.keep(candidate) : null;
         } catch (e) {
-          this.options.onWarning?.(`Skipping ${getRefKey(candidate.ref)}: ${(e as Error).message}`);
+          this.skip(candidate, e);
           return null;
         }
       }),
@@ -152,13 +172,13 @@ class TreeSearch {
     const seen = new Set<string>();
     const visit = async (node: Candidate, isContext: boolean): Promise<Candidate[]> => {
       const key = getRefKey(node.ref);
-      if (seen.has(key) || this.isPruned(node.path)) {
+      if (seen.has(key) || this.isPruned(node.path) || this.isOutOfBudget(key)) {
         return [];
       }
       seen.add(key);
       try {
         const [matched, childRefs] = await Promise.all([
-          !isContext || includeContext ? this.isMatch(node.ref, step) : false,
+          !isContext || includeContext ? this.isMatch(node, step) : false,
           this.getChildRefs(node),
         ]);
         if (matched) {
@@ -172,33 +192,55 @@ class TreeSearch {
         );
         return [...(matched ? [node] : []), ...below.flat()];
       } catch (e) {
-        if (isContext) {
-          throw e;
-        }
-        this.options.onWarning?.(`Skipping ${key}: ${(e as Error).message}`);
+        this.skip(node, e);
         return [];
       }
     };
     return await visit(context, true);
   }
 
-  private async isMatch(ref: ObjectRef, step: QueryStep): Promise<boolean> {
-    const roleName = getRoleName(await readRole(this.transport, ref, this.limited));
-    if (step.role && !matchesRoleName(roleName, step.role)) {
-      return false;
+  private async isMatch(node: Candidate, step: QueryStep): Promise<boolean> {
+    const key = getRefKey(node.ref);
+    const cache = this.matchCache.get(step) as Map<string, Promise<boolean>>;
+    let result = cache.get(key);
+    if (!result) {
+      result = this.readMatch(node, step);
+      cache.set(key, result);
     }
+    return await result;
+  }
+
+  private async readMatch(node: Candidate, step: QueryStep): Promise<boolean> {
     const {predicate} = step;
+    if (!predicate && step.role === null) {
+      return true; // nothing to look at
+    }
+    const canPrune = step.role !== null || Boolean(predicate?.constraints.has('role'));
+    let roleName = '';
+    if (canPrune) {
+      roleName = await this.getRoleName(node);
+      if (step.role !== null && !matchesRoleName(roleName, step.role)) {
+        return false;
+      }
+      if (predicate?.constraints.get('role')?.has(roleName) === false) {
+        return false; // no need to read anything else
+      }
+    }
     if (!predicate) {
       return true;
     }
-    if (predicate.constraints.get('role')?.has(roleName) === false) {
-      return false; // no need to read anything else
-    }
     const fields = this.fields.get(step) as NodeFields;
-    const details =
+    // The role that does not prune is read together with the details
+    const needsRole = !canPrune && predicate.properties.has('role');
+    const [lateRole, details] = await Promise.all([
+      needsRole ? this.getRoleName(node) : null,
       fields.props || fields.states || fields.interfaces
-        ? await readDetails(this.transport, ref, fields, this.limited)
-        : NO_DETAILS;
+        ? readDetails(this.transport, node.ref, fields, this.limitedAt(node.path))
+        : NO_DETAILS,
+    ]);
+    if (lateRole !== null) {
+      roleName = lateRole;
+    }
     const read: PropertyReader = (property) => {
       switch (property) {
         case 'role':
@@ -220,11 +262,66 @@ class TreeSearch {
     return predicate.test(read);
   }
 
+  private async getRoleName(node: Candidate): Promise<string> {
+    const key = getRefKey(node.ref);
+    let role = this.roleCache.get(key);
+    if (!role) {
+      role = this.readRoleName(node);
+      this.roleCache.set(key, role);
+    }
+    return await role;
+  }
+
+  private async readRoleName(node: Candidate): Promise<string> {
+    return getRoleName(await readRole(this.transport, node.ref, this.limitedAt(node.path)));
+  }
+
   private async getChildRefs(node: Candidate): Promise<ObjectRef[]> {
     if (node.path.length === 0 && this.scope.children) {
       return this.scope.children;
     }
-    return await readChildRefs(this.transport, node.ref, this.limited);
+    const key = getRefKey(node.ref);
+    let children = this.childCache.get(key);
+    if (!children) {
+      children = readChildRefs(this.transport, node.ref, this.limitedAt(node.path));
+      this.childCache.set(key, children);
+    }
+    return await children;
+  }
+
+  /** Counts the nodes that the search reads, to stop a runaway tree the way `walkTree` does */
+  private isOutOfBudget(key: string): boolean {
+    this.visited.add(key);
+    if (this.visited.size <= MAX_NODES) {
+      return false;
+    }
+    if (!this.isOverBudget) {
+      this.isOverBudget = true;
+      this.options.onWarning?.(`Stopped reading after ${MAX_NODES} nodes; the results may be incomplete`);
+    }
+    return true;
+  }
+
+  /** Runs reads through the limiter, but drops those of the nodes that a better match has made unnecessary */
+  private limitedAt(path: number[]): Limiter {
+    return async (op) =>
+      await this.limited(async () => {
+        if (this.isPruned(path)) {
+          throw new PrunedError();
+        }
+        return await op();
+      });
+  }
+
+  /** Drops a node that cannot be read; only the root of the search is a failure of the whole search */
+  private skip(node: Candidate, error: unknown): void {
+    if (error instanceof PrunedError) {
+      return;
+    }
+    if (node.path.length === 0) {
+      throw error;
+    }
+    this.options.onWarning?.(`Skipping ${getRefKey(node.ref)}: ${(error as Error).message}`);
   }
 
   /** Remembers a match as the best one so far when the search may stop at the first */
@@ -281,3 +378,26 @@ function comparePaths(a: number[], b: number[]): number {
   }
   return a.length - b.length;
 }
+
+/** Whether the first match in document order is the first one that the step selects */
+function canStopEarly(step: QueryStep): boolean {
+  const isForward = ['child', 'descendant', 'following-sibling', 'sibling'].includes(step.axis);
+  return isForward && (step.index === null || step.index === 1);
+}
+
+/** Leaves out the nodes that lie below another one of the list; the list is in document order */
+function dropNested(candidates: Candidate[]): Candidate[] {
+  const kept: Candidate[] = [];
+  for (const candidate of candidates) {
+    const outer = kept.at(-1);
+    const isNested =
+      outer && outer.path.length < candidate.path.length && outer.path.every((v, i) => candidate.path[i] === v);
+    if (!isNested) {
+      kept.push(candidate);
+    }
+  }
+  return kept;
+}
+
+/** What a node reads as when nothing but its role was asked for */
+const NO_DETAILS = {name: '', description: '', accessibleId: '', states: [], interfaces: []};

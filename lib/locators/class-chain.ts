@@ -12,14 +12,6 @@ export type StepAxis =
   | 'preceding-sibling'
   | 'sibling';
 
-/** The axis indicators in front of a role name; the same as in the class chain of the Mac2 driver */
-const AXIS_INDICATORS: Readonly<Record<string, StepAxis>> = {
-  '^': 'ancestor',
-  '>': 'following-sibling',
-  '<': 'preceding-sibling',
-  '~': 'sibling',
-};
-
 /** One step of a lazy search: which nodes around the nodes of the previous step it picks */
 export interface QueryStep {
   axis: StepAxis;
@@ -42,74 +34,133 @@ export interface QueryStep {
  * @throws {InvalidLocatorError} If the text is not a valid class chain
  */
 export function parseClassChain(text: string, schema: PropertySchema): QueryStep[] {
-  const steps: QueryStep[] = [];
-  let i = 0;
-  let deep = false;
-  const fail = (message: string, at = i) => new InvalidLocatorError(message, {selector: text, position: at});
+  return new ChainParser(text, schema).parse();
+}
 
-  while (i < text.length) {
-    if (text.startsWith('**', i)) {
-      if (deep) {
-        throw fail(`Repeated '**'`);
+class ChainParser {
+  private position = 0;
+  /** Whether `**` came right before the step that is parsed next */
+  private deep = false;
+  private readonly steps: QueryStep[] = [];
+
+  constructor(
+    private readonly text: string,
+    private readonly schema: PropertySchema,
+  ) {}
+
+  parse(): QueryStep[] {
+    while (this.position < this.text.length) {
+      if (this.text.startsWith('**', this.position)) {
+        this.parseDeepMarker();
+      } else {
+        this.steps.push(this.parseStep());
+        this.deep = false;
+        this.parseSeparator();
       }
-      deep = true;
-      i += 2;
-      if (i < text.length) {
-        if (text[i] !== '/') {
-          throw fail(`Expected '/' after '**'`);
-        }
-        i++;
-      }
-      continue;
     }
-    const nameEnd = findNameEnd(text, i);
-    const {axis, role} = parseStepHead(text.slice(i, nameEnd).trim(), deep, fail);
-    const isParent = axis === 'parent';
-    i = nameEnd;
+    if (this.deep || this.steps.length === 0) {
+      throw this.fail('Missing role name', this.text.length);
+    }
+    return this.steps;
+  }
+
+  private parseDeepMarker(): void {
+    if (this.deep) {
+      throw this.fail(`Repeated '**'`);
+    }
+    this.deep = true;
+    this.position += 2;
+    if (this.position < this.text.length) {
+      if (this.text[this.position] !== '/') {
+        throw this.fail(`Expected '/' after '**'`);
+      }
+      this.position++;
+    }
+  }
+
+  private parseStep(): QueryStep {
+    const nameEnd = findNameEnd(this.text, this.position);
+    const {axis, role} = parseStepHead(this.text.slice(this.position, nameEnd).trim(), this.deep, (m) => this.fail(m));
+    this.position = nameEnd;
     const predicates: Predicate[] = [];
     let index: number | null = null;
-    while (text[i] === '[') {
-      if (text[i + 1] === '`') {
-        const close = text.indexOf('`]', i + 2);
-        if (close < 0) {
-          throw fail('Unterminated predicate');
-        }
-        if (index !== null) {
-          throw fail('Predicates must come before the index');
-        }
-        predicates.push(parseNestedPredicate(text, i + 2, close, schema));
-        i = close + 2;
+    while (this.text[this.position] === '[') {
+      if (this.text[this.position + 1] === '`') {
+        predicates.push(this.parsePredicateBracket(index !== null));
       } else {
-        const close = text.indexOf(']', i);
-        const value = close < 0 ? '' : text.slice(i + 1, close).trim();
-        if (!/^-?\d+$/.test(value) || Number(value) === 0 || index !== null || isParent) {
-          throw fail(isParent ? `'..' cannot have an index` : `Expected a single non-zero index like [2] or [-1]`);
-        }
-        index = Number(value);
-        i = close + 1;
+        index = this.parseIndexBracket(axis === 'parent', index);
       }
     }
-    steps.push({
+    return {
       axis,
       role: role === '*' ? null : role,
       predicate: predicates.length > 0 ? combinePredicates(predicates) : null,
       index,
-    });
-    deep = false;
-    if (i < text.length) {
-      if (text[i] !== '/') {
-        throw fail(`Unexpected '${text[i]}'`);
-      }
-      i++;
-      if (i >= text.length) {
-        throw fail(`Trailing '/'`);
-      }
+    };
+  }
+
+  /** Parses `[`predicate`]`, in which a doubled backtick stands for one backtick, as in the Mac2 driver */
+  private parsePredicateBracket(hasIndex: boolean): Predicate {
+    const from = this.position + 2;
+    const close = this.findPredicateEnd();
+    if (close < 0) {
+      throw this.fail('Unterminated predicate');
+    }
+    if (hasIndex) {
+      throw this.fail('Predicates must come before the index');
+    }
+    const source = this.text.slice(from, close).replaceAll('``', '`');
+    this.position = close + 2;
+    try {
+      return parsePredicate(source, this.schema);
+    } catch (e) {
+      throw e instanceof InvalidLocatorError ? e.rebase(this.text, from) : e;
     }
   }
-  if (deep || steps.length === 0) {
-    throw fail('Missing role name', text.length);
+
+  private parseIndexBracket(isParent: boolean, previous: number | null): number {
+    if (this.text[this.position + 1] === '$') {
+      throw this.fail(`The containing predicate '[$...$]' is not supported`);
+    }
+    const close = this.text.indexOf(']', this.position);
+    const value = close < 0 ? '' : this.text.slice(this.position + 1, close).trim();
+    if (!/^-?\d+$/.test(value) || Number(value) === 0 || previous !== null || isParent) {
+      throw this.fail(isParent ? `'..' cannot have an index` : `Expected a single non-zero index like [2] or [-1]`);
+    }
+    this.position = close + 1;
+    return Number(value);
   }
-  return steps;
+
+  private parseSeparator(): void {
+    if (this.position >= this.text.length) {
+      return;
+    }
+    if (this.text[this.position] !== '/') {
+      throw this.fail(`Unexpected '${this.text[this.position]}'`);
+    }
+    this.position++;
+    if (this.position >= this.text.length) {
+      throw this.fail(`Trailing '/'`);
+    }
+  }
+
+  /** @returns Where the closing backtick of the predicate at the position is, or -1; `` is an escaped backtick */
+  private findPredicateEnd(): number {
+    for (let i = this.position + 2; i < this.text.length; i++) {
+      if (this.text[i] === '`') {
+        if (this.text[i + 1] === '`') {
+          i++;
+        } else if (this.text[i + 1] === ']') {
+          return i;
+        }
+      }
+    }
+    return -1;
+  }
+
+  private fail(message: string, at = this.position): InvalidLocatorError {
+    return new InvalidLocatorError(message, {selector: this.text, position: at});
+  }
 }
 
 /** Splits the axis indicator off a step; `deep` is whether `**` came before it */
@@ -138,15 +189,6 @@ function parseStepHead(
   return {axis: axis ?? (deep ? 'descendant' : 'child'), role};
 }
 
-/** Parses the predicate between the backticks, reporting errors at their place in the whole chain */
-function parseNestedPredicate(text: string, from: number, to: number, schema: PropertySchema): Predicate {
-  try {
-    return parsePredicate(text.slice(from, to), schema);
-  } catch (e) {
-    throw e instanceof InvalidLocatorError ? e.rebase(text, from) : e;
-  }
-}
-
 /** @returns Where the role name of the step that starts at `from` ends */
 function findNameEnd(text: string, from: number): number {
   let end = from;
@@ -155,3 +197,11 @@ function findNameEnd(text: string, from: number): number {
   }
   return end;
 }
+
+/** The axis indicators in front of a role name; the same as in the class chain of the Mac2 driver */
+const AXIS_INDICATORS: Readonly<Record<string, StepAxis>> = {
+  '^': 'ancestor',
+  '>': 'following-sibling',
+  '<': 'preceding-sibling',
+  '~': 'sibling',
+};

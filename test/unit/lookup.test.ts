@@ -63,6 +63,17 @@ describe('prepareLookup', () => {
   });
 });
 
+describe('prepareLookup from an element', () => {
+  it('never returns the element itself', async () => {
+    const t = new FakeTransport(createCalculatorApp());
+    const context = createRef('/panel');
+    const find = async (selector: string) =>
+      (await prepareLookup(t, '-linux class chain', selector)({...scope, context})).map((r) => getRefPath(r));
+    assert.deepEqual(await find('**/button/..'), []);
+    assert.deepEqual(await find('**/button/^*'), []);
+  });
+});
+
 describe('readPageSource', () => {
   it('serializes the tree of the scope', async () => {
     const source = await readPageSource(new FakeTransport(createCalculatorApp()), scope);

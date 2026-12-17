@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {describe, it} from 'node:test';
 
 import {searchTree} from '../../lib/atspi/lazy-search.js';
-import {buildLazyQuery} from '../../lib/atspi/strategies.js';
+import {ELEMENT_PROPERTIES, buildLazyQuery} from '../../lib/atspi/strategies.js';
 import {getRefPath} from '../../lib/atspi/transport.js';
 import {FakeTransport, ROLE, STATE, createCalculatorApp, createRef} from '../helpers/fake-transport.js';
 import type {FakeNode} from '../helpers/fake-transport.js';
@@ -126,6 +126,21 @@ describe('searchTree with a predicate string', () => {
     assert.equal(warnings.length, 1);
   });
 
+  it('skips a node whose children vanish between two steps', async () => {
+    const t = new FakeTransport(createNestedApp());
+    const inner = t.call.bind(t);
+    t.call = async (...args: Parameters<typeof inner>) => {
+      if (args[1] === '/p1' && args[3] === 'GetChildren') {
+        throw new Error('gone');
+      }
+      return await inner(...args);
+    };
+    const warnings: string[] = [];
+    const query = buildLazyQuery('-linux class chain', 'frame/panel/button')!;
+    assert.deepEqual(await searchTree(t, root, query, {onWarning: (m) => warnings.push(m)}), []);
+    assert.equal(warnings.length, 1);
+  });
+
   it('fails when the children of the root cannot be read', async () => {
     const nodes = createNestedApp();
     nodes[0].fail = 'gone';
@@ -190,7 +205,7 @@ describe('searchTree with the standard strategies', () => {
   it('finds by id, accessibility id and name', async () => {
     assert.deepEqual(await search(calc(), 'id', 'calc_7_button'), ['/b7']);
     assert.deepEqual(await search(calc(), 'accessibility id', 'calc_add_button'), ['/bplus']);
-    assert.deepEqual(await search(calc(), 'accessibility id', '42'), ['/display']); // falls back to the name
+    assert.deepEqual(await search(calc(), 'accessibility id', '42'), ['/display']); // an element without an id: the name
     assert.deepEqual(await search(calc(), 'name', '7'), ['/b7']);
   });
 
@@ -199,6 +214,16 @@ describe('searchTree with the standard strategies', () => {
       assert.deepEqual(await search(calc(), 'class name', name), ['/b7', '/bplus'], name);
     }
     assert.deepEqual(await search(calc(), 'class name', 'frame'), ['/frame']);
+  });
+
+  it('takes the name for the accessibility id only of an element that has no id', async () => {
+    const nodes = [
+      {path: '/root', role: ROLE.application, children: ['/a', '/b']},
+      {path: '/a', role: ROLE.pushButton, name: 'OK', id: 'other'},
+      {path: '/b', role: ROLE.label, name: 'other'},
+    ];
+    assert.deepEqual(await search(new FakeTransport(nodes), 'accessibility id', 'other'), ['/a', '/b']);
+    assert.deepEqual(await search(new FakeTransport(nodes), 'accessibility id', 'OK'), []);
   });
 
   it('treats quotes and backslashes in the value literally', async () => {
@@ -210,6 +235,9 @@ describe('searchTree with the standard strategies', () => {
   });
 
   it('reads only what the strategy needs', async () => {
+    const byName = calc();
+    await search(byName, 'name', '7');
+    assert.equal(countCalls(byName, 'GetRole'), 0);
     const t = calc();
     await search(t, 'class name', 'button');
     assert.equal(countCalls(t, 'GetAll'), 0);
@@ -234,7 +262,8 @@ describe('searchTree with axis indicators', () => {
   it('finds the ancestors, nearest first for the position', async () => {
     assert.deepEqual(await chain('**/button[`name == "two"`]/^panel'), ['/p1', '/p2']);
     assert.deepEqual(await chain('**/button[`name == "two"`]/^panel[1]'), ['/p2']);
-    assert.deepEqual(await chain('**/button[`name == "two"`]/^*[-1]'), ['/root']);
+    assert.deepEqual(await chain('**/button[`name == "two"`]/^*[-2]'), ['/f1']);
+    assert.deepEqual(await chain('**/button[`name == "two"`]/^*[-1]'), []); // the root is the last, and no result
     assert.deepEqual(await chain('**/button/^frame'), ['/f1', '/f2']);
   });
 
@@ -265,5 +294,85 @@ describe('searchTree with axis indicators', () => {
 
   it('returns the first match in document order with a limit', async () => {
     assert.deepEqual(await chain('**/button/..', 1), ['/p1']);
+  });
+});
+
+describe('searchTree reads', () => {
+  /** Counts the calls per object and member */
+  const track = (t: FakeTransport) => {
+    const counts = new Map<string, number>();
+    const inner = t.call.bind(t);
+    t.call = async (...args: Parameters<typeof inner>) => {
+      const key = `${args[1]} ${args[3]}`;
+      counts.set(key, (counts.get(key) ?? 0) + 1);
+      return await inner(...args);
+    };
+    return counts;
+  };
+
+  it('every node once, however many contexts reach it', async () => {
+    for (const selector of ['**/panel/**/button', '**/button/~*', '**/button/^panel']) {
+      const t = new FakeTransport(createNestedApp());
+      const counts = track(t);
+      assert.ok((await search(t, '-linux class chain', selector)).length > 0, selector);
+      assert.deepEqual(
+        [...counts].filter(([, n]) => n > 1),
+        [],
+        selector,
+      );
+    }
+  });
+
+  it('stops early for an index of 1, and not for the axes that run backwards', async () => {
+    const nodes: FakeNode[] = [
+      {path: '/root', role: ROLE.application, children: ['/hit', '/rest']},
+      {path: '/hit', role: ROLE.pushButton},
+      {path: '/rest', role: ROLE.panel, children: ['/mid']},
+      {path: '/mid', role: ROLE.panel, children: ['/a', '/b']},
+      {path: '/a', role: ROLE.pushButton},
+      {path: '/b', role: ROLE.pushButton},
+    ];
+    const full = new FakeTransport(nodes);
+    await search(full, '-linux class chain', '**/button[1]');
+    const first = new FakeTransport(nodes);
+    assert.deepEqual(await search(first, '-linux class chain', '**/button[1]', {limit: 1}), ['/hit']);
+    assert.ok(first.calls.length < full.calls.length);
+    // The nearest preceding sibling, not the first one in document order
+    const rows = [
+      {path: '/root', role: ROLE.application, children: ['/p1', '/p2']},
+      {path: '/p1', role: ROLE.panel, children: ['/r1', '/r2', '/r3']},
+      {path: '/p2', role: ROLE.panel, children: ['/r4', '/r5']},
+      ...['/r1', '/r2', '/r3', '/r4', '/r5'].map((path) => ({path, role: ROLE.pushButton})),
+    ];
+    const found = await search(new FakeTransport(rows), '-linux class chain', '**/panel/button[-1]/<button', {
+      limit: 1,
+    });
+    assert.deepEqual(found, ['/r4']);
+  });
+
+  it('only the properties that its role-less predicate names', async () => {
+    const t = new FakeTransport(createNestedApp());
+    await search(t, '-linux predicate string', "name == 'two'");
+    assert.equal(countCalls(t, 'GetRole'), 0);
+  });
+
+  it('a value of the right kind for every property of the schema', async () => {
+    const warnings: string[] = [];
+    for (const [property, kind] of ELEMENT_PROPERTIES) {
+      const text =
+        kind === 'string' ? `${property} == 'x'` : kind === 'list' ? `${property} CONTAINS 'x'` : `${property} == TRUE`;
+      const query = buildLazyQuery('-linux predicate string', text)!;
+      await searchTree(new FakeTransport(createNestedApp()), root, query, {onWarning: (m) => warnings.push(m)});
+    }
+    assert.deepEqual(warnings, []);
+  });
+});
+
+describe('searchTree from the root', () => {
+  it('leaves out the root unless the query asks for it', async () => {
+    const chain = async (selector: string) =>
+      await search(new FakeTransport(createNestedApp()), '-linux class chain', selector);
+    assert.deepEqual(await chain('frame/..'), []);
+    assert.deepEqual(await chain('frame/../frame'), ['/f1', '/f2']);
   });
 });
