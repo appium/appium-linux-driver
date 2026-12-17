@@ -21,6 +21,10 @@ model {
       description 'AT-SPI client: D-Bus transport, tree walking, XML page source, locators, element operations and app launching'
       metadata { paths 'lib/atspi/**' }
     }
+    locators = component 'locators' {
+      description 'Locator languages (predicate string, class chain): parsing and evaluation, independent of AT-SPI'
+      metadata { paths 'lib/locators/**' }
+    }
     helper = component 'helper' {
       description 'Client of the native sidecar (JSON-RPC over stdio)'
       metadata { paths 'lib/helper/**' }
@@ -38,10 +42,13 @@ model {
   linux.driver -> linux.atspi
   linux.driver -> linux.commands
   linux.driver -> linux.protocol
+  linux.driver -> linux.locators
   linux.driver -> linux.registry
   linux.commands -> linux.atspi
+  linux.commands -> linux.locators
   linux.commands -> linux.driver
   linux.registry -> linux.atspi
+  linux.atspi -> linux.locators
   linux.atspi -> linux.utils
   linux.helper -> linux.utils
   linux.doctor -> linux.atspi

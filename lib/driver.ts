@@ -17,13 +17,13 @@ import {
   terminateApp,
   waitForApplication,
   waitForStableTree,
+  listScopeChildren,
   walkWindowScope,
   WindowGoneError,
   connectAtspi,
   enableAccessibility,
-  SUPPORTED_STRATEGIES,
 } from './atspi/index.js';
-import type {AppInfo, AtspiConnection, NodeFields, NodeInfo, ObjectRef} from './atspi/index.js';
+import type {AppInfo, AtspiConnection, NodeFields, NodeInfo, ObjectRef, SearchScope} from './atspi/index.js';
 import {linuxListApplications} from './commands/applications.js';
 import {
   clear,
@@ -45,6 +45,7 @@ import {DEFAULT_LAUNCH_TIMEOUT_MS, LINUX_CONSTRAINTS} from './constraints.js';
 import type {LinuxConstraints} from './constraints.js';
 import {ElementRegistry} from './element-registry.js';
 import {executeMethodMap} from './execute-method-map.js';
+import {SUPPORTED_STRATEGIES} from './locators/index.js';
 
 type LinuxDriverOpts = DriverOpts<LinuxConstraints>;
 type LinuxDriverCaps = DriverCaps<LinuxConstraints>;
@@ -141,21 +142,40 @@ export class LinuxDriver
    * @throws {errors.NoSuchWindowError} If the selected window was closed
    */
   async walkScope(fields?: NodeFields): Promise<NodeInfo> {
-    const {atspi, appRef} = this.requireApp();
-    const window = this.opts.searchAllWindows ? null : this.currentWindowRef;
-    try {
+    return await this.withWindowScope(async (window) => {
+      const {atspi, appRef} = this.requireApp();
       return await walkWindowScope(atspi.a11y, appRef, window, {fields, onWarning: (m) => this.log.debug(m)});
+    });
+  }
+
+  /**
+   * Like `walkScope`, but only tells where a search starts, so that it can read the tree lazily.
+   *
+   * @returns The application root and the top-level objects of the current scope
+   * @throws {errors.NoSuchWindowError} If the selected window was closed
+   */
+  async getSearchScope(): Promise<SearchScope> {
+    return await this.withWindowScope(async (window) => {
+      const {atspi, appRef} = this.requireApp();
+      return {root: appRef, children: (await listScopeChildren(atspi.a11y, appRef, window)) ?? undefined};
+    });
+  }
+
+  /** @returns Applications that are registered with the AT-SPI registry */
+  async listApplications(): Promise<AppInfo[]> {
+    return await listApplications(this.requireApp().atspi.a11y);
+  }
+
+  /** Runs `read` for the window that lookups are limited to; null means the whole application */
+  private async withWindowScope<T>(read: (window: ObjectRef | null) => Promise<T>): Promise<T> {
+    try {
+      return await read(this.opts.searchAllWindows ? null : this.currentWindowRef);
     } catch (e) {
       if (e instanceof WindowGoneError) {
         throw new errors.NoSuchWindowError('The current window was closed; switch to another one');
       }
       throw e;
     }
-  }
-
-  /** @returns Applications that are registered with the AT-SPI registry */
-  async listApplications(): Promise<AppInfo[]> {
-    return await listApplications(this.requireApp().atspi.a11y);
   }
 
   private async startSession(): Promise<void> {

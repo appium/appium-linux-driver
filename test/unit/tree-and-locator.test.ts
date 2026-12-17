@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
 import {describe, it} from 'node:test';
 
-import {collectRequestedAttributes, selectNodes, buildXPath, quoteXPathLiteral} from '../../lib/atspi/locator.js';
-import {buildDocument, getFieldsForAttributes, getRoleTag, serializePretty} from '../../lib/atspi/tree.js';
+import {selectNodes} from '../../lib/atspi/locator.js';
+import {buildDocument, getFieldsForAttributes, serializePretty} from '../../lib/atspi/tree.js';
 import {walkTree} from '../../lib/atspi/walker.js';
+import {collectRequestedAttributes, getRoleTag} from '../../lib/locators/index.js';
 import {FakeTransport, createCalculatorApp, createRef} from '../helpers/fake-transport.js';
 
 async function loadCalculator() {
@@ -52,25 +53,11 @@ describe('enabled state', () => {
 });
 
 describe('locators', () => {
-  it('quotes literals containing both quote kinds', () => {
-    assert.equal(quoteXPathLiteral('plain'), '"plain"');
-    assert.equal(quoteXPathLiteral('say "hi"'), `'say "hi"'`);
-    assert.equal(quoteXPathLiteral(`it's "x"`), `concat("it's ", '"', "x", '"', "")`);
-  });
-
-  it('finds by accessibility id, id, name, class name and xpath', async () => {
+  it('finds by xpath', async () => {
     const tree = await loadCalculator();
-    const names = (strategy: string, selector: string) =>
-      selectNodes(tree, buildXPath(strategy, selector)).map((n) => n.name);
-    assert.deepEqual(names('id', 'calc_7_button'), ['7']);
-    assert.deepEqual(names('accessibility id', 'calc_add_button'), ['+']);
-    assert.deepEqual(names('accessibility id', '42'), ['42']); // falls back to the name
-    assert.deepEqual(names('name', '7'), ['7']);
-    assert.deepEqual(names('class name', 'button'), ['7', '+']);
-    assert.deepEqual(names('class name', 'push button'), ['7', '+']); // legacy ATK spelling
-    assert.deepEqual(names('class name', 'push_button'), ['7', '+']);
-    assert.deepEqual(names('xpath', '//button[@enabled="true"][@showing="true"]'), ['7']);
-    assert.deepEqual(names('xpath', '//frame//label'), ['42']);
+    const names = (expression: string) => selectNodes(tree, expression).map((n) => n.name);
+    assert.deepEqual(names('//button[@enabled="true"][@showing="true"]'), ['7']);
+    assert.deepEqual(names('//frame//label'), ['42']);
   });
 
   it('supports XPath 2.0 and newer expressions', async () => {
@@ -102,10 +89,6 @@ describe('locators', () => {
 
   it('reports malformed XPath', async () => {
     await assert.rejects(async () => selectNodes(await loadCalculator(), '//['));
-  });
-
-  it('refuses unknown strategies', () => {
-    assert.throws(() => buildXPath('css selector', 'x'), /Unsupported locator strategy/);
   });
 });
 
@@ -159,13 +142,6 @@ describe('collectRequestedAttributes', () => {
     assert.equal(getAttrs('//*[deep-equal(., .)]'), 'all');
     assert.equal(getAttrs('not an xpath ['), 'all');
   });
-
-  it('is minimal for the built-in locators', () => {
-    assert.deepEqual(getAttrs(buildXPath('id', 'x')), ['accessibility-id']);
-    assert.deepEqual(getAttrs(buildXPath('name', 'x')), ['name']);
-    assert.deepEqual(getAttrs(buildXPath('accessibility id', 'x')), ['accessibility-id', 'name']);
-    assert.deepEqual(getAttrs(buildXPath('class name', 'push button')), ['role']);
-  });
 });
 
 describe('getFieldsForAttributes', () => {
@@ -184,9 +160,9 @@ describe('getFieldsForAttributes', () => {
     const full = new FakeTransport(createCalculatorApp());
     const fullDoc = buildDocument(await walkTree(full, createRef('/root')));
     for (const xpath of [
-      buildXPath('name', '7'),
-      buildXPath('id', 'calc_add_button'),
-      buildXPath('class name', 'push button'),
+      '//*[@name="7"]',
+      '//*[@accessibility-id="calc_add_button"]',
+      '//*[@role="button"]',
       "//button[@showing='true']",
       '//*[@interfaces]',
       '//*[@*]',

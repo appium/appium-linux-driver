@@ -11,10 +11,10 @@ import {
   readNode,
   setTextContents,
   isEnabled,
-  getRoleTag,
 } from '../atspi/index.js';
 import type {Rect, ObjectRef, NodeInfo} from '../atspi/index.js';
 import type {LinuxDriver} from '../driver.js';
+import {getRoleTag} from '../locators/index.js';
 
 declare module '../driver.js' {
   interface LinuxDriver {

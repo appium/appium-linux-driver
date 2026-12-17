@@ -1,0 +1,57 @@
+import {parseClassChain} from './class-chain.js';
+import type {QueryStep} from './class-chain.js';
+import {parsePredicate} from './predicate.js';
+
+/** Strategies that are matched while the tree is read, without building the whole tree first */
+export const LAZY_STRATEGIES = [
+  'id',
+  'accessibility id',
+  'name',
+  'class name',
+  '-linux predicate string',
+  '-linux class chain',
+] as const;
+
+/** Every locator strategy of the driver: XPath works on the whole tree, the others on what they read */
+export const SUPPORTED_STRATEGIES = ['xpath', ...LAZY_STRATEGIES] as const;
+
+/** A lookup that is evaluated step by step against the tree */
+export interface LazyQuery {
+  steps: QueryStep[];
+  /** Whether the node that the search starts from can be a match itself, as with `//*` in XPath */
+  includesRoot: boolean;
+}
+
+/**
+ * @param strategy - Locator strategy
+ * @param selector - Locator value
+ * @returns The query, or null if the strategy is not a lazy one
+ * @throws {Error} If the selector is malformed
+ */
+export function buildLazyQuery(strategy: string, selector: string): LazyQuery | null {
+  const literal = quotePredicateLiteral(selector);
+  switch (strategy) {
+    case 'id':
+      return buildPredicateQuery(`accessibility-id == ${literal}`);
+    case 'accessibility id':
+      return buildPredicateQuery(`accessibility-id == ${literal} OR name == ${literal}`);
+    case 'name':
+      return buildPredicateQuery(`name == ${literal}`);
+    case 'class name':
+      return {steps: [{deep: true, role: selector, predicate: null, index: null}], includesRoot: true};
+    case '-linux predicate string':
+      return buildPredicateQuery(selector);
+    case '-linux class chain':
+      return {steps: parseClassChain(selector), includesRoot: false};
+    default:
+      return null;
+  }
+}
+
+function buildPredicateQuery(predicate: string): LazyQuery {
+  return {steps: [{deep: true, role: null, predicate: parsePredicate(predicate), index: null}], includesRoot: true};
+}
+
+function quotePredicateLiteral(value: string): string {
+  return `'${value.replace(/[\\']/g, '\\$&')}'`;
+}

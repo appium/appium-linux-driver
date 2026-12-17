@@ -46,6 +46,23 @@ describe('LinuxDriver - basic', {timeout: TEST_TIMEOUT}, () => {
     assert.ok(buttons.length >= 10, `expected at least 10 buttons, got ${buttons.length}`);
   });
 
+  it('should find elements with the predicate string and class chain strategies', async () => {
+    // webdriverio has no shortcut for custom strategies, so the raw command is used
+    const find = async (using: string, value: string, scope?: string) =>
+      scope ? await driver!.findElementsFromElement(scope, using, value) : await driver!.findElements(using, value);
+    const key = (e: Record<string, string>) => Object.values(e)[0];
+
+    const byPredicate = await find('-linux predicate string', `role == 'button' AND name == '7'`);
+    assert.equal(byPredicate.length, 1);
+    const allButtons = await find('-linux predicate string', `role == 'button'`);
+    assert.ok(allButtons.length >= 10, `expected at least 10 buttons, got ${allButtons.length}`);
+    const byChain = await find('-linux class chain', '**/button[`name == "7"`]');
+    assert.equal(key(byChain[0]), key(byPredicate[0]));
+    const window = await driver!.$('~MathWindow');
+    const scoped = await find('-linux class chain', '**/button', window.elementId);
+    assert.equal(scoped.length, allButtons.length);
+  });
+
   it('should click through the accessibility action', async () => {
     for (const id of ['calc_7_button', 'calc_add_button', 'calc_3_button']) {
       await (await driver!.$(`~${id}`)).click();

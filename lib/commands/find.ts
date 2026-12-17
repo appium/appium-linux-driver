@@ -2,17 +2,11 @@ import {errors} from 'appium/driver.js';
 import {util} from 'appium/support.js';
 import {sleep} from 'asyncbox';
 
-import {
-  isGoneError,
-  getFieldsForAttributes,
-  collectRequestedAttributes,
-  selectNodes,
-  buildXPath,
-  buildDocument,
-  walkTree,
-} from '../atspi/index.js';
-import type {NodeInfo} from '../atspi/index.js';
+import {isGoneError, getFieldsForAttributes, searchTree, selectNodes, buildDocument, walkTree} from '../atspi/index.js';
+import type {ObjectRef} from '../atspi/index.js';
 import type {LinuxDriver} from '../driver.js';
+import {buildLazyQuery, collectRequestedAttributes} from '../locators/index.js';
+import type {LazyQuery} from '../locators/index.js';
 
 const POLL_INTERVAL_MS = 300;
 
@@ -39,35 +33,8 @@ export async function findElOrEls(
   mult: boolean,
   context?: string,
 ): Promise<any> {
-  const {atspi} = this.requireApp();
-  let expression: string;
-  try {
-    expression = buildXPath(strategy, selector);
-  } catch (e) {
-    throw new errors.InvalidSelectorError((e as Error).message);
-  }
-  // Only read what the expression looks at: every skipped group of attributes saves a D-Bus call per node
-  const fields = getFieldsForAttributes(collectRequestedAttributes(expression));
   const contextRef = context ? this.elements.resolve(util.unwrapElement(context)) : null;
-
-  const search = async (): Promise<NodeInfo[]> => {
-    let tree: NodeInfo;
-    try {
-      tree = contextRef
-        ? await walkTree(atspi.a11y, contextRef, {fields, onWarning: (m) => this.log.debug(m)})
-        : await this.walkScope(fields);
-    } catch (e) {
-      if (context && isGoneError(e)) {
-        throw new errors.StaleElementReferenceError(`The context element no longer exists`);
-      }
-      throw e;
-    }
-    try {
-      return selectNodes(buildDocument(tree), expression, Boolean(context));
-    } catch (e) {
-      throw new errors.InvalidSelectorError(`Invalid XPath '${expression}': ${(e as Error).message}`);
-    }
-  };
+  const search = createSearch(this, strategy, selector, contextRef, mult);
 
   let matches = await search();
   const deadline = Date.now() + (Number(this.implicitWaitMs) || 0);
@@ -76,7 +43,7 @@ export async function findElOrEls(
     await sleep(Math.min(POLL_INTERVAL_MS, deadline - Date.now()));
     matches = await search();
   }
-  const wrap = (info: NodeInfo) => util.wrapElement(this.elements.register(info.ref));
+  const wrap = (ref: ObjectRef) => util.wrapElement(this.elements.register(ref));
   if (mult) {
     return matches.map(wrap);
   }
@@ -84,4 +51,81 @@ export async function findElOrEls(
     throw new errors.NoSuchElementError(`No element matches ${strategy} '${selector}'`);
   }
   return wrap(matches[0]);
+}
+
+/** @returns A function that looks the elements up once, as a snapshot of the tree */
+function createSearch(
+  driver: LinuxDriver,
+  strategy: string,
+  selector: string,
+  contextRef: ObjectRef | null,
+  mult: boolean,
+): () => Promise<ObjectRef[]> {
+  if (strategy === 'xpath') {
+    return createXPathSearch(driver, selector, contextRef);
+  }
+  let query: LazyQuery | null;
+  try {
+    query = buildLazyQuery(strategy, selector);
+  } catch (e) {
+    throw new errors.InvalidSelectorError((e as Error).message);
+  }
+  if (!query) {
+    throw new errors.InvalidSelectorError(`Unsupported locator strategy '${strategy}'`);
+  }
+  return createLazySearch(driver, query, contextRef, mult);
+}
+
+/** Reads only what the query looks at and stops early where it can */
+function createLazySearch(
+  driver: LinuxDriver,
+  query: LazyQuery,
+  contextRef: ObjectRef | null,
+  mult: boolean,
+): () => Promise<ObjectRef[]> {
+  const {atspi} = driver.requireApp();
+  return async () =>
+    await guardContext(contextRef, async () => {
+      const scope = contextRef ? {root: contextRef} : await driver.getSearchScope();
+      return await searchTree(
+        atspi.a11y,
+        scope,
+        {...query, includesRoot: query.includesRoot && !contextRef},
+        {limit: mult ? undefined : 1, onWarning: (m) => driver.log.debug(m)},
+      );
+    });
+}
+
+function createXPathSearch(
+  driver: LinuxDriver,
+  expression: string,
+  contextRef: ObjectRef | null,
+): () => Promise<ObjectRef[]> {
+  const {atspi} = driver.requireApp();
+  // Only read what the expression looks at: every skipped group of attributes saves a D-Bus call per node
+  const fields = getFieldsForAttributes(collectRequestedAttributes(expression));
+  return async () => {
+    const tree = await guardContext(contextRef, async () =>
+      contextRef
+        ? await walkTree(atspi.a11y, contextRef, {fields, onWarning: (m) => driver.log.debug(m)})
+        : await driver.walkScope(fields),
+    );
+    try {
+      return selectNodes(buildDocument(tree), expression, Boolean(contextRef)).map((n) => n.ref);
+    } catch (e) {
+      throw new errors.InvalidSelectorError(`Invalid XPath '${expression}': ${(e as Error).message}`);
+    }
+  };
+}
+
+/** A vanished context element is the caller's problem, not an empty result */
+async function guardContext<T>(contextRef: ObjectRef | null, read: () => Promise<T>): Promise<T> {
+  try {
+    return await read();
+  } catch (e) {
+    if (contextRef && isGoneError(e)) {
+      throw new errors.StaleElementReferenceError(`The context element no longer exists`);
+    }
+    throw e;
+  }
 }

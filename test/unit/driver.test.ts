@@ -13,7 +13,15 @@ describe('LinuxDriver', () => {
 
   it('declares the supported locator strategies and capabilities', () => {
     const driver = new LinuxDriver({} as any);
-    assert.deepEqual(driver.locatorStrategies, ['xpath', 'id', 'accessibility id', 'name', 'class name']);
+    assert.deepEqual(driver.locatorStrategies, [
+      'xpath',
+      'id',
+      'accessibility id',
+      'name',
+      'class name',
+      '-linux predicate string',
+      '-linux class chain',
+    ]);
     for (const cap of [
       'appPath',
       'arguments',

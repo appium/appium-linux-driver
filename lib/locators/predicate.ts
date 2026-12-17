@@ -1,0 +1,339 @@
+/** The value of an element property: text, a state, or a list of words */
+export type PropertyValue = string | boolean | readonly string[];
+
+/** Looks up a property of the element that is being tested */
+export type PropertyReader = (property: string) => PropertyValue;
+
+/** A parsed predicate string */
+export interface Predicate {
+  /** @returns Whether the element satisfies the predicate */
+  test: (read: PropertyReader) => boolean;
+  /** The properties that `test` reads */
+  properties: ReadonlySet<string>;
+  /** The only role names that can satisfy the predicate, or null when others can too; allows skipping reads */
+  roles: ReadonlySet<string> | null;
+}
+
+type PropertyKind = 'string' | 'boolean' | 'list';
+
+/** The states that can be tested as TRUE/FALSE */
+export const BOOLEAN_PROPERTIES = [
+  'enabled',
+  'showing',
+  'visible',
+  'focused',
+  'selected',
+  'checked',
+  'editable',
+] as const;
+
+const PROPERTY_KINDS: ReadonlyMap<string, PropertyKind> = new Map<string, PropertyKind>([
+  ...['role', 'name', 'description', 'accessibility-id'].map((n): [string, PropertyKind] => [n, 'string']),
+  ...BOOLEAN_PROPERTIES.map((n): [string, PropertyKind] => [n, 'boolean']),
+  ['states', 'list'],
+  ['interfaces', 'list'],
+]);
+
+const WORD_OPERATORS = new Set(['CONTAINS', 'BEGINSWITH', 'ENDSWITH', 'LIKE', 'MATCHES', 'IN']);
+
+/**
+ * Parses a predicate string, a subset of the NSPredicate syntax of XCUITest.
+ *
+ * Properties: `role`, `name`, `description`, `accessibility-id`, the boolean states (`enabled`, `showing`, `visible`,
+ * `focused`, `selected`, `checked`, `editable`), and the lists `states` and `interfaces`.
+ * Operators: `==`, `!=`, `CONTAINS`, `BEGINSWITH`, `ENDSWITH`, `LIKE`, `MATCHES`, `IN {...}`, each with the
+ * `[c]` (case-insensitive) and `[d]` (diacritic-insensitive) modifiers; combined with `AND`, `OR`, `NOT` and parentheses.
+ *
+ * @param text - The predicate string
+ * @throws {Error} If the text is not a valid predicate
+ */
+export function parsePredicate(text: string): Predicate {
+  return new PredicateParser(tokenize(text), text).parse();
+}
+
+/** @returns A predicate that holds only when all of the given ones do */
+export function combinePredicates(predicates: readonly Predicate[]): Predicate {
+  return combine('and', predicates);
+}
+
+interface Token {
+  type: 'word' | 'string' | 'symbol';
+  value: string;
+}
+
+function tokenize(text: string): Token[] {
+  const tokens: Token[] = [];
+  let i = 0;
+  while (i < text.length) {
+    const ch = text[i];
+    if (/\s/.test(ch)) {
+      i++;
+    } else if (ch === "'" || ch === '"') {
+      let value = '';
+      i++;
+      while (i < text.length && text[i] !== ch) {
+        if (text[i] === '\\' && i + 1 < text.length) {
+          i++;
+        }
+        value += text[i++];
+      }
+      if (i >= text.length) {
+        throw new Error(`Unterminated string in predicate '${text}'`);
+      }
+      i++;
+      tokens.push({type: 'string', value});
+    } else if (/\w/.test(ch)) {
+      const start = i;
+      while (i < text.length && /[\w.-]/.test(text[i])) {
+        i++;
+      }
+      tokens.push({type: 'word', value: text.slice(start, i)});
+    } else {
+      const two = text.slice(i, i + 2);
+      const symbol = ['==', '!=', '<>', '&&', '||'].includes(two) ? two : ch;
+      if (!'=!()[]{},&|<>'.includes(symbol[0])) {
+        throw new Error(`Unexpected character '${ch}' in predicate '${text}'`);
+      }
+      tokens.push({type: 'symbol', value: symbol});
+      i += symbol.length;
+    }
+  }
+  return tokens;
+}
+
+class PredicateParser {
+  private position = 0;
+
+  constructor(
+    private readonly tokens: Token[],
+    private readonly source: string,
+  ) {}
+
+  parse(): Predicate {
+    const result = this.parseOr();
+    if (this.position < this.tokens.length) {
+      throw this.fail(`Unexpected '${this.tokens[this.position].value}'`);
+    }
+    return result;
+  }
+
+  private parseOr(): Predicate {
+    const operands = [this.parseAnd()];
+    while (this.acceptKeyword('OR', '||')) {
+      operands.push(this.parseAnd());
+    }
+    return operands.length === 1 ? operands[0] : combine('or', operands);
+  }
+
+  private parseAnd(): Predicate {
+    const operands = [this.parseUnary()];
+    while (this.acceptKeyword('AND', '&&')) {
+      operands.push(this.parseUnary());
+    }
+    return operands.length === 1 ? operands[0] : combine('and', operands);
+  }
+
+  private parseUnary(): Predicate {
+    if (this.acceptKeyword('NOT', '!')) {
+      const inner = this.parseUnary();
+      return {test: (r) => !inner.test(r), properties: inner.properties, roles: null};
+    }
+    if (this.acceptSymbol('(')) {
+      const inner = this.parseOr();
+      this.expectSymbol(')');
+      return inner;
+    }
+    return this.parseComparison();
+  }
+
+  private parseComparison(): Predicate {
+    const property = this.next('word').value;
+    const kind = PROPERTY_KINDS.get(property);
+    if (!kind) {
+      throw this.fail(`Unknown property '${property}'; use one of: ${[...PROPERTY_KINDS.keys()].join(', ')}`);
+    }
+    const operator = this.parseOperator();
+    const modifiers = this.parseModifiers();
+    const properties = new Set([property]);
+    if (kind === 'boolean') {
+      return this.buildBoolean(property, operator, properties);
+    }
+    if (kind === 'list') {
+      if (operator !== 'CONTAINS') {
+        throw this.fail(`'${property}' only supports CONTAINS`);
+      }
+      const wanted = fold(this.next('string').value, modifiers);
+      return {
+        test: (r) => (r(property) as readonly string[]).some((v) => fold(v, modifiers) === wanted),
+        properties,
+        roles: null,
+      };
+    }
+    return this.buildString(property, operator, modifiers, properties);
+  }
+
+  private buildBoolean(property: string, operator: string, properties: Set<string>): Predicate {
+    if (operator !== '==' && operator !== '!=') {
+      throw this.fail(`'${property}' only supports == and !=`);
+    }
+    const word = this.next().value.toLowerCase();
+    if (word !== 'true' && word !== 'false') {
+      throw this.fail(`'${property}' must be compared with TRUE or FALSE`);
+    }
+    const expected = (word === 'true') === (operator === '==');
+    return {test: (r) => r(property) === expected, properties, roles: null};
+  }
+
+  private buildString(property: string, operator: string, modifiers: string, properties: Set<string>): Predicate {
+    const literals =
+      operator === 'IN'
+        ? this.parseList().map((v) => fold(v, modifiers))
+        : [fold(this.next('string').value, modifiers)];
+    const matches = this.createMatcher(operator, literals, modifiers);
+    const read = (r: PropertyReader) => fold(r(property) as string, modifiers);
+    // A role comparison tells the search which nodes to skip without reading anything else
+    const roles =
+      property === 'role' && !modifiers && (operator === '==' || operator === 'IN') ? new Set(literals) : null;
+    return {test: (r) => matches(read(r)), properties, roles};
+  }
+
+  private createMatcher(operator: string, literals: string[], modifiers: string): (value: string) => boolean {
+    const [first] = literals;
+    switch (operator) {
+      case '==':
+        return (v) => v === first;
+      case '!=':
+        return (v) => v !== first;
+      case 'IN':
+        return (v) => literals.includes(v);
+      case 'CONTAINS':
+        return (v) => v.includes(first);
+      case 'BEGINSWITH':
+        return (v) => v.startsWith(first);
+      case 'ENDSWITH':
+        return (v) => v.endsWith(first);
+      case 'LIKE': {
+        const pattern = Array.from(first, (c) =>
+          c === '*' ? '.*' : c === '?' ? '.' : c.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'),
+        ).join('');
+        const regex = new RegExp(`^${pattern}$`, 'su');
+        return (v) => regex.test(v);
+      }
+      default: {
+        // MATCHES: the whole value must match; the pattern is the user's, so only the `i` flag is derived
+        let regex: RegExp;
+        try {
+          regex = new RegExp(`^(?:${first})$`, modifiers.includes('c') ? 'isu' : 'su');
+        } catch (e) {
+          throw this.fail(`Invalid regular expression: ${(e as Error).message}`);
+        }
+        return (v) => regex.test(v);
+      }
+    }
+  }
+
+  private parseOperator(): string {
+    const token = this.next();
+    const value = token.type === 'word' ? token.value.toUpperCase() : token.value;
+    if (value === '=' || value === '==') {
+      return '==';
+    }
+    if (value === '!=' || value === '<>') {
+      return '!=';
+    }
+    if (token.type === 'word' && WORD_OPERATORS.has(value)) {
+      return value;
+    }
+    throw this.fail(`Unknown operator '${token.value}'`);
+  }
+
+  /** @returns The modifier letters of `[cd]`, or an empty string */
+  private parseModifiers(): string {
+    if (!this.acceptSymbol('[')) {
+      return '';
+    }
+    const letters = this.next('word').value.toLowerCase();
+    this.expectSymbol(']');
+    if (!/^[cd]+$/.test(letters)) {
+      throw this.fail(`Unknown modifier '[${letters}]'; use [c], [d] or [cd]`);
+    }
+    return letters;
+  }
+
+  private parseList(): string[] {
+    const close = this.acceptSymbol('{') ? '}' : this.acceptSymbol('(') ? ')' : null;
+    if (!close) {
+      throw this.fail(`IN expects a list like {'a', 'b'}`);
+    }
+    const values = [this.next('string').value];
+    while (this.acceptSymbol(',')) {
+      values.push(this.next('string').value);
+    }
+    this.expectSymbol(close);
+    return values;
+  }
+
+  private acceptKeyword(word: string, symbol: string): boolean {
+    const token = this.tokens[this.position];
+    if (token && ((token.type === 'word' && token.value.toUpperCase() === word) || token.value === symbol)) {
+      this.position++;
+      return true;
+    }
+    return false;
+  }
+
+  private acceptSymbol(symbol: string): boolean {
+    const token = this.tokens[this.position];
+    if (token?.type === 'symbol' && token.value === symbol) {
+      this.position++;
+      return true;
+    }
+    return false;
+  }
+
+  private expectSymbol(symbol: string): void {
+    if (!this.acceptSymbol(symbol)) {
+      throw this.fail(`Expected '${symbol}'`);
+    }
+  }
+
+  private next(type?: Token['type']): Token {
+    const token = this.tokens[this.position];
+    if (!token || (type && token.type !== type)) {
+      throw this.fail(token ? `Unexpected '${token.value}'` : 'The predicate ends too early');
+    }
+    this.position++;
+    return token;
+  }
+
+  private fail(message: string): Error {
+    return new Error(`${message} in predicate '${this.source}'`);
+  }
+}
+
+function combine(kind: 'and' | 'or', operands: readonly Predicate[]): Predicate {
+  const properties = new Set(operands.flatMap((o) => [...o.properties]));
+  const constrained = operands.filter((o) => o.roles);
+  let roles: ReadonlySet<string> | null = null;
+  if (kind === 'and' && constrained.length > 0) {
+    roles = constrained
+      .map((o) => o.roles as ReadonlySet<string>)
+      .reduce((a, b) => new Set([...a].filter((r) => b.has(r))));
+  } else if (kind === 'or' && constrained.length === operands.length) {
+    roles = new Set(constrained.flatMap((o) => [...(o.roles as ReadonlySet<string>)]));
+  }
+  return {
+    test: kind === 'and' ? (r) => operands.every((o) => o.test(r)) : (r) => operands.some((o) => o.test(r)),
+    properties,
+    roles,
+  };
+}
+
+/** Applies the `[c]` and `[d]` modifiers: lower case, and no combining marks */
+function fold(value: string, modifiers: string): string {
+  let result = value;
+  if (modifiers.includes('d')) {
+    result = result.normalize('NFD').replace(/\p{M}/gu, '');
+  }
+  return modifiers.includes('c') ? result.toLowerCase() : result;
+}

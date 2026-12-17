@@ -76,31 +76,18 @@ export async function walkTree(
       return null;
     }
     seen.add(key);
-    const call = <T>(member: string, iface = ACCESSIBLE, sig?: string, body?: unknown[]) =>
-      limited(async () => await transport.call<T>(ref.bus, ref.path, iface, member, sig, body));
     try {
-      const [role, states, interfaces, props, childRefs] = await Promise.all([
-        call<number>('GetRole'),
-        fields.states ? call<number[]>('GetState') : Promise.resolve([] as number[]),
-        fields.interfaces ? call<string[]>('GetInterfaces') : Promise.resolve([] as string[]),
-        fields.props
-          ? call<unknown>('GetAll', 'org.freedesktop.DBus.Properties', 's', [ACCESSIBLE])
-          : Promise.resolve({}),
-        depth < maxDepth ? call<string[][]>('GetChildren') : Promise.resolve([] as string[][]),
+      const [role, details, childRefs] = await Promise.all([
+        readRole(transport, ref, limited),
+        readDetails(transport, ref, fields, limited),
+        depth < maxDepth ? readChildRefs(transport, ref, limited) : Promise.resolve([] as ObjectRef[]),
       ]);
-      const children = await Promise.all(
-        childRefs
-          .map(([bus, path]): ObjectRef => ({bus, path}))
-          .filter((c) => !isNullRef(c))
-          .map((c) => visit(c, depth + 1)),
-      );
+      const children = await Promise.all(childRefs.map((c) => visit(c, depth + 1)));
       return {
         ref,
         role,
         roleName: getRoleName(role),
-        ...parseProps(props),
-        states: decodeStates(states),
-        interfaces: interfaces.map((i) => i.replace(`${ATSPI}.`, '')),
+        ...details,
         fields,
         children: children.filter((c): c is NodeInfo => c !== null),
       };
@@ -123,6 +110,78 @@ export async function walkTree(
 /** @returns The number of nodes in the subtree, including `node` itself */
 export function countNodes(node: NodeInfo): number {
   return 1 + node.children.reduce((sum, c) => sum + countNodes(c), 0);
+}
+
+/** What `readDetails` returns: the data of a node apart from its role */
+export type NodeDetails = Pick<NodeInfo, 'name' | 'description' | 'accessibleId' | 'states' | 'interfaces'>;
+
+/** Wraps an async operation, e.g. to limit how many of them run at once */
+export type Limiter = <T>(op: () => Promise<T>) => Promise<T>;
+
+/** @returns The role id of the object */
+export async function readRole(
+  transport: AtspiTransport,
+  ref: ObjectRef,
+  limit: Limiter = runDirectly,
+): Promise<number> {
+  return await limit(async () => await transport.call<number>(ref.bus, ref.path, ACCESSIBLE, 'GetRole'));
+}
+
+/**
+ * @param fields - The groups of data to read; the others stay empty and cost no call
+ * @returns The name, states and so on of the object
+ */
+export async function readDetails(
+  transport: AtspiTransport,
+  ref: ObjectRef,
+  fields: NodeFields,
+  limit: Limiter = runDirectly,
+): Promise<NodeDetails> {
+  const call = <T>(member: string, iface = ACCESSIBLE, sig?: string, body?: unknown[]) =>
+    limit(async () => await transport.call<T>(ref.bus, ref.path, iface, member, sig, body));
+  const [states, interfaces, props] = await Promise.all([
+    fields.states ? call<number[]>('GetState') : Promise.resolve([] as number[]),
+    fields.interfaces ? call<string[]>('GetInterfaces') : Promise.resolve([] as string[]),
+    fields.props ? call<unknown>('GetAll', 'org.freedesktop.DBus.Properties', 's', [ACCESSIBLE]) : Promise.resolve({}),
+  ]);
+  return {
+    ...parseProps(props),
+    states: decodeStates(states),
+    interfaces: interfaces.map((i) => i.replace(`${ATSPI}.`, '')),
+  };
+}
+
+/** @returns The children of the object; references to nothing are left out */
+export async function readChildRefs(
+  transport: AtspiTransport,
+  ref: ObjectRef,
+  limit: Limiter = runDirectly,
+): Promise<ObjectRef[]> {
+  const raw = await limit(async () => await transport.call<string[][]>(ref.bus, ref.path, ACCESSIBLE, 'GetChildren'));
+  return raw.map(([bus, path]): ObjectRef => ({bus, path})).filter((c) => !isNullRef(c));
+}
+
+/** Limits how many of the wrapped async operations run at the same time */
+export function createLimiter(limit: number): Limiter {
+  let active = 0;
+  const waiting: (() => void)[] = [];
+  return async <T>(op: () => Promise<T>) => {
+    if (active >= limit) {
+      await new Promise<void>((resolve) => waiting.push(resolve)); // the finishing call hands its slot over
+    } else {
+      active++;
+    }
+    try {
+      return await op();
+    } finally {
+      const next = waiting.shift();
+      if (next) {
+        next();
+      } else {
+        active--;
+      }
+    }
+  };
 }
 
 interface NodeProps {
@@ -155,25 +214,4 @@ function parseProps(raw: unknown): NodeProps {
   return {name: readString('Name'), description: readString('Description'), accessibleId: readString('AccessibleId')};
 }
 
-/** Limits how many of the wrapped async operations run at the same time */
-function createLimiter(limit: number): <T>(op: () => Promise<T>) => Promise<T> {
-  let active = 0;
-  const waiting: (() => void)[] = [];
-  return async <T>(op: () => Promise<T>): Promise<T> => {
-    if (active >= limit) {
-      await new Promise<void>((resolve) => waiting.push(resolve)); // the finishing call hands its slot over
-    } else {
-      active++;
-    }
-    try {
-      return await op();
-    } finally {
-      const next = waiting.shift();
-      if (next) {
-        next();
-      } else {
-        active--;
-      }
-    }
-  };
-}
+const runDirectly: Limiter = async (op) => await op();

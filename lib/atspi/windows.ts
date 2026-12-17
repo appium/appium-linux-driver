@@ -48,8 +48,32 @@ export async function listWindows(t: AtspiTransport, appRef: ObjectRef): Promise
 }
 
 /**
- * Walks the part of the application that belongs to a window: the window itself plus the transient top-level
- * objects (menus, popovers, tooltips), which would otherwise vanish from lookups as soon as they open.
+ * @param t - The AT-SPI bus transport
+ * @param appRef - Root accessible of the application
+ * @param window - The window to scope to; null for the whole application
+ * @returns The top-level objects that belong to the window: itself plus the transient ones (menus, popovers,
+ *   tooltips), which would otherwise vanish from lookups as soon as they open; null for the whole application
+ * @throws {WindowGoneError} If the window is not a top-level object of the application
+ */
+export async function listScopeChildren(
+  t: AtspiTransport,
+  appRef: ObjectRef,
+  window: ObjectRef | null,
+): Promise<ObjectRef[] | null> {
+  if (!window) {
+    return null;
+  }
+  // Only the role and the ref of the top-level objects matter here
+  const top = await walkTree(t, appRef, {maxDepth: 1, fields: {props: false, states: false, interfaces: false}});
+  const key = getRefKey(window);
+  if (!top.children.some((n) => getRefKey(n.ref) === key)) {
+    throw new WindowGoneError();
+  }
+  return top.children.filter((n) => getRefKey(n.ref) === key || !isWindowRole(n.roleName)).map((n) => n.ref);
+}
+
+/**
+ * Walks the part of the application that belongs to a window (see `listScopeChildren`).
  *
  * @param t - The AT-SPI bus transport
  * @param appRef - Root accessible of the application
@@ -67,25 +91,20 @@ export async function walkWindowScope(
   if (!window) {
     return await walkTree(t, appRef, options);
   }
-  // Only the role and the ref of the top-level objects matter here; the objects that are kept are walked below
-  const [root, top] = await Promise.all([
+  const [root, kept] = await Promise.all([
     walkTree(t, appRef, {...options, maxDepth: 0}),
-    walkTree(t, appRef, {...options, maxDepth: 1, fields: {props: false, states: false, interfaces: false}}),
+    listScopeChildren(t, appRef, window),
   ]);
   const key = getRefKey(window);
-  if (!top.children.some((n) => getRefKey(n.ref) === key)) {
-    throw new WindowGoneError();
-  }
-  const kept = top.children.filter((n) => getRefKey(n.ref) === key || !isWindowRole(n.roleName));
   const children = await Promise.all(
-    kept.map(async (n) => {
+    (kept ?? []).map(async (ref) => {
       try {
-        return await walkTree(t, n.ref, options);
+        return await walkTree(t, ref, options);
       } catch (e) {
         if (!isGoneError(e)) {
           throw e;
         }
-        if (getRefKey(n.ref) === key) {
+        if (getRefKey(ref) === key) {
           throw new WindowGoneError();
         }
         return null; // a menu or popover that closed in the meantime
