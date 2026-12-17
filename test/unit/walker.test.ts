@@ -24,6 +24,16 @@ describe('walkTree', () => {
     assert.equal(button.accessibleId, 'calc_7_button');
   });
 
+  it('asks for the properties one by one where GetAll is refused, as Qt does', async () => {
+    const t = new FakeTransport(createCalculatorApp(), 'object', true);
+    const tree = await walkTree(t, createRef('/root'));
+    const button = tree.children[0].children[0].children[0];
+    assert.equal(button.name, '7');
+    assert.equal(button.accessibleId, 'calc_7_button');
+    assert.equal(t.calls.filter((c) => c.endsWith('GetAll')).length, 1, 'refused once, then remembered');
+    assert.equal(t.calls.filter((c) => c.endsWith('Properties.Get')).length, 6 * 3);
+  });
+
   it('respects maxDepth', async () => {
     const tree = await walkTree(new FakeTransport(createCalculatorApp()), createRef('/root'), {maxDepth: 1});
     assert.equal(countNodes(tree), 2);

@@ -2,7 +2,7 @@ import {createOrderedLimiter} from './document-order.js';
 import type {Limiter} from './document-order.js';
 import {getRoleName} from './roles.js';
 import {decodeStates} from './states.js';
-import {ATSPI, callObject, createRef, isNullRef, getRefKey, unwrapVariant} from './transport.js';
+import {ATSPI, callObject, createRef, getRefBus, getRefKey, isNullRef, unwrapVariant} from './transport.js';
 import type {AtspiTransport, ObjectRef} from './transport.js';
 
 const ACCESSIBLE = `${ATSPI}.Accessible`;
@@ -142,7 +142,7 @@ export async function readDetails(
   const [states, interfaces, props] = await Promise.all([
     fields.states ? call<number[]>('GetState') : Promise.resolve([] as number[]),
     fields.interfaces ? call<string[]>('GetInterfaces') : Promise.resolve([] as string[]),
-    fields.props ? call<unknown>('GetAll', 'org.freedesktop.DBus.Properties', 's', [ACCESSIBLE]) : Promise.resolve({}),
+    fields.props ? readProperties(transport, ref, limit) : Promise.resolve({}),
   ]);
   return {
     ...parseProps(props),
@@ -159,6 +159,47 @@ export async function readChildRefs(
 ): Promise<ObjectRef[]> {
   const raw = await limit(async () => await callObject<string[][]>(transport, ref, ACCESSIBLE, 'GetChildren'));
   return raw.map(([bus, path]) => createRef(bus, path)).filter((c) => !isNullRef(c));
+}
+
+const PROPERTIES = 'org.freedesktop.DBus.Properties';
+const PROPERTY_NAMES = ['Name', 'Description', 'AccessibleId'] as const;
+/** The applications whose accessibles refuse `GetAll`, per transport */
+const getAllRefused = new WeakMap<AtspiTransport, Set<string>>();
+
+/** Qt's AT-SPI bridge answers `Get` for single properties but not `GetAll`, so those apps are asked one by one */
+async function readProperties(transport: AtspiTransport, ref: ObjectRef, limit: Limiter): Promise<unknown> {
+  const bus = getRefBus(ref);
+  const refused = getAllRefused.get(transport) ?? new Set<string>();
+  getAllRefused.set(transport, refused);
+  if (!refused.has(bus)) {
+    try {
+      return await limit(
+        async () => await callObject<unknown>(transport, ref, PROPERTIES, 'GetAll', 's', [ACCESSIBLE]),
+      );
+    } catch (e) {
+      if (!isUnknownInterfaceError(e)) {
+        throw e;
+      }
+      refused.add(bus);
+    }
+  }
+  const values = await Promise.all(
+    PROPERTY_NAMES.map(
+      async (name) =>
+        await limit(
+          async () => await callObject<unknown>(transport, ref, PROPERTIES, 'Get', 'ss', [ACCESSIBLE, name]),
+        ).catch(
+          () => '', // a property that the toolkit does not have
+        ),
+    ),
+  );
+  return Object.fromEntries(PROPERTY_NAMES.map((name, i) => [name, values[i]]));
+}
+
+function isUnknownInterfaceError(e: unknown): boolean {
+  return /UnknownInterface|was not found in object/i.test(
+    `${(e as {dbusName?: string})?.dbusName ?? ''} ${(e as Error)?.message ?? ''}`,
+  );
 }
 
 interface NodeProps {

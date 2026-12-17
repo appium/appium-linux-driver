@@ -33,6 +33,8 @@ export class FakeTransport implements AtspiTransport {
   constructor(
     nodes: FakeNode[],
     private readonly getAllShape: 'object' | 'pairs' = 'object',
+    /** Qt answers `Properties.Get` but refuses `GetAll` on the Accessible interface */
+    private readonly refusesGetAll = false,
   ) {
     for (const n of nodes) {
       this.nodes.set(n.path, n);
@@ -71,7 +73,25 @@ export class FakeTransport implements AtspiTransport {
         ) as T;
       case 'org.a11y.atspi.Accessible.GetChildren':
         return (node.children ?? []).map((c) => [dest, c]) as T;
+      case 'org.freedesktop.DBus.Properties.Get': {
+        const [name, value] = (
+          {
+            Name: ['Name', node.name ?? ''],
+            Description: ['Description', node.description ?? ''],
+            AccessibleId: ['AccessibleId', node.id ?? ''],
+          } as Record<string, [string, string]>
+        )[String(body?.[1])] ?? [null, ''];
+        if (name === null) {
+          throw new Error(`org.freedesktop.DBus.Error.UnknownProperty: ${String(body?.[1])}`);
+        }
+        return createVariant('s', value) as T;
+      }
       case 'org.freedesktop.DBus.Properties.GetAll': {
+        if (this.refusesGetAll) {
+          throw Object.assign(new Error(`Interface org.a11y.atspi.Accessible was not found in object ${path}`), {
+            dbusName: 'org.freedesktop.DBus.Error.UnknownInterface',
+          });
+        }
         const props = {
           Name: node.name ?? '',
           Description: node.description ?? '',
