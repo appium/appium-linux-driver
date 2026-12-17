@@ -95,16 +95,28 @@ describe('walkTree concurrency', () => {
   });
 });
 
-describe('walkTree detail', () => {
-  it('skips states and interfaces with detail "identity"', async () => {
+describe('walkTree fields', () => {
+  const calls = (t: FakeTransport, member: string) => t.calls.filter((c) => c.endsWith(member)).length;
+
+  it('reads only the requested groups', async () => {
     const t = new FakeTransport(calculatorApp());
-    const tree = await walkTree(t, ref('/root'), {detail: 'identity'});
+    const tree = await walkTree(t, ref('/root'), {fields: {props: true, states: false, interfaces: false}});
     const button = tree.children[0].children[0].children[0];
     assert.equal(button.name, '7');
     assert.equal(button.accessibleId, 'calc_7_button');
-    assert.equal(button.partial, true);
     assert.deepEqual(button.states, []);
-    assert.ok(!t.calls.includes('org.a11y.atspi.Accessible.GetState'));
-    assert.ok(!t.calls.includes('org.a11y.atspi.Accessible.GetInterfaces'));
+    assert.deepEqual(button.fields, {props: true, states: false, interfaces: false});
+    assert.equal(calls(t, '.GetState'), 0);
+    assert.equal(calls(t, '.GetInterfaces'), 0);
+    assert.equal(calls(t, '.GetAll'), 6);
+  });
+
+  it('reads just the role and the children when nothing else is requested', async () => {
+    const t = new FakeTransport(calculatorApp());
+    const tree = await walkTree(t, ref('/root'), {fields: {props: false, states: false, interfaces: false}});
+    assert.equal(tree.children[0].roleName, 'frame');
+    assert.equal(tree.children[0].name, '');
+    assert.equal(calls(t, '.GetAll'), 0);
+    assert.equal(t.calls.length, 12);
   });
 });

@@ -1,3 +1,4 @@
+import {DOMImplementation} from '@xmldom/xmldom';
 import type {Element} from '@xmldom/xmldom';
 import fontoxpath from 'fontoxpath';
 
@@ -50,18 +51,64 @@ export function toXPath(strategy: string, selector: string): string {
   }
 }
 
-/** Attributes that exist only in a full tree read: the states and the interfaces */
-const STATE_ATTRIBUTES =
-  /\b(?:enabled|showing|visible|focused|selected|checked|editable|states|interfaces)\b|@\s*\*|attribute\s*(?:::|\()/;
+/** Functions that can see all attributes of an element without naming them */
+const ATTRIBUTE_BLIND_FUNCTIONS = new Set(['serialize', 'deep-equal']);
+const XQX = 'http://www.w3.org/2005/XQueryX';
 
 /**
+ * The attributes of the page source that the expression can read, so that the tree is read with just the data
+ * behind them. Whatever cannot be told for sure counts as everything.
+ *
  * @param expression - An XPath expression
- * @returns Whether it may read the states or interfaces of elements; false means that a walk with
- *   `detail: 'identity'` yields the same result. Errs on the side of true.
+ * @returns The names of the attributes, or 'all' for `@*`, `attribute::node()` and the like
  */
-export function needsStateAttributes(expression: string): boolean {
-  return STATE_ATTRIBUTES.test(expression);
+export function requestedAttributes(expression: string): ReadonlySet<string> | 'all' {
+  let ast: Element;
+  try {
+    // oxlint-disable-next-line import/no-named-as-default-member -- fontoxpath is CommonJS: Node ESM sees no named exports
+    const {evaluateXPath, parseScript} = fontoxpath;
+    const options = {language: evaluateXPath.XPATH_3_1_LANGUAGE};
+    ast = parseScript(expression, options, AST_DOCUMENT as unknown as Document) as unknown as Element;
+  } catch {
+    return 'all'; // evaluating reports the syntax error
+  }
+  const names = new Set<string>();
+  const stack: Element[] = [ast];
+  while (stack.length > 0) {
+    const node = stack.pop() as Element;
+    if (node.namespaceURI === XQX) {
+      if (node.localName === 'functionCallExpr' && ATTRIBUTE_BLIND_FUNCTIONS.has(textOf(child(node, 'functionName')))) {
+        return 'all';
+      }
+      if (node.localName === 'stepExpr' && textOf(child(node, 'xpathAxis')) === 'attribute') {
+        const test = child(node, 'nameTest');
+        if (!test || test.getAttributeNS(XQX, 'prefix')) {
+          return 'all'; // a wildcard, a kind test or a namespaced name
+        }
+        names.add(textOf(test));
+      }
+    }
+    for (let c = node.firstChild; c; c = c.nextSibling) {
+      if (c.nodeType === 1) {
+        stack.push(c as Element);
+      }
+    }
+  }
+  return names;
 }
+
+const AST_DOCUMENT = new DOMImplementation().createDocument(null, '', null);
+
+function child(node: Element, localName: string): Element | null {
+  for (let c = node.firstChild; c; c = c.nextSibling) {
+    if (c.nodeType === 1 && (c as Element).localName === localName) {
+      return c as Element;
+    }
+  }
+  return null;
+}
+
+const textOf = (node: Element | null): string => node?.textContent ?? '';
 
 /**
  * Evaluates the expression (XPath 2.0 and newer, up to 3.1) and returns the matching accessible objects in document order.

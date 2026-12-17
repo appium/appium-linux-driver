@@ -15,10 +15,23 @@ export interface NodeInfo {
   accessibleId: string;
   states: string[];
   interfaces: string[];
-  /** Set when the walk skipped the states and interfaces (`detail: 'identity'`); they are empty then */
-  partial?: boolean;
+  /** What was read: the other fields are empty. A walk reads everything unless it is told otherwise */
+  fields: NodeFields;
   children: NodeInfo[];
 }
+
+/** Groups of node data that can be skipped; each costs D-Bus calls per node. The role is always read */
+export interface NodeFields {
+  /** Name, description and accessible id: one `GetAll` call */
+  props: boolean;
+  /** `GetState` */
+  states: boolean;
+  /** `GetInterfaces` */
+  interfaces: boolean;
+}
+
+/** Everything */
+export const ALL_FIELDS: Readonly<NodeFields> = {props: true, states: true, interfaces: true};
 
 /** Limits and hooks of `walkTree` */
 export interface WalkOptions {
@@ -26,11 +39,8 @@ export interface WalkOptions {
   maxDepth?: number;
   /** Stop after collecting this many nodes; protects against runaway trees */
   maxNodes?: number;
-  /**
-   * `identity` reads only role, name, description and id, which saves 2 of 5 D-Bus calls per node.
-   * `full` (default) also reads states and interfaces.
-   */
-  detail?: 'full' | 'identity';
+  /** Which data to read per node; everything by default. Every skipped group saves one D-Bus call per node */
+  fields?: NodeFields;
   /** Receives non-fatal problems, e.g. a node that vanished during the walk */
   onWarning?: (message: string) => void;
 }
@@ -79,8 +89,7 @@ export async function walkTree(
   root: ObjectRef,
   options: WalkOptions = {},
 ): Promise<NodeInfo> {
-  const {maxDepth = Number.POSITIVE_INFINITY, maxNodes = DEFAULT_MAX_NODES, detail = 'full', onWarning} = options;
-  const full = detail === 'full';
+  const {maxDepth = Number.POSITIVE_INFINITY, maxNodes = DEFAULT_MAX_NODES, fields = ALL_FIELDS, onWarning} = options;
   const seen = new Set<string>();
   const limited = createLimiter(MAX_CONCURRENT_CALLS);
 
@@ -95,9 +104,11 @@ export async function walkTree(
     try {
       const [role, states, interfaces, props, childRefs] = await Promise.all([
         call<number>('GetRole'),
-        full ? call<number[]>('GetState') : Promise.resolve([] as number[]),
-        full ? call<string[]>('GetInterfaces') : Promise.resolve([] as string[]),
-        call<unknown>('GetAll', 'org.freedesktop.DBus.Properties', 's', [ACCESSIBLE]),
+        fields.states ? call<number[]>('GetState') : Promise.resolve([] as number[]),
+        fields.interfaces ? call<string[]>('GetInterfaces') : Promise.resolve([] as string[]),
+        fields.props
+          ? call<unknown>('GetAll', 'org.freedesktop.DBus.Properties', 's', [ACCESSIBLE])
+          : Promise.resolve({}),
         depth < maxDepth ? call<string[][]>('GetChildren') : Promise.resolve([] as string[][]),
       ]);
       const children = await Promise.all(
@@ -113,7 +124,7 @@ export async function walkTree(
         ...parseProps(props),
         states: decodeStates(states),
         interfaces: interfaces.map((i) => i.replace(`${ATSPI}.`, '')),
-        ...(full ? {} : {partial: true}),
+        fields,
         children: children.filter((c): c is NodeInfo => c !== null),
       };
     } catch (e) {

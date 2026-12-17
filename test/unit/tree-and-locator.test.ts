@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import {describe, it} from 'node:test';
 
-import {needsStateAttributes, selectNodes, toXPath, xpathLiteral} from '../../lib/atspi/locator.js';
-import {buildDocument, roleToTag, serializePretty} from '../../lib/atspi/tree.js';
+import {requestedAttributes, selectNodes, toXPath, xpathLiteral} from '../../lib/atspi/locator.js';
+import {buildDocument, fieldsForAttributes, roleToTag, serializePretty} from '../../lib/atspi/tree.js';
 import {walkTree} from '../../lib/atspi/walker.js';
 import {FakeTransport, calculatorApp, ref} from '../helpers/fake-transport.js';
 
@@ -131,40 +131,75 @@ describe('page source', () => {
   });
 });
 
-describe('needsStateAttributes', () => {
-  it('is false for the built-in name and id locators', () => {
-    for (const [strategy, value] of [
-      ['id', 'calc_7_button'],
-      ['accessibility id', '7'],
-      ['name', '7'],
-      ['class name', 'push button'],
-    ]) {
-      assert.equal(needsStateAttributes(toXPath(strategy, value)), false, strategy);
-    }
-    assert.equal(needsStateAttributes("//button[@name='7' and @role='button']"), false);
+describe('requestedAttributes', () => {
+  const attrs = (xpath: string) => {
+    const result = requestedAttributes(xpath);
+    return result === 'all' ? 'all' : [...result].sort();
+  };
+
+  it('lists the attributes that the expression names', () => {
+    assert.deepEqual(attrs("//button[@name='7' and @showing]"), ['name', 'showing']);
+    assert.deepEqual(attrs('//*[@enabled]/@states'), ['enabled', 'states']);
+    assert.deepEqual(attrs('//button'), []);
+    assert.deepEqual(attrs('//a[ancestor::b/attribute::checked = "true"]'), ['checked']);
+    assert.deepEqual(attrs('//*[string(@name) = "x"]'), ['name']);
   });
 
-  it('is true when the expression may read states or interfaces', () => {
+  it('asks for everything when the attributes are not named', () => {
     for (const xpath of [
-      '//*[@showing="true"]',
-      "//*[contains(@states, 'checkable')]",
-      '//*[@enabled]',
       '//*[@*]',
       '//*[attribute::*]',
-      '//*[@interfaces]',
+      '//*[attribute::node()]',
+      '//*[attribute()]',
+      '//*[@*:name]',
     ]) {
-      assert.equal(needsStateAttributes(xpath), true, xpath);
+      assert.equal(attrs(xpath), 'all', xpath);
     }
+    assert.equal(attrs('//*[serialize(.) = ""]'), 'all');
+    assert.equal(attrs('//*[deep-equal(., .)]'), 'all');
+    assert.equal(attrs('not an xpath ['), 'all');
   });
 
-  it('gives the same matches as a full walk for expressions that do not need states', async () => {
-    const t = new FakeTransport(calculatorApp());
-    const full = buildDocument(await walkTree(t, ref('/root')));
-    const slim = buildDocument(await walkTree(t, ref('/root'), {detail: 'identity'}));
-    const xpath = toXPath('name', '7');
-    assert.deepEqual(
-      selectNodes(slim, xpath).map((n) => n.ref),
-      selectNodes(full, xpath).map((n) => n.ref),
-    );
+  it('is minimal for the built-in locators', () => {
+    assert.deepEqual(attrs(toXPath('id', 'x')), ['accessibility-id']);
+    assert.deepEqual(attrs(toXPath('name', 'x')), ['name']);
+    assert.deepEqual(attrs(toXPath('accessibility id', 'x')), ['accessibility-id', 'name']);
+    assert.deepEqual(attrs(toXPath('class name', 'push button')), ['role']);
+  });
+});
+
+describe('fieldsForAttributes', () => {
+  it('maps attributes to the node data behind them', () => {
+    assert.deepEqual(fieldsForAttributes(new Set(['name'])), {props: true, states: false, interfaces: false});
+    assert.deepEqual(fieldsForAttributes(new Set(['role'])), {props: false, states: false, interfaces: false});
+    assert.deepEqual(fieldsForAttributes(new Set(['showing', 'interfaces'])), {
+      props: false,
+      states: true,
+      interfaces: true,
+    });
+    assert.deepEqual(fieldsForAttributes('all'), {props: true, states: true, interfaces: true});
+  });
+
+  it('gives the same matches as a full walk for any expression, with a fraction of the calls', async () => {
+    const full = new FakeTransport(calculatorApp());
+    const fullDoc = buildDocument(await walkTree(full, ref('/root')));
+    for (const xpath of [
+      toXPath('name', '7'),
+      toXPath('id', 'calc_add_button'),
+      toXPath('class name', 'push button'),
+      "//button[@showing='true']",
+      '//*[@interfaces]',
+      '//*[@*]',
+    ]) {
+      const slim = new FakeTransport(calculatorApp());
+      const fields = fieldsForAttributes(requestedAttributes(xpath));
+      const slimDoc = buildDocument(await walkTree(slim, ref('/root'), {fields}));
+      assert.deepEqual(
+        selectNodes(slimDoc, xpath).map((n) => n.ref),
+        selectNodes(fullDoc, xpath).map((n) => n.ref),
+        xpath,
+      );
+      assert.ok(slim.calls.length <= full.calls.length, xpath);
+    }
   });
 });
