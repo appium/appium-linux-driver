@@ -20,14 +20,16 @@ switch to it: call `getWindowHandles`, pick the new handle and `switchToWindow` 
 
 ## Window size and position
 
-Where the compositor lets another client read and move windows, the driver can too. That is **KDE (KWin)** today,
-through a script that the native helper runs in KWin; that needs Plasma 6 and `XDG_RUNTIME_DIR`, where the helper puts
-the script files. **GNOME's Mutter has no such interface**, so there only the
-reading falls back to the toolkit.
+Where the compositor lets another client read and move windows, the driver can too:
 
-| Command | KDE (KWin) | GNOME (Mutter), X11 |
+- **KDE (KWin)** through a script that the native helper runs in KWin; that needs Plasma 6 and `XDG_RUNTIME_DIR`,
+  where the helper puts the script files.
+- **GNOME (Mutter)** through a small GNOME Shell extension of the driver, because Mutter has no window interface for
+  other clients. It is [installed once](#gnome-shell-extension) and the shell loads it when it starts.
+
+| Command | KDE (KWin), GNOME with the extension | GNOME without it, X11 |
 |--|--|--|
-| `getWindowRect` | The window with its decorations, at its position on the screen | The size that the toolkit reports; the position only on X11, else `0, 0` |
+| `getWindowRect` | The window at its position on the screen (with decorations on KDE) | The size that the toolkit reports; the position only on X11, else `0, 0` |
 | `setWindowRect` | Moves and resizes | `unsupported operation` |
 | `maximizeWindow`, `minimizeWindow`, `fullscreenWindow` | Done | `unsupported operation` |
 
@@ -49,3 +51,30 @@ Window geometry needs the [native helper](../getting-started/index.md), in a ver
 helper keeps serving keyboard input, and the window commands then fail with `unsupported operation`. A decoration that the compositor draws
 (server-side) is part of the window rect, but not of the area that the toolkit reports for the window, which is
 smaller by the title bar.
+
+## GNOME Shell extension
+
+The extension lets the native helper ask GNOME Shell for the windows (`io.appium.LinuxDriver.Windows` on the session
+bus). It lives in `native/shell-extension` of the driver, supports GNOME Shell 50, and is installed with a driver script:
+
+```bash
+appium driver run linux install-gnome-extension
+```
+
+The script copies the extension to `~/.local/share/gnome-shell/extensions` (or `$XDG_DATA_HOME/gnome-shell/extensions`)
+and adds it to the enabled extensions. **GNOME Shell finds extensions only when it starts**, so log out and in again
+afterwards; in a headless session, install it before the shell starts, as `scripts/ci/headless-gnome.sh` does.
+
+| Option | Effect |
+|--|--|
+| `--uninstall` | Removes the extension and takes it out of the enabled extensions |
+| `--no-enable` | Only copies or removes the files; enable it yourself, for example with `gnome-extensions enable windows@linux-driver.appium.io` |
+| `--dir <path>` | Uses this extensions directory instead of the one of the user |
+
+While it is enabled, any program on the session bus of the user can read and move the windows of the user, which is
+what the extension is for; do not enable it in a session that runs untrusted programs. Without the extension the
+window commands fail with `unsupported operation` and the reason, and `getWindowRect` falls back to the toolkit.
+
+A session that nobody sits at also needs `APPIUM_LINUX_FOCUS_NEW_WINDOWS=1` in the environment of the shell: GNOME
+Shell does not focus windows that appear without a user action, so keys would go nowhere. The extension then focuses
+new windows itself. See [Headless sessions](headless-sessions.md).

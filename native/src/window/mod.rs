@@ -1,8 +1,11 @@
 //! Window geometry: reads and changes the position, size and state of the windows through the compositor.
-//! Wayland gives clients no such API, so each compositor has its own channel: KWin scripting. Mutter has none.
+//! Wayland gives clients no such API, so each compositor has its own channel: KWin scripting, and for Mutter an
+//! extension of GNOME Shell that the driver ships.
 
 #[cfg(target_os = "linux")]
 mod kwin;
+#[cfg(target_os = "linux")]
+mod mutter;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -85,6 +88,13 @@ pub struct Settling {
     /// The time after which the wait ends whatever the window does, e.g. one that keeps resizing itself
     pub limit: Duration,
 }
+
+/// How long to wait for the clients to follow a change
+const SETTLING: Settling = Settling {
+    quiet: Duration::from_millis(250),
+    idle: Duration::from_millis(750),
+    limit: Duration::from_secs(3),
+};
 
 /// Whether the window shows everything that the change asks for
 fn is_applied(change: &Change, window: &Window) -> bool {
@@ -261,11 +271,12 @@ fn validate(change: &Change) -> Result<(), WindowError> {
 
 #[cfg(target_os = "linux")]
 fn connect_to_compositor() -> Result<Box<dyn Backend>, String> {
-    kwin::connect().map_err(|e| {
-        format!(
-            "no way to read or move windows was found. KDE (KWin): {e}. \
-             GNOME's Mutter has no window API for other clients"
-        )
+    kwin::connect().or_else(|kwin| {
+        mutter::connect().map_err(|mutter| {
+            format!(
+                "no way to read or move windows was found. KDE (KWin): {kwin}. GNOME (Mutter): {mutter}"
+            )
+        })
     })
 }
 

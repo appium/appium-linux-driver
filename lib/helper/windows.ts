@@ -42,7 +42,7 @@ export class HelperWindows {
   /**
    * @param pid - The process that owns the windows
    * @returns The windows of the process, with the transient ones (menus, tooltips) among them
-   * @throws {errors.UnsupportedOperationError} If the session has no way to read windows, e.g. GNOME's Mutter
+   * @throws {errors.UnsupportedOperationError} If the session has no way to read windows, e.g. GNOME without the extension of the driver
    */
   async list(pid: number): Promise<CompositorWindow[]> {
     const result = await this.send<{windows: CompositorWindow[]}>('window.list', {pid});

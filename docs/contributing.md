@@ -18,7 +18,7 @@ npm run build
 - `lib/atspi/`: AT-SPI client over D-Bus (transport, tree walker, XML tree, element operations).
 - `lib/commands/`: Appium commands, attached to `LinuxDriver`.
 - `lib/helper/`: client of the native helper process.
-- `native/`: the Rust helper (input injection through libei and KWin; capture is planned).
+- `native/`: the Rust helper (input injection through libei and KWin, window geometry through KWin and the GNOME Shell extension in `native/shell-extension`; capture is planned).
 - `prebuilds/`: the helper binaries per `<platform>-<arch>`. Not in git: CI builds them and the release ships them.
 - `docker/`, `scripts/ci/`: headless test environment and the development container.
 
@@ -44,7 +44,7 @@ development container below.
 
 The driver talks to the accessibility bus and the native helper to the compositor, so both need Linux. The TypeScript
 unit tests (`npm test`) and the helper's unit tests (`cargo test`) run on macOS as they are, but everything that
-needs a desktop session runs in a container: `docker/dev.sh` starts one with a headless GNOME session (Mutter, AT-SPI,
+needs a desktop session runs in a container: `docker/dev.sh` starts one with a headless GNOME session (GNOME Shell with the window extension, AT-SPI,
 GNOME Calculator, KCalc, KWin, the GTK 4 demos, Node.js, Rust with `rustfmt` and `clippy`).
 
 ### Setup
@@ -67,6 +67,7 @@ docker/dev.sh bash -c 'npm run build && npm test'
 docker/dev.sh cargo test --manifest-path native/Cargo.toml
 docker/dev.sh cargo clippy --manifest-path native/Cargo.toml --all-targets
 docker/dev.sh scripts/ci/run-e2e.sh           # builds the helper, starts Appium and runs the functional tests
+E2E_TEST_FILES=build/test/functional/helper-input.test.js docker/dev.sh scripts/ci/run-e2e.sh   # only these files
 ```
 
 The repository is mounted, so edits in your editor on macOS are seen at once. The Linux build output does not mix with

@@ -57,14 +57,37 @@ describe('W3C actions', {timeout: TEST_TIMEOUT}, () => {
     await expectExpression((text) => /^7\D8$/.test(text), 'Shift was still held after releaseActions');
   });
 
-  it('should refuse a pointer move, because Mutter does not tell where the window is', async () => {
-    await assert.rejects(
-      async () =>
-        await driver.performActions([
-          {type: 'pointer', id: 'mouse', actions: [{type: 'pointerMove', x: 5, y: 5}]},
-        ] as any),
-      /unsupported operation.*Mutter has no window API/,
-    );
+  it('should click the element that a pointer move goes to', async () => {
+    const nine = await driver.$('~calc_9_button');
+    await driver.performActions([
+      {
+        type: 'pointer',
+        id: 'mouse',
+        actions: [
+          {type: 'pointerMove', x: 0, y: 0, origin: {'element-6066-11e4-a52e-4f735466cecf': nine.elementId}},
+          {type: 'pointerDown', button: 0},
+          {type: 'pointerUp', button: 0},
+        ],
+      },
+    ] as any);
+    await expectExpression((text) => text === '9', 'the click did not reach the 9 button');
+  });
+
+  it('should click at a position of the window, which is where the content area starts', async () => {
+    const nine = await driver.$('~calc_9_button');
+    const {x, y, width, height} = await driver.getElementRect(nine.elementId);
+    await driver.performActions([
+      {
+        type: 'pointer',
+        id: 'mouse',
+        actions: [
+          {type: 'pointerMove', x: Math.floor(x + width / 2), y: Math.floor(y + height / 2)},
+          {type: 'pointerDown', button: 0},
+          {type: 'pointerUp', button: 0},
+        ],
+      },
+    ] as any);
+    await expectExpression((text) => text === '9', 'the click did not reach the 9 button');
   });
 
   it('should refuse the wheel', async () => {

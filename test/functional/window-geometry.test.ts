@@ -11,9 +11,10 @@ const CAPS = {
   'appium:automationName': 'Linux',
   'appium:appPath': TEST_APP,
 };
+const [SCREEN_WIDTH, SCREEN_HEIGHT] = (process.env.VIRTUAL_MONITOR ?? '1280x800').split('x').map(Number);
 
-// The headless GNOME session is a bare Mutter, which has no way to read or move the window of another client
-describe('window geometry without a window channel', {timeout: TEST_TIMEOUT}, () => {
+// The headless session runs GNOME Shell with the window extension of the driver, which is how Mutter's windows are read
+describe('window geometry on GNOME Shell', {timeout: TEST_TIMEOUT}, () => {
   let driver: Browser;
 
   beforeEach(async () => {
@@ -24,21 +25,32 @@ describe('window geometry without a window channel', {timeout: TEST_TIMEOUT}, ()
     await driver.deleteSession();
   });
 
-  it('reports the size that the toolkit gives', async () => {
+  it('reports where the window is on the screen', async () => {
     const rect = await driver.getWindowRect();
     assert.ok(rect.width > 0 && rect.height > 0, `the window is ${rect.width}x${rect.height}`);
+    assert.ok(rect.x + rect.width <= SCREEN_WIDTH && rect.y + rect.height <= SCREEN_HEIGHT, JSON.stringify(rect));
+    assert.ok(rect.x > 0 || rect.y > 0, `the window is at ${rect.x},${rect.y}`);
   });
 
-  it('refuses to move or resize and says why', async () => {
-    const before = await driver.getWindowRect();
-    for (const change of [
-      async () => await driver.setWindowRect(10, 10, 500, 500),
-      async () => await driver.maximizeWindow(),
-      async () => await driver.minimizeWindow(),
-      async () => await driver.fullscreenWindow(),
-    ]) {
-      await assert.rejects(change, /unsupported operation|no way to read or move windows/i);
-    }
-    assert.deepEqual(await driver.getWindowRect(), before);
+  it('moves and resizes the window', async () => {
+    assert.deepEqual(await driver.setWindowRect(100, 60, 500, 700), {x: 100, y: 60, width: 500, height: 700});
+    assert.deepEqual(await driver.getWindowRect(), {x: 100, y: 60, width: 500, height: 700});
+    assert.deepEqual(await driver.setWindowRect(30, 40, null, null), {x: 30, y: 40, width: 500, height: 700});
+  });
+
+  it('maximizes, fills the screen and returns to a given rect from either', async () => {
+    const maximized = await driver.maximizeWindow();
+    assert.equal(maximized.width, SCREEN_WIDTH);
+    assert.ok(maximized.height <= SCREEN_HEIGHT && maximized.height > SCREEN_HEIGHT / 2, JSON.stringify(maximized));
+    assert.deepEqual(await driver.fullscreenWindow(), {x: 0, y: 0, width: SCREEN_WIDTH, height: SCREEN_HEIGHT});
+    assert.deepEqual(await driver.setWindowRect(200, 100, 420, 640), {x: 200, y: 100, width: 420, height: 640});
+    await driver.maximizeWindow();
+    assert.deepEqual(await driver.setWindowRect(210, 110, 430, 650), {x: 210, y: 110, width: 430, height: 650});
+  });
+
+  it('minimizes the window and brings it back by maximizing', async () => {
+    await driver.setWindowRect(100, 60, 500, 700);
+    assert.deepEqual(await driver.minimizeWindow(), {x: 100, y: 60, width: 500, height: 700});
+    assert.equal((await driver.maximizeWindow()).width, SCREEN_WIDTH);
   });
 });

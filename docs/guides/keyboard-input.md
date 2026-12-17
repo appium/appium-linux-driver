@@ -39,7 +39,7 @@ time, so a slow compositor gets fewer steps and the move still ends on time:
 | an element | The center of the element, measured in the window that contains it (not necessarily the current one) |
 
 A position outside the screen fails with `move target out of bounds`. Where the window is on the screen comes from the
-compositor, so pointer moves need KDE (KWin); elsewhere they fail with `unsupported operation` and the reason, because a
+compositor, so pointer moves need KDE (KWin) or GNOME with the [window extension](windows.md#gnome-shell-extension); elsewhere they fail with `unsupported operation` and the reason, because a
 wrong position would click the wrong thing. Presses and releases do not need it. KWin excludes the title bar that it
 draws from the content area; a title bar that the application draws itself (a Qt window in a session without a
 server-side decoration, such as KWin without a decoration theme) is part of the window for KWin, and positions are off by its height. An element in a menu or popup has no window of its

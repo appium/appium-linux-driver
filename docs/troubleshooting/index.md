@@ -25,7 +25,7 @@ Typical for Chromium/Electron without `--force-renderer-accessibility`. See
 
 ## Clicks fail with "exposes no AT-SPI action"
 
-The widget has no accessibility action. On KDE, click it with a W3C pointer action, see [Keyboard input](../guides/keyboard-input.md#mouse); that needs the native helper.
+The widget has no accessibility action. On KDE and on GNOME with the [window extension](../guides/windows.md#gnome-shell-extension), click it with a W3C pointer action, see [Keyboard input](../guides/keyboard-input.md#mouse); that needs the native helper.
 
 ## State read right after a click is stale
 

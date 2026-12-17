@@ -30,6 +30,7 @@
     "native/Cargo.lock",
     "native/src",
     "native/protocols",
+    "native/shell-extension",
     "CHANGELOG.md",
     "LICENSE"
   ],
@@ -100,6 +101,9 @@
       "Linux"
     ],
     "mainClass": "LinuxDriver",
+    "scripts": {
+      "install-gnome-extension": "scripts/install-gnome-extension.mjs"
+    },
     "doctor": {
       "checks": [
         "./build/lib/doctor/required-checks.js",

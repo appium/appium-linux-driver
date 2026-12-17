@@ -68,13 +68,12 @@ describe('native helper - input', {timeout: TEST_TIMEOUT}, () => {
   });
 
   it('should click at a screen position', async () => {
-    const {region} = await helper.request<InputInfo>('input.info');
-    // The first window of a headless session is centered, which is a placement default, not a contract
-    const window = await driver!.getWindowSize();
+    // The compositor tells where the window is, so the placement it chose does not matter
+    const window = await driver!.getWindowRect();
     const nine = await driver!.$('~calc_9_button');
     const button = await driver!.getElementRect(nine.elementId);
-    const x = region.x + (region.width - window.width) / 2 + button.x + button.width / 2;
-    const y = region.y + (region.height - window.height) / 2 + button.y + button.height / 2;
+    const x = window.x + button.x + button.width / 2;
+    const y = window.y + button.y + button.height / 2;
     await helper.request('input.pointerMove', {x, y});
     await helper.request('input.button', {button: LEFT, down: true});
     await helper.request('input.button', {button: LEFT, down: false});

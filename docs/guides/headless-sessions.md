@@ -15,11 +15,26 @@ dbus-run-session -- bash -c '
 '
 ```
 
-`scripts/ci/headless-gnome.sh` in the repository does this and waits for the compositor socket.
+A bare Mutter is enough for the AT-SPI commands and for input. It has no window interface, so window position,
+`setWindowRect` and pointer moves need GNOME Shell with the [window extension](windows.md#gnome-shell-extension) of the
+driver instead:
+
+```bash
+appium driver run linux install-gnome-extension          # once, before the shell starts
+APPIUM_LINUX_FOCUS_NEW_WINDOWS=1 gnome-shell --headless --wayland --no-x11 \
+  --virtual-monitor 1280x800 --wayland-display wayland-0 &
+```
+
+`scripts/ci/headless-gnome.sh` in the repository does this and waits for the extension. Things that GNOME Shell needs
+in a container, which it does: a system bus with `org.freedesktop.login1` (a private bus and `python3-dbusmock`'s
+`logind` template stand in for it), and the hot corners and animations switched off, because a pointer that starts at
+the top left corner opens the overview, which swallows the first click, and windows that still animate are hit at
+the wrong place. `APPIUM_LINUX_FOCUS_NEW_WINDOWS=1` makes the extension focus every new window, since the shell
+leaves windows unfocused that nobody opened.
 
 ## Containers
 
-`docker/Dockerfile` builds a test image with Mutter, GNOME Calculator, Node.js and Rust (Ubuntu 26.04).
+`docker/Dockerfile` builds a test image with GNOME Shell, GNOME Calculator, Node.js and Rust (Ubuntu 26.04).
 
 ```bash
 export DOCKER_HOST=unix://$HOME/.colima/default/docker.sock   # when using Colima on macOS

@@ -58,7 +58,7 @@ export async function setWindow(this: LinuxDriver, handle: string): Promise<void
 }
 
 /**
- * The window with its decorations, where the compositor tells: KDE (KWin) does, with the position on the screen.
+ * The window with its decorations, where the compositor tells: KDE (KWin) and GNOME with the extension of the driver do, with the position on the screen.
  * Elsewhere the size is what the toolkit reports, and the position is only meaningful on X11: Wayland clients cannot
  * learn where their window is, so it reads (0, 0) there.
  */
@@ -85,7 +85,7 @@ export async function getWindowRect(this: LinuxDriver): Promise<W3CRect> {
 /**
  * Moves and resizes the current window, after it is brought out of the maximized, full screen or minimized state.
  * A size that the application refuses, such as one below its minimum, is not applied, so the result is what the
- * window has afterwards. Needs a compositor that lets clients move windows: KDE (KWin).
+ * window has afterwards. Needs a compositor that lets clients move windows: KDE (KWin), or GNOME with the extension of the driver.
  *
  * @param x - The new left edge; null keeps it
  * @param y - The new top edge; null keeps it

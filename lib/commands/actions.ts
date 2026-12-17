@@ -16,7 +16,7 @@ declare module '../driver.js' {
 /**
  * Runs W3C action sequences: key, mouse pointer and pause. The input goes through the native helper.
  * The sequences are checked before anything runs, and when a run fails the keys and buttons that it pressed are
- * released. The pointer needs to know where the window is on the screen, which only KDE (KWin) tells.
+ * released. The pointer needs to know where the window is on the screen, which KDE (KWin) and GNOME with the extension of the driver tell.
  *
  * @param actions - The action sequences; the actions of one tick of all sequences run together
  * @throws {errors.UnsupportedOperationError} If a sequence uses the wheel, a pen or touch, or the session offers

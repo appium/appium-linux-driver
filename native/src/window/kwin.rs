@@ -14,7 +14,7 @@ use zbus::blocking::connection::Builder as BusBuilder;
 use zbus::blocking::{Connection, Proxy as BusProxy};
 use zbus::message::Header;
 
-use super::{wait_until_applied, Backend, Change, Settling, Window, WindowError};
+use super::{wait_until_applied, Backend, Change, Window, WindowError, SETTLING};
 
 const KWIN: &str = "org.kde.KWin";
 const SCRIPTING_PATH: &str = "/Scripting";
@@ -28,12 +28,6 @@ const TIMEOUT: Duration = Duration::from_secs(3);
 const FIRST_REPLY: Duration = Duration::from_secs(3);
 /// The answers that wait for the helper; a peer that floods the helper is dropped beyond it
 const QUEUE: usize = 256;
-/// How long to wait for the clients to follow a change
-const SETTLING: Settling = Settling {
-    quiet: Duration::from_millis(250),
-    idle: Duration::from_millis(750),
-    limit: Duration::from_secs(3),
-};
 /// The scripts and their files are named like this, followed by the id of the helper and a random part
 const SCRIPT_PREFIX: &str = "appium-linux-window-";
 /// A helper holds a lock on this file while it lives, which tells the sweep that its scripts are in use

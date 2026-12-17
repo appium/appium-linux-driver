@@ -1,4 +1,4 @@
-# Test environment: headless GNOME (Mutter) + AT-SPI + GTK4/Qt demo apps + Node.js + Rust.
+# Test environment: headless GNOME Shell (Mutter) + AT-SPI + GTK4/Qt demo apps + Node.js + Rust.
 # Runs the same on Apple Silicon (arm64) and CI (amd64).  See docs/guides/headless-sessions.md
 # Stages: `gnome` is the test image; `kde` adds KWin (Plasma's compositor) and KCalc, a Qt application.
 # Build one with `docker build --target gnome|kde`; without a target the last stage, `kde`, is built.
@@ -10,7 +10,7 @@ ARG NODE_VERSION=24.15.0
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
       ca-certificates curl xz-utils git build-essential pkg-config rustc cargo \
-      mutter gnome-calculator at-spi2-core dbus dbus-user-session \
+      gnome-shell gnome-calculator at-spi2-core dbus dbus-user-session python3-dbusmock \
       libgl1-mesa-dri libglx-mesa0 libegl-mesa0 fonts-dejavu-core adwaita-icon-theme gsettings-desktop-schemas \
       procps psmisc \
     && rm -rf /var/lib/apt/lists/*

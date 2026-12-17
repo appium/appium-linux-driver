@@ -22,6 +22,11 @@ done
 curl -sf "http://$APPIUM_TEST_SERVER_HOST:$APPIUM_TEST_SERVER_PORT/status" >/dev/null || { cat /tmp/appium.log >&2; exit 1; }
 
 status=0
-npm run e2e-test || status=$?
+if [ -n "${E2E_TEST_FILES:-}" ]; then
+  # A subset of build/test/functional, e.g. E2E_TEST_FILES=build/test/functional/helper-input.test.js
+  npm run build && node --enable-source-maps --test --test-concurrency=1 --test-timeout=600000 $E2E_TEST_FILES || status=$?
+else
+  npm run e2e-test || status=$?
+fi
 [ "$status" -eq 0 ] || { echo "--- Appium log" >&2; tail -n 80 /tmp/appium.log >&2; }
 exit "$status"

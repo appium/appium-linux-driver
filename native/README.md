@@ -3,7 +3,7 @@
 Native sidecar of the driver. It owns everything that needs file descriptors, which Node.js cannot receive:
 
 - **input**: libei (via the EIS socket from Mutter's `RemoteDesktop.ConnectToEIS` or the portal) and KWin's `org_kde_kwin_fake_input` Wayland protocol;
-- **window**: the geometry and state of the windows, through a script that KWin runs (Mutter has no interface for it);
+- **window**: the geometry and state of the windows, through a script that KWin runs, and for Mutter through the GNOME Shell extension in `shell-extension/` (Mutter has no interface of its own for it);
 - **capture**: PipeWire streams (Mutter ScreenCast, portals).
 
 The driver starts it on demand and talks to it with newline-delimited JSON-RPC over stdio, see `lib/helper/protocol.ts`.
@@ -18,7 +18,7 @@ The driver starts it on demand and talks to it with newline-delimited JSON-RPC o
 |`input.key`|`code` or `char`, `down`|`code` is a Linux evdev key code; `char` is one character, pressed with Shift when it needs it; one beyond the US layout is typed at the press by its keysym, and its release only ends it. Held keys are remembered: a release of a key that is not held, and a repeated press, do nothing. Answers `{changed}`, whether the key changed its state|
 |`input.release`||Releases the buttons that `input.button` and the keys that `input.key` hold; does not connect to the compositor if there are none|
 |`input.type`|`text`|Types the text: characters of the US layout by key codes (a Shift that `input.key` holds is left alone), the others by keysym as `unicode` of `input.info` allows. Nothing is typed if a character cannot be typed, or a key is held while a character beyond the layout would drop it; at most 10,000 characters|
-|`window.list`|`pid` (optional)|`{backend, windows}`: the windows of the process, transient ones (menus, tooltips) too, each with `id`, `pid`, `title`, `frame` (with decorations), `client` (the content area), `popup`, `minimized`, `fullscreen`, `maximized`. Needs KWin 6, else error -32001|
+|`window.list`|`pid` (optional)|`{backend, windows}`: the windows of the process, transient ones (menus, tooltips) too, each with `id`, `pid`, `title`, `frame` (with decorations), `client` (the content area), `popup`, `minimized`, `fullscreen`, `maximized`. Needs KWin 6 or the GNOME Shell extension of the driver, else error -32001|
 |`window.update`|`id`, and any of `x`, `y`, `width`, `height`, `maximized`, `minimized`, `fullscreen`|Changes the window, waits until the application has followed or stopped changing (a size it refuses is not applied), and answers `{window}` as it is then. Error -32002 if the window is gone|
 
 Input goes through the first backend that the session offers:
