@@ -1,6 +1,5 @@
 import type {AppiumLogger, DoctorCheckResult, IDoctorCheck} from '@appium/types';
-import colors from '@colors/colors';
-import {doctor} from 'appium/support.js';
+import {console as cliConsole, doctor} from 'appium/support.js';
 
 import {HelperClient, resolveHelperPath} from '../helper/client.js';
 
@@ -28,8 +27,8 @@ export class OptionalHelperCheck implements IDoctorCheck {
   /** @returns What the user should do to make the check pass */
   async fix(): Promise<string> {
     return (
-      `Build the helper with ${colors.bold('npm run build:helper')} (needs a Rust toolchain), ` +
-      `or point ${colors.bold('APPIUM_LINUX_HELPER')} to a prebuilt binary`
+      `Build the helper with ${cliConsole.styleText('bold', 'npm run build:helper')} (needs a Rust toolchain), ` +
+      `or point ${cliConsole.styleText('bold', 'APPIUM_LINUX_HELPER')} to a prebuilt binary`
     );
   }
 

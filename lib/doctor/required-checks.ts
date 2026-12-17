@@ -1,6 +1,5 @@
 import type {AppiumLogger, DoctorCheckResult, IDoctorCheck} from '@appium/types';
-import colors from '@colors/colors';
-import {doctor} from 'appium/support.js';
+import {console as cliConsole, doctor} from 'appium/support.js';
 
 import {connectAtspi} from '../atspi/transport.js';
 
@@ -54,8 +53,8 @@ export class AtspiBusCheck implements IDoctorCheck {
   /** @returns What the user should do to make the check pass */
   async fix(): Promise<string> {
     return (
-      `Install ${colors.bold('at-spi2-core')} and run Appium from within the user's desktop session, ` +
-      `or under ${colors.bold('dbus-run-session')} when using a headless compositor`
+      `Install ${cliConsole.styleText('bold', 'at-spi2-core')} and run Appium from within the user's desktop session, ` +
+      `or under ${cliConsole.styleText('bold', 'dbus-run-session')} when using a headless compositor`
     );
   }
 

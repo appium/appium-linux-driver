@@ -63,7 +63,6 @@
     "e2e-test": "npm run build && node --enable-source-maps --test --test-concurrency=1 --test-timeout=600000 \"build/test/functional/**/*.test.js\""
   },
   "dependencies": {
-    "@colors/colors": "^1.6.0",
     "@xmldom/xmldom": "^0.x",
     "asyncbox": "^7.1.0",
     "dbus-native": "^0.x",
