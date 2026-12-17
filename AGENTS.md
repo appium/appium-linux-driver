@@ -25,3 +25,4 @@
 
 - Function and method names start with a verb (`getRefKey`, `buildXPath`, `isGoneError`), also in tests and helpers.
   Names that Appium dictates (`elementDisplayed`, `findElOrEls`) are the exception.
+- In a module, exported members come first and private helpers after them, never in between.
