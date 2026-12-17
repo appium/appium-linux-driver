@@ -2,7 +2,7 @@ import {errors} from 'appium/driver.js';
 import {util} from 'appium/support.js';
 import {LRUCache} from 'lru-cache';
 
-import {refKey} from './atspi/index.js';
+import {getRefKey} from './atspi/index.js';
 import type {ObjectRef} from './atspi/index.js';
 
 /** Upper bound of remembered elements; the least recently used ones are forgotten first */
@@ -19,7 +19,7 @@ export class ElementRegistry {
     this.byId = new LRUCache<string, ObjectRef>({
       max: maxSize,
       // Keeps the reverse index in step with every removal: eviction, clear and overwrite
-      dispose: (ref) => this.byRef.delete(refKey(ref)),
+      dispose: (ref) => this.byRef.delete(getRefKey(ref)),
     });
   }
 
@@ -29,7 +29,7 @@ export class ElementRegistry {
    * @returns The element id
    */
   register(ref: ObjectRef): string {
-    const key = refKey(ref);
+    const key = getRefKey(ref);
     const known = this.byRef.get(key);
     if (known && this.byId.has(known)) {
       this.byId.get(known); // marks it as recently used

@@ -15,7 +15,7 @@ function log(message) {
 }
 
 /** Runs the binary and checks that it answers the version request, which catches foreign architectures and glibc */
-function works(file) {
+function isWorking(file) {
   if (!existsSync(file)) {
     return false;
   }
@@ -28,7 +28,7 @@ function works(file) {
   return result.status === 0 && result.stdout.includes('"protocol"');
 }
 
-function main() {
+function runInstallHook() {
   if (process.platform !== 'linux' || process.env.APPIUM_LINUX_SKIP_HELPER_BUILD || process.env.APPIUM_LINUX_HELPER) {
     return;
   }
@@ -36,7 +36,7 @@ function main() {
   if (existsSync(path.join(root, '.git')) && !process.env.APPIUM_LINUX_FORCE_HELPER_BUILD) {
     return;
   }
-  if (works(prebuilt) || works(compiled)) {
+  if (isWorking(prebuilt) || isWorking(compiled)) {
     return;
   }
   const hasPrebuilt = existsSync(prebuilt);
@@ -57,9 +57,9 @@ function main() {
       stdio: 'inherit',
     },
   );
-  if (build.status !== 0 || !works(compiled)) {
+  if (build.status !== 0 || !isWorking(compiled)) {
     log('building the native helper failed; it will not be available. See the output above.');
   }
 }
 
-main();
+runInstallHook();

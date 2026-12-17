@@ -2,17 +2,17 @@ import assert from 'node:assert/strict';
 import {describe, it} from 'node:test';
 
 import {LinuxDriver} from '../../lib/driver.js';
-import {FakeTransport, ROLE, ref} from '../helpers/fake-transport.js';
+import {FakeTransport, ROLE, createRef} from '../helpers/fake-transport.js';
 
-function driverFor(fake: FakeTransport): LinuxDriver {
+function createDriver(fake: FakeTransport): LinuxDriver {
   const driver = new LinuxDriver({} as any);
   driver.atspi = {a11y: fake, session: fake, close() {}};
-  driver.appRef = ref('/root');
+  driver.appRef = createRef('/root');
   driver.opts = {} as any;
   return driver;
 }
 
-const app = () =>
+const createApp = () =>
   new FakeTransport([
     {path: '/root', role: ROLE.application, children: ['/field', '/label', '/button']},
     {path: '/field', role: ROLE.text, text: 'ab', interfaces: ['Text', 'EditableText']},
@@ -22,9 +22,9 @@ const app = () =>
 
 describe('element commands', () => {
   it('appends typed text to the existing content and clears it', async () => {
-    const fake = app();
-    const driver = driverFor(fake);
-    const id = driver.elements.register(ref('/field'));
+    const fake = createApp();
+    const driver = createDriver(fake);
+    const id = driver.elements.register(createRef('/field'));
     await driver.setValue('cd', id);
     assert.equal(await driver.getText(id), 'abcd');
     await driver.clear(id);
@@ -32,26 +32,32 @@ describe('element commands', () => {
   });
 
   it('reports an element without text support as unsupported', async () => {
-    const driver = driverFor(app());
+    const driver = createDriver(createApp());
     await assert.rejects(
-      async () => await driver.setValue('x', driver.elements.register(ref('/label'))),
+      async () => await driver.setValue('x', driver.elements.register(createRef('/label'))),
       /refuses AT-SPI text updates/,
     );
   });
 
   it('reports a vanished element as stale instead of unsupported', async () => {
-    const driver = driverFor(app());
+    const driver = createDriver(createApp());
     await assert.rejects(
-      async () => await driver.setValue('x', driver.elements.register(ref('/gone'))),
+      async () => await driver.setValue('x', driver.elements.register(createRef('/gone'))),
       /no longer exists/,
     );
-    await assert.rejects(async () => await driver.clear(driver.elements.register(ref('/gone'))), /no longer exists/);
+    await assert.rejects(
+      async () => await driver.clear(driver.elements.register(createRef('/gone'))),
+      /no longer exists/,
+    );
   });
 
   it('clicks through the action, and reports an element without actions as unsupported', async () => {
-    const driver = driverFor(app());
-    await driver.click(driver.elements.register(ref('/button')));
-    await assert.rejects(async () => await driver.click(driver.elements.register(ref('/label'))), /no AT-SPI action/);
+    const driver = createDriver(createApp());
+    await driver.click(driver.elements.register(createRef('/button')));
+    await assert.rejects(
+      async () => await driver.click(driver.elements.register(createRef('/label'))),
+      /no AT-SPI action/,
+    );
   });
 });
 

@@ -20,3 +20,8 @@
 - Other components import `lib/atspi` and `lib/utils` through their `index.ts` barrel only; files inside a
   component import their siblings directly, never the barrel (that would create a cycle).
 - Preview the diagrams with `npx likec4 start architecture`.
+
+## Code style
+
+- Function and method names start with a verb (`getRefKey`, `buildXPath`, `isGoneError`), also in tests and helpers.
+  Names that Appium dictates (`elementDisplayed`, `findElOrEls`) are the exception.

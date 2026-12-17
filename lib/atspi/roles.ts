@@ -138,6 +138,6 @@ export const ROLE_NAMES: Readonly<Record<number, string>> = {
 export const ROLE_UNKNOWN = 'unknown';
 
 /** Role name for the given id; ids newer than this table (new libatspi releases) get a stable `role-<id>` name. */
-export function roleName(id: number): string {
+export function getRoleName(id: number): string {
   return ROLE_NAMES[id] ?? `role-${id}`;
 }

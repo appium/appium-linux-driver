@@ -19,9 +19,9 @@ export interface FakeNode {
 }
 
 export const BUS = ':1.42';
-export const ref = (path: string): ObjectRef => ({bus: BUS, path});
+export const createRef = (path: string): ObjectRef => ({bus: BUS, path});
 
-const variant = (type: string, value: unknown) => [[{type, child: []}], [value]];
+const createVariant = (type: string, value: unknown) => [[{type, child: []}], [value]];
 
 /** An in-memory AT-SPI application, answering the calls that `walkTree` and the element operations make */
 export class FakeTransport implements AtspiTransport {
@@ -80,7 +80,7 @@ export class FakeTransport implements AtspiTransport {
         return (
           this.getAllShape === 'object'
             ? props
-            : Object.entries(props).map(([k, v]) => [k, variant(typeof v === 'number' ? 'i' : 's', v)])
+            : Object.entries(props).map(([k, v]) => [k, createVariant(typeof v === 'number' ? 'i' : 's', v)])
         ) as T;
       }
       case 'org.a11y.atspi.Action.GetActions':
@@ -119,7 +119,7 @@ export const ROLE = {application: 75, frame: 23, panel: 39, pushButton: 43, labe
 export const STATE = {enabled: 8, focused: 12, sensitive: 24, showing: 25, visible: 30, selected: 23} as const;
 
 /** A small calculator-like app: frame > panel > [7, +] buttons and a display label */
-export function calculatorApp(): FakeNode[] {
+export function createCalculatorApp(): FakeNode[] {
   const shown = [STATE.enabled, STATE.sensitive, STATE.showing, STATE.visible];
   return [
     {path: '/root', role: ROLE.application, name: 'calc', children: ['/frame']},

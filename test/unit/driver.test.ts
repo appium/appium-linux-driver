@@ -4,7 +4,7 @@ import {describe, it} from 'node:test';
 import {LinuxDriver} from '../../lib/driver.js';
 import {ElementRegistry} from '../../lib/element-registry.js';
 import {executeMethodMap} from '../../lib/execute-method-map.js';
-import {ref} from '../helpers/fake-transport.js';
+import {createRef} from '../helpers/fake-transport.js';
 
 describe('LinuxDriver', () => {
   it('should exist', () => {
@@ -61,35 +61,35 @@ describe('LinuxDriver', () => {
 describe('ElementRegistry', () => {
   it('hands out one id per accessible object', () => {
     const registry = new ElementRegistry();
-    const a = registry.register(ref('/a'));
-    assert.equal(registry.register(ref('/a')), a);
-    assert.notEqual(registry.register(ref('/b')), a);
-    assert.deepEqual(registry.resolve(a), ref('/a'));
+    const a = registry.register(createRef('/a'));
+    assert.equal(registry.register(createRef('/a')), a);
+    assert.notEqual(registry.register(createRef('/b')), a);
+    assert.deepEqual(registry.resolve(a), createRef('/a'));
   });
 
   it('evicts the least recently used element once the limit is reached', () => {
     const registry = new ElementRegistry(2);
-    const a = registry.register(ref('/a'));
-    const b = registry.register(ref('/b'));
+    const a = registry.register(createRef('/a'));
+    const b = registry.register(createRef('/b'));
     registry.resolve(a); // /b is now the least recently used
-    registry.register(ref('/c'));
-    assert.deepEqual(registry.resolve(a), ref('/a'));
+    registry.register(createRef('/c'));
+    assert.deepEqual(registry.resolve(a), createRef('/a'));
     assert.throws(() => registry.resolve(b), /Unknown or expired element id/);
   });
 
   it('gives an evicted object a fresh id and does not leak the reverse index', () => {
     const registry = new ElementRegistry(1);
-    const a = registry.register(ref('/a'));
-    registry.register(ref('/b'));
-    const again = registry.register(ref('/a'));
+    const a = registry.register(createRef('/a'));
+    registry.register(createRef('/b'));
+    const again = registry.register(createRef('/a'));
     assert.notEqual(again, a);
-    assert.deepEqual(registry.resolve(again), ref('/a'));
+    assert.deepEqual(registry.resolve(again), createRef('/a'));
     assert.equal((registry as unknown as {byRef: Map<string, string>}).byRef.size, 1);
   });
 
   it('rejects unknown ids and forgets everything on clear', () => {
     const registry = new ElementRegistry();
-    const id = registry.register(ref('/a'));
+    const id = registry.register(createRef('/a'));
     registry.clear();
     assert.throws(() => registry.resolve(id), /Unknown or expired element id/);
   });

@@ -11,7 +11,7 @@ import {
   readNode,
   setTextContents,
   isEnabled,
-  roleToTag,
+  getRoleTag,
 } from '../atspi/index.js';
 import type {Rect, ObjectRef, NodeInfo} from '../atspi/index.js';
 import type {LinuxDriver} from '../driver.js';
@@ -42,7 +42,7 @@ const BOOLEAN_ATTRIBUTES = ['showing', 'visible', 'focused', 'selected', 'checke
 export async function click(this: LinuxDriver, elementId: string): Promise<void> {
   const {atspi} = this.requireApp();
   const ref = this.elements.resolve(elementId);
-  const done = await guarded(async () => await clickViaAction(atspi.a11y, ref));
+  const done = await runGuarded(async () => await clickViaAction(atspi.a11y, ref));
   const settleMs = (this.opts.clickSettleDelay as number | undefined) ?? 0;
   if (done !== null && settleMs > 0) {
     await new Promise((resolve) => setTimeout(resolve, settleMs));
@@ -64,7 +64,7 @@ export async function click(this: LinuxDriver, elementId: string): Promise<void>
 export async function setValue(this: LinuxDriver, text: string, elementId: string): Promise<void> {
   const {atspi} = this.requireApp();
   const ref = this.elements.resolve(elementId);
-  const current = await guarded(async () => await getAtspiText(atspi.a11y, ref).catch(rethrowIfGone(() => '')));
+  const current = await runGuarded(async () => await getAtspiText(atspi.a11y, ref).catch(rethrowIfGone(() => '')));
   await replaceText(this, elementId, current + text);
 }
 
@@ -86,7 +86,7 @@ export async function getText(this: LinuxDriver, elementId: string): Promise<str
   const {atspi} = this.requireApp();
   const {ref, info} = await load(this, elementId);
   if (info.interfaces.includes('Text')) {
-    return await guarded(async () => await getAtspiText(atspi.a11y, ref));
+    return await runGuarded(async () => await getAtspiText(atspi.a11y, ref));
   }
   return info.name;
 }
@@ -96,7 +96,7 @@ export async function getText(this: LinuxDriver, elementId: string): Promise<str
  * @returns Its tag name: the role name as used in the page source
  */
 export async function getName(this: LinuxDriver, elementId: string): Promise<string> {
-  return roleToTag((await load(this, elementId)).info.roleName);
+  return getRoleTag((await load(this, elementId)).info.roleName);
 }
 
 /**
@@ -124,10 +124,12 @@ export async function getAttribute(this: LinuxDriver, name: string, elementId: s
     case 'interfaces':
       return info.interfaces.join(' ');
     case 'text':
-      return info.interfaces.includes('Text') ? await guarded(async () => await getAtspiText(atspi.a11y, ref)) : null;
+      return info.interfaces.includes('Text')
+        ? await runGuarded(async () => await getAtspiText(atspi.a11y, ref))
+        : null;
     case 'value':
       return info.interfaces.includes('Value')
-        ? String(await guarded(async () => await getCurrentValue(atspi.a11y, ref)))
+        ? String(await runGuarded(async () => await getCurrentValue(atspi.a11y, ref)))
         : null;
     case 'enabled':
       return String(isEnabled(info.states));
@@ -145,7 +147,7 @@ export async function getAttribute(this: LinuxDriver, name: string, elementId: s
 export async function getElementRect(this: LinuxDriver, elementId: string): Promise<Rect> {
   const {atspi} = this.requireApp();
   const ref = this.elements.resolve(elementId);
-  return await guarded(async () => await getExtents(atspi.a11y, ref, CoordType.Window));
+  return await runGuarded(async () => await getExtents(atspi.a11y, ref, CoordType.Window));
 }
 
 /**
@@ -178,7 +180,7 @@ export async function elementSelected(this: LinuxDriver, elementId: string): Pro
 async function replaceText(driver: LinuxDriver, elementId: string, text: string): Promise<void> {
   const {atspi} = driver.requireApp();
   const ref = driver.elements.resolve(elementId);
-  const ok = await guarded(async () => {
+  const ok = await runGuarded(async () => {
     await grabFocus(atspi.a11y, ref).catch(rethrowIfGone(() => false));
     return await setTextContents(atspi.a11y, ref, text).catch(rethrowIfGone(() => false));
   });
@@ -190,7 +192,7 @@ async function replaceText(driver: LinuxDriver, elementId: string, text: string)
   }
 }
 
-/** For `.catch()`: lets "the object is gone" through, so `guarded` can report it, and uses the fallback otherwise */
+/** For `.catch()`: lets "the object is gone" through, so `runGuarded` can report it, and uses the fallback otherwise */
 function rethrowIfGone<T>(fallback: () => T): (e: unknown) => T {
   return (e) => {
     if (isGoneError(e)) {
@@ -201,7 +203,7 @@ function rethrowIfGone<T>(fallback: () => T): (e: unknown) => T {
 }
 
 /** Runs the operation, turning "the object is gone" D-Bus failures into the W3C stale element error */
-async function guarded<T>(op: () => Promise<T>): Promise<T> {
+async function runGuarded<T>(op: () => Promise<T>): Promise<T> {
   try {
     return await op();
   } catch (e) {
@@ -215,5 +217,5 @@ async function guarded<T>(op: () => Promise<T>): Promise<T> {
 async function load(driver: LinuxDriver, elementId: string): Promise<{ref: ObjectRef; info: NodeInfo}> {
   const {atspi} = driver.requireApp();
   const ref = driver.elements.resolve(elementId);
-  return await guarded(async () => ({ref, info: await readNode(atspi.a11y, ref)}));
+  return await runGuarded(async () => ({ref, info: await readNode(atspi.a11y, ref)}));
 }

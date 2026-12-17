@@ -24,7 +24,7 @@ export const REGISTRY_ROOT: ObjectRef = {
 };
 
 /** Stable string key of an accessible object */
-export const refKey = (ref: ObjectRef): string => `${ref.bus}${ref.path}`;
+export const getRefKey = (ref: ObjectRef): string => `${ref.bus}${ref.path}`;
 /** Whether the reference points to no object */
 export const isNullRef = (ref: ObjectRef): boolean => !ref.bus || ref.path === NULL_PATH;
 
@@ -68,7 +68,7 @@ export interface AtspiConnection {
 }
 
 /** The session bus address: the environment, else the standard per-user socket that systemd creates */
-async function sessionBusAddress(): Promise<string | null> {
+async function resolveSessionBusAddress(): Promise<string | null> {
   if (process.env.DBUS_SESSION_BUS_ADDRESS) {
     return process.env.DBUS_SESSION_BUS_ADDRESS;
   }
@@ -83,7 +83,7 @@ async function sessionBusAddress(): Promise<string | null> {
  * @throws {Error} If there is no session bus or at-spi2-core is not running
  */
 export async function connectAtspi(timeoutMs?: number): Promise<AtspiConnection> {
-  const busAddress = await sessionBusAddress();
+  const busAddress = await resolveSessionBusAddress();
   if (!busAddress) {
     throw new Error(
       'DBUS_SESSION_BUS_ADDRESS is not set and there is no $XDG_RUNTIME_DIR/bus. Start Appium inside the desktop ' +
