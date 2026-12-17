@@ -31,7 +31,7 @@ model {
     }
     utils = component 'utils' {
       description 'Dependency-free helpers (/proc process tree, module root)'
-      metadata { paths 'lib/utils.ts' }
+      metadata { paths 'lib/utils/**' }
     }
   }
 

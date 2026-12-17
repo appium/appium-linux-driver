@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {afterEach, beforeEach, describe, it} from 'node:test';
 
-import {getModuleRoot} from '../../lib/utils.js';
+import {getModuleRoot} from '../../lib/utils/index.js';
 
 const SCRIPT = path.join(getModuleRoot(), 'scripts', 'install.mjs');
 const PLATFORM = `${process.platform}-${process.arch}`;

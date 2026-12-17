@@ -6,7 +6,7 @@ import readline from 'node:readline';
 
 import type {AppiumLogger} from '@appium/types';
 
-import {getModuleRoot} from '../utils.js';
+import {getModuleRoot} from '../utils/index.js';
 import type {HelperInfo, HelperRequest, HelperResponse} from './protocol.js';
 
 /** File name of the helper executable */

@@ -3,7 +3,7 @@ import type {ChildProcess} from 'node:child_process';
 
 import {waitForCondition} from 'asyncbox';
 
-import {isSameOrDescendant} from '../utils.js';
+import {isSameOrDescendant} from '../utils/index.js';
 import {ATSPI, REGISTRY_ROOT, getBusPid, isNullRef, unwrapVariant} from './transport.js';
 import type {AtspiTransport, ObjectRef} from './transport.js';
 import {countNodes, walkTree} from './walker.js';

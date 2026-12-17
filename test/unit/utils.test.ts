@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {describe, it} from 'node:test';
 
-import {getModuleRoot, isSameOrDescendant} from '../../lib/utils.js';
+import {getModuleRoot, isSameOrDescendant} from '../../lib/utils/index.js';
 
 describe('utils', () => {
   it('finds the module root', () => {
