@@ -1,0 +1,22 @@
+# Test environment: headless GNOME (Mutter) + AT-SPI + GTK4/Qt demo apps + Node.js + Rust.
+# Runs the same on Apple Silicon (arm64) and CI (amd64).  See docs/guides/headless-sessions.md
+FROM ubuntu:26.04
+ENV DEBIAN_FRONTEND=noninteractive
+ARG NODE_VERSION=24.15.0
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      ca-certificates curl xz-utils git build-essential pkg-config rustc cargo \
+      mutter gnome-calculator at-spi2-core dbus dbus-user-session \
+      libgl1-mesa-dri libglx-mesa0 libegl-mesa0 fonts-dejavu-core adwaita-icon-theme gsettings-desktop-schemas \
+      procps psmisc \
+    && rm -rf /var/lib/apt/lists/*
+
+# Node.js from nodejs.org: the distro package lags behind the versions that Appium requires
+RUN arch="$(dpkg --print-architecture | sed 's/amd64/x64/')" \
+    && curl -fsSL "https://nodejs.org/dist/v${NODE_VERSION}/node-v${NODE_VERSION}-linux-${arch}.tar.xz" \
+       | tar -xJ -C /usr/local --strip-components=1
+
+# The npm cache is a named volume in docker/run-in-docker.sh; creating the directory here makes the volume writable
+RUN useradd -m -s /bin/bash tester && mkdir -p /home/tester/.npm && chown tester:tester /home/tester/.npm
+USER tester
+WORKDIR /home/tester

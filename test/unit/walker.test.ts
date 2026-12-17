@@ -1,0 +1,73 @@
+import assert from 'node:assert/strict';
+import {describe, it} from 'node:test';
+
+import {countNodes, walkTree} from '../../lib/atspi/walker.js';
+import {FakeTransport, calculatorApp, ref} from '../helpers/fake-transport.js';
+
+describe('walkTree', () => {
+  it('reads the whole tree with names, ids, states and interfaces', async () => {
+    const tree = await walkTree(new FakeTransport(calculatorApp()), ref('/root'));
+    assert.equal(countNodes(tree), 6);
+    assert.equal(tree.roleName, 'application');
+    const button = tree.children[0].children[0].children[0];
+    assert.equal(button.name, '7');
+    assert.equal(button.accessibleId, 'calc_7_button');
+    assert.equal(button.roleName, 'button');
+    assert.deepEqual(button.interfaces, ['Action']);
+    assert.ok(button.states.includes('showing'));
+  });
+
+  it('also reads GetAll replies in the array-of-variants form', async () => {
+    const tree = await walkTree(new FakeTransport(calculatorApp(), 'pairs'), ref('/root'));
+    const button = tree.children[0].children[0].children[0];
+    assert.equal(button.name, '7');
+    assert.equal(button.accessibleId, 'calc_7_button');
+  });
+
+  it('respects maxDepth', async () => {
+    const tree = await walkTree(new FakeTransport(calculatorApp()), ref('/root'), {maxDepth: 1});
+    assert.equal(countNodes(tree), 2);
+  });
+
+  it('reads a single node with maxDepth 0', async () => {
+    const t = new FakeTransport(calculatorApp());
+    const node = await walkTree(t, ref('/b7'), {maxDepth: 0});
+    assert.equal(node.children.length, 0);
+    assert.ok(!t.calls.includes('org.a11y.atspi.Accessible.GetChildren'));
+  });
+
+  it('stops at maxNodes', async () => {
+    const tree = await walkTree(new FakeTransport(calculatorApp()), ref('/root'), {maxNodes: 3});
+    assert.ok(countNodes(tree) <= 3);
+  });
+
+  it('survives cycles', async () => {
+    const nodes = calculatorApp();
+    nodes.find((n) => n.path === '/panel')!.children!.push('/root');
+    const tree = await walkTree(new FakeTransport(nodes), ref('/root'));
+    assert.equal(countNodes(tree), 6);
+  });
+
+  it('ignores null references', async () => {
+    const nodes = calculatorApp();
+    nodes.find((n) => n.path === '/panel')!.children!.push('/org/a11y/atspi/null');
+    const tree = await walkTree(new FakeTransport(nodes), ref('/root'));
+    assert.equal(countNodes(tree), 6);
+  });
+
+  it('skips a node that vanishes mid-walk and reports it', async () => {
+    const nodes = calculatorApp();
+    nodes.find((n) => n.path === '/bplus')!.fail = 'org.freedesktop.DBus.Error.UnknownObject';
+    const warnings: string[] = [];
+    const tree = await walkTree(new FakeTransport(nodes), ref('/root'), {onWarning: (m) => warnings.push(m)});
+    assert.equal(countNodes(tree), 5);
+    assert.equal(warnings.length, 1);
+    assert.match(warnings[0], /bplus/);
+  });
+
+  it('fails when the root itself cannot be read', async () => {
+    const nodes = calculatorApp();
+    nodes.find((n) => n.path === '/root')!.fail = 'gone';
+    await assert.rejects(walkTree(new FakeTransport(nodes), ref('/root')), /gone/);
+  });
+});

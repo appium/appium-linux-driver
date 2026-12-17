@@ -1,0 +1,105 @@
+import type {AtspiTransport, ObjectRef} from '../../lib/atspi/transport.js';
+
+export interface FakeNode {
+  path: string;
+  role?: number;
+  name?: string;
+  description?: string;
+  id?: string;
+  /** State bit indexes that are set */
+  stateBits?: number[];
+  interfaces?: string[];
+  children?: string[];
+  /** Makes every call to this node fail with the given message */
+  fail?: string;
+}
+
+export const BUS = ':1.42';
+export const ref = (path: string): ObjectRef => ({bus: BUS, path});
+
+const variant = (type: string, value: unknown) => [[{type, child: []}], [value]];
+
+/** An in-memory AT-SPI application, answering the calls that `walkTree` and the element operations make */
+export class FakeTransport implements AtspiTransport {
+  readonly calls: string[] = [];
+  private readonly nodes = new Map<string, FakeNode>();
+
+  /** `object` is what dbus-native 0.16 returns for a{sv}; `pairs` is the array-of-variants form of older versions */
+  constructor(
+    nodes: FakeNode[],
+    private readonly getAllShape: 'object' | 'pairs' = 'object',
+  ) {
+    for (const n of nodes) {
+      this.nodes.set(n.path, n);
+    }
+  }
+
+  async call<T>(
+    dest: string,
+    path: string,
+    iface: string,
+    member: string,
+    _sig?: string,
+    body?: unknown[],
+  ): Promise<T> {
+    this.calls.push(`${iface}.${member}`);
+    const node = this.nodes.get(path);
+    if (!node) {
+      throw new Error(`org.freedesktop.DBus.Error.UnknownObject: ${path}`);
+    }
+    if (node.fail) {
+      throw new Error(node.fail);
+    }
+    switch (`${iface}.${member}`) {
+      case 'org.a11y.atspi.Accessible.GetRole':
+        return (node.role ?? 0) as T;
+      case 'org.a11y.atspi.Accessible.GetState': {
+        const words = [0, 0];
+        for (const bit of node.stateBits ?? []) {
+          words[bit >> 5] |= 1 << (bit & 31);
+        }
+        return words as T;
+      }
+      case 'org.a11y.atspi.Accessible.GetInterfaces':
+        return (node.interfaces ?? ['org.a11y.atspi.Accessible']).map((i) =>
+          i.includes('.') ? i : `org.a11y.atspi.${i}`,
+        ) as T;
+      case 'org.a11y.atspi.Accessible.GetChildren':
+        return (node.children ?? []).map((c) => [dest, c]) as T;
+      case 'org.freedesktop.DBus.Properties.GetAll': {
+        const props = {
+          Name: node.name ?? '',
+          Description: node.description ?? '',
+          AccessibleId: node.id ?? '',
+          ChildCount: node.children?.length ?? 0,
+        };
+        return (
+          this.getAllShape === 'object'
+            ? props
+            : Object.entries(props).map(([k, v]) => [k, variant(typeof v === 'number' ? 'i' : 's', v)])
+        ) as T;
+      }
+      default:
+        throw new Error(`FakeTransport: unsupported call ${iface}.${member} (${JSON.stringify(body)})`);
+    }
+  }
+
+  close(): void {}
+}
+
+// Role ids and state bits used by the tests (see lib/atspi/roles.ts and states.ts)
+export const ROLE = {application: 75, frame: 23, panel: 39, pushButton: 43, label: 29, text: 61} as const;
+export const STATE = {enabled: 8, focused: 12, sensitive: 24, showing: 25, visible: 30, selected: 23} as const;
+
+/** A small calculator-like app: frame > panel > [7, +] buttons and a display label */
+export function calculatorApp(): FakeNode[] {
+  const shown = [STATE.enabled, STATE.sensitive, STATE.showing, STATE.visible];
+  return [
+    {path: '/root', role: ROLE.application, name: 'calc', children: ['/frame']},
+    {path: '/frame', role: ROLE.frame, name: 'Calculator', id: 'MathWindow', stateBits: shown, children: ['/panel']},
+    {path: '/panel', role: ROLE.panel, stateBits: shown, children: ['/b7', '/bplus', '/display']},
+    {path: '/b7', role: ROLE.pushButton, name: '7', id: 'calc_7_button', stateBits: shown, interfaces: ['Action']},
+    {path: '/bplus', role: ROLE.pushButton, name: '+', id: 'calc_add_button', stateBits: [STATE.enabled]},
+    {path: '/display', role: ROLE.label, name: '42', description: 'result', stateBits: shown, interfaces: ['Text']},
+  ];
+}

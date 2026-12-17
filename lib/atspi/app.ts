@@ -1,0 +1,139 @@
+import {spawn} from 'node:child_process';
+import type {ChildProcess} from 'node:child_process';
+
+import {waitForCondition} from 'asyncbox';
+
+import {isSameOrDescendant} from '../utils.js';
+import {ATSPI, REGISTRY_ROOT, getBusPid, isNullRef, unwrapVariant} from './transport.js';
+import type {AtspiTransport, ObjectRef} from './transport.js';
+import {countNodes, walkTree} from './walker.js';
+
+export interface AppInfo {
+  ref: ObjectRef;
+  name: string;
+  pid: number | null;
+}
+
+/**
+ * Environment that makes toolkits expose their accessibility tree. Chromium/Electron additionally need
+ * `--force-renderer-accessibility` on their command line, which only the caller can add.
+ */
+export const ACCESSIBILITY_ENV: Readonly<Record<string, string>> = {
+  GTK_A11Y: 'atspi',
+  QT_ACCESSIBILITY: '1',
+  QT_LINUX_ACCESSIBILITY_ALWAYS_ON: '1',
+  ACCESSIBILITY_ENABLED: '1',
+};
+
+export interface LaunchOptions {
+  command: string;
+  args?: readonly string[];
+  env?: Readonly<Record<string, string>>;
+}
+
+export function launchApp({command, args = [], env = {}}: LaunchOptions): ChildProcess {
+  return spawn(command, [...args], {
+    env: {...process.env, ...ACCESSIBILITY_ENV, ...env},
+    stdio: 'ignore',
+    detached: false,
+  });
+}
+
+/** Terminates a launched app, escalating to SIGKILL if it ignores SIGTERM */
+export async function terminateApp(proc: ChildProcess, graceMs = 3000): Promise<void> {
+  if (proc.exitCode !== null || proc.signalCode !== null) {
+    return;
+  }
+  const exited = new Promise<void>((resolve) => proc.once('exit', () => resolve()));
+  proc.kill('SIGTERM');
+  const timer = setTimeout(() => proc.kill('SIGKILL'), graceMs);
+  try {
+    await exited;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** Applications that are registered with the AT-SPI registry */
+export async function listApplications(a11y: AtspiTransport): Promise<AppInfo[]> {
+  const children = await a11y.call<string[][]>(
+    REGISTRY_ROOT.bus,
+    REGISTRY_ROOT.path,
+    `${ATSPI}.Accessible`,
+    'GetChildren',
+  );
+  const apps = await Promise.all(
+    children
+      .map(([bus, path]): ObjectRef => ({bus, path}))
+      .filter((ref) => !isNullRef(ref))
+      .map(async (ref): Promise<AppInfo | null> => {
+        try {
+          const [name, pid] = await Promise.all([
+            a11y
+              .call<unknown>(ref.bus, ref.path, 'org.freedesktop.DBus.Properties', 'Get', 'ss', [
+                `${ATSPI}.Accessible`,
+                'Name',
+              ])
+              .then((v) => String(unwrapVariant(v) ?? '')),
+            getBusPid(a11y, ref.bus).catch(() => null),
+          ]);
+          return {ref, name, pid};
+        } catch {
+          return null; // the app disappeared while being listed
+        }
+      }),
+  );
+  return apps.filter((a): a is AppInfo => a !== null);
+}
+
+/** Waits until an application owned by `pid` (or one of its child processes) shows up on the AT-SPI bus */
+export async function waitForApplication(a11y: AtspiTransport, pid: number, timeoutMs: number): Promise<AppInfo> {
+  let found: AppInfo | undefined;
+  try {
+    await waitForCondition(
+      async () => {
+        for (const app of await listApplications(a11y)) {
+          if (app.pid !== null && (await isSameOrDescendant(app.pid, pid))) {
+            found = app;
+            return true;
+          }
+        }
+        return false;
+      },
+      {waitMs: timeoutMs, intervalMs: 300},
+    );
+  } catch {
+    throw new Error(
+      `The application with process id ${pid} did not appear on the AT-SPI bus within ${timeoutMs}ms. ` +
+        `It might have crashed, or it does not expose accessibility (Qt needs QT_ACCESSIBILITY=1, ` +
+        `Electron needs --force-renderer-accessibility).`,
+    );
+  }
+  return found as AppInfo;
+}
+
+/**
+ * Freshly launched apps publish their tree in stages, so a first read can be nearly empty.
+ * Waits until the node count stops changing; returns the final count.
+ */
+export async function waitForStableTree(
+  a11y: AtspiTransport,
+  ref: ObjectRef,
+  timeoutMs: number,
+  intervalMs = 400,
+): Promise<number> {
+  const deadline = Date.now() + timeoutMs;
+  let previous = -1;
+  let stableRounds = 0;
+  let count = 0;
+  while (Date.now() < deadline) {
+    count = countNodes(await walkTree(a11y, ref));
+    stableRounds = count === previous && count > 1 ? stableRounds + 1 : 0;
+    if (stableRounds >= 2) {
+      break;
+    }
+    previous = count;
+    await new Promise((resolve) => setTimeout(resolve, intervalMs));
+  }
+  return count;
+}

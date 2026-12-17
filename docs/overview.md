@@ -1,0 +1,48 @@
+---
+hide:
+  - navigation
+
+title: Overview
+---
+
+The Linux driver is an Appium driver for black-box automated testing of Linux desktop applications.
+
+## How It Works
+
+The driver connects to the **AT-SPI2 accessibility bus** of the user session, launches (or attaches to) the
+application and exposes its accessibility tree as an XML document. Locators are evaluated against that
+document, and elements are driven through AT-SPI actions. Because it relies on accessibility only, the same
+driver works for any toolkit that implements AT-SPI, on any compositor.
+
+| Toolkit | Accessibility | Notes |
+|--|--|--|
+| GTK 3 / GTK 4 | :white_check_mark: | GTK 4 ids come from the widget's buildable id, e.g. `calc_7_button` |
+| Qt 5 / Qt 6 | :white_check_mark: | Needs `QT_ACCESSIBILITY=1`; set by the driver for launched apps |
+| Electron / Chromium | :white_check_mark: | Needs `--force-renderer-accessibility` in `appium:arguments` |
+| Flutter, SDL, emulators | :grey_question: | Not verified |
+
+## Display Servers and Desktops
+
+The accessibility tree does not depend on the display server, so lookups work on X11 and Wayland, and on
+GNOME and KDE. Input and capture do depend on the compositor. They are implemented by the native helper
+and are planned for Mutter (GNOME) first and KWin (KDE) second.
+
+## Status
+
+| Capability | State |
+|--|--|
+| Session start: launch or attach, wait for the app | :white_check_mark: |
+| Element lookup (`xpath`, `id`, `accessibility id`, `name`, `class name`), page source | :white_check_mark: |
+| Element text, attributes, state, window-relative rect | :white_check_mark: |
+| Click through AT-SPI actions | :white_check_mark: |
+| Pointer and keyboard input, W3C actions, typing into text fields | :construction: needs the native helper |
+| Screenshots, screen recording | :construction: needs the native helper |
+| Web view contexts (Electron through Chromedriver) | :construction: planned |
+| Attaching to a live, logged-in session through portals | :construction: planned |
+
+## Limitations
+
+- **No global coordinates on Wayland.** AT-SPI reports window-relative coordinates, so element rects are
+  window-relative.
+- **One application per session.** Pass `appium:appPath` to launch it, or `appium:processId` to attach.
+- **Applications must expose accessibility.** An element that has no accessible object cannot be found.

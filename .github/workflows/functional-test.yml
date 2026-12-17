@@ -1,0 +1,30 @@
+name: Functional Tests
+
+on:
+  pull_request:
+    branches:
+    - main
+    paths-ignore:
+    - 'docs/**'
+    - '*.md'
+    - 'mkdocs.yml'
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+env:
+  CI: true
+
+jobs:
+  gnome:
+    name: e2e (headless GNOME)
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v7
+    # The test image holds Mutter, GNOME Calculator, Node.js and Rust; the sources are copied in
+    - name: Run the functional tests in the test image
+      run: >-
+        docker/run-in-docker.sh
+        'npm install --no-package-lock
+        && dbus-run-session -- scripts/ci/headless-gnome.sh scripts/ci/run-e2e.sh'
