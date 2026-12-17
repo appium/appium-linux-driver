@@ -1,7 +1,7 @@
-import {existsSync} from 'node:fs';
 import fs from 'node:fs/promises';
-import path from 'node:path';
 import {fileURLToPath} from 'node:url';
+
+import {node, util} from 'appium/support.js';
 
 /** Parent process id of a process, read from /proc; null if it cannot be determined */
 export async function getParentPid(pid: number): Promise<number | null> {
@@ -28,15 +28,19 @@ export async function isSameOrDescendant(pid: number, ancestor: number): Promise
   return false;
 }
 
-/** Root directory of this package: the closest ancestor of this module that holds a package.json */
-export function getModuleRoot(): string {
-  let dir = path.dirname(fileURLToPath(import.meta.url));
-  while (!existsSync(path.join(dir, 'package.json'))) {
-    const parent = path.dirname(dir);
-    if (parent === dir) {
-      throw new Error('Cannot determine the module root');
-    }
-    dir = parent;
+const MODULE_NAME = 'appium-linux-driver';
+
+/**
+ * Root directory of this package, found by its name so that a nested package.json does not confuse it.
+ * The lookup runs once per process.
+ *
+ * @returns The full path to the module root
+ * @throws {Error} If the root folder cannot be determined
+ */
+export const getModuleRoot = util.memoize(function getModuleRoot(): string {
+  const root = node.getModuleRootSync(MODULE_NAME, fileURLToPath(import.meta.url));
+  if (!root) {
+    throw new Error(`Cannot find the root folder of the ${MODULE_NAME} Node.js module`);
   }
-  return dir;
-}
+  return root;
+});
