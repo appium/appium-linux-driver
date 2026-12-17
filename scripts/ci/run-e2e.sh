@@ -7,7 +7,9 @@ cd "$(dirname "$0")/../.."
 export APPIUM_HOME="$(mktemp -d)"
 export APPIUM_TEST_SERVER_HOST=127.0.0.1 APPIUM_TEST_SERVER_PORT="${APPIUM_TEST_SERVER_PORT:-4723}"
 
-cargo build --manifest-path native/Cargo.toml
+cargo build --locked --manifest-path native/Cargo.toml
+# A cached build directory is outside the checkout, where the driver does not look for the helper
+[ -z "${CARGO_TARGET_DIR:-}" ] || export APPIUM_LINUX_HELPER="$CARGO_TARGET_DIR/debug/appium-linux-helper"
 npx appium driver install --source=local "$PWD"
 npx appium --address "$APPIUM_TEST_SERVER_HOST" --port "$APPIUM_TEST_SERVER_PORT" >/tmp/appium.log 2>&1 &
 server_pid=$!

@@ -48,6 +48,17 @@ export function resolveHelperPath(explicit?: string): string | null {
   return found ?? null;
 }
 
+/** An error that the helper answered a request with; `code` is one of the `ERROR_*` codes of the protocol */
+export class HelperRequestError extends Error {
+  constructor(
+    message: string,
+    readonly code: number,
+  ) {
+    super(`${message} (helper error ${code})`);
+    this.name = 'HelperRequestError';
+  }
+}
+
 interface Pending {
   resolve: (value: unknown) => void;
   reject: (reason: Error) => void;
@@ -159,7 +170,7 @@ export class HelperClient {
     this.pending.delete(msg.id);
     clearTimeout(pending.timer);
     if (msg.error) {
-      pending.reject(new Error(`${msg.error.message} (helper error ${msg.error.code})`));
+      pending.reject(new HelperRequestError(msg.error.message, msg.error.code));
     } else {
       pending.resolve(msg.result);
     }

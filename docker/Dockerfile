@@ -18,7 +18,8 @@ RUN arch="$(dpkg --print-architecture | sed 's/amd64/x64/')" \
     && curl -fsSL "https://nodejs.org/dist/v${NODE_VERSION}/node-v${NODE_VERSION}-linux-${arch}.tar.xz" \
        | tar -xJ -C /usr/local --strip-components=1
 
-# The npm cache is a named volume in docker/run-in-docker.sh; creating the directory here makes the volume writable
-RUN useradd -m -s /bin/bash tester && mkdir -p /home/tester/.npm && chown tester:tester /home/tester/.npm
+# The npm and cargo caches are named volumes in docker/run-in-docker.sh; creating the directories here makes them writable
+RUN useradd -m -s /bin/bash tester && mkdir -p /home/tester/.npm /home/tester/.cargo-cache \
+    && chown tester:tester /home/tester/.npm /home/tester/.cargo-cache
 USER tester
 WORKDIR /home/tester

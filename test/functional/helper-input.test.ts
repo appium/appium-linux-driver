@@ -5,7 +5,8 @@ import type {AppiumLogger} from '@appium/types';
 import {remote} from 'webdriverio';
 import type {Browser} from 'webdriverio';
 
-import {HelperClient, resolveHelperPath} from '../../lib/helper/client.js';
+import {HelperClient, HelperRequestError, resolveHelperPath} from '../../lib/helper/client.js';
+import {ERROR_INVALID_PARAMS, ERROR_METHOD_NOT_FOUND} from '../../lib/helper/protocol.js';
 import {HOST, PORT, TEST_APP, TEST_TIMEOUT} from '../utils.js';
 
 const CAPS = {
@@ -15,9 +16,12 @@ const CAPS = {
 };
 const LOG = {debug() {}, warn() {}} as unknown as AppiumLogger;
 const LEFT = 0;
+const KEY_LEFTSHIFT = 42;
+const KEY_8 = 9;
 
 interface InputInfo {
   backend: string;
+  layout: string | null;
   region: {x: number; y: number; width: number; height: number};
 }
 
@@ -54,6 +58,7 @@ describe('native helper - input', {timeout: TEST_TIMEOUT}, () => {
     const info = await helper.request<InputInfo>('input.info');
     assert.equal(info.backend, 'libei');
     assert.ok(info.region.width > 0 && info.region.height > 0);
+    assert.equal(info.layout, 'us');
   });
 
   it('should type text into the focused window', async () => {
@@ -73,6 +78,35 @@ describe('native helper - input', {timeout: TEST_TIMEOUT}, () => {
     await helper.request('input.button', {button: LEFT, down: true});
     await helper.request('input.button', {button: LEFT, down: false});
     await expectExpression('9');
+  });
+
+  it('should keep a key held between two requests', async () => {
+    await helper.request('input.type', {text: '7'});
+    await helper.request('input.key', {code: KEY_LEFTSHIFT, down: true});
+    await helper.request('input.key', {code: KEY_8, down: true});
+    await helper.request('input.key', {code: KEY_8, down: false});
+    await helper.request('input.key', {code: KEY_LEFTSHIFT, down: false});
+    // Shift+8 is the multiplication sign; a plain 8 would make the expression 78
+    await driver!.waitUntil(async () => /^7\D$/.test(await expression()), {
+      timeout: 5000,
+      interval: 50,
+      timeoutMsg: 'Shift was not held while 8 was typed',
+    });
+  });
+
+  it('should reject a pointer position outside the screen', async () => {
+    const {region} = await helper.request<InputInfo>('input.info');
+    await assert.rejects(
+      async () => await helper.request('input.pointerMove', {x: region.x + region.width, y: 0}),
+      (e: unknown) => e instanceof HelperRequestError && e.code === ERROR_INVALID_PARAMS,
+    );
+  });
+
+  it('should report an unknown input method as not found', async () => {
+    await assert.rejects(
+      async () => await helper.request('input.scroll'),
+      (e: unknown) => e instanceof HelperRequestError && e.code === ERROR_METHOD_NOT_FOUND,
+    );
   });
 
   it('should reject characters that the layout does not have', async () => {

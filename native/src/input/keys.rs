@@ -1,4 +1,5 @@
-//! Maps characters to Linux evdev key codes of the US layout, which the compositors' virtual keyboards use.
+//! Maps characters to Linux evdev key codes of the US layout. The compositor interprets the codes through its
+//! current keymap, so `input.type` is only right when that keymap is the US one, see `layout_of_keymap`.
 
 /// evdev code of the left Shift key
 pub const KEY_LEFTSHIFT: u32 = 42;
@@ -52,6 +53,44 @@ pub fn key_for_char(c: char) -> Option<(u32, bool)> {
     }
 }
 
+/// Reads the primary layout from the text of an XKB keymap, e.g. `us` from `xkb_symbols "pc_us_inet(evdev)"`
+/// (compositors write `pc+us+inet(evdev)` or the same with underscores).
+/// The helper types only with the US layout, so a different one must be known before typing.
+pub fn layout_of_keymap(keymap: &str) -> Option<String> {
+    let rest = keymap.split_once("xkb_symbols \"")?.1;
+    let symbols = rest.split_once('"')?.0;
+    symbol_parts(symbols).into_iter().find_map(|part| {
+        let name = part.split(['(', ':']).next().unwrap_or_default();
+        if name.is_empty() || matches!(name, "pc" | "inet" | "evdev" | "group" | "level5") {
+            return None;
+        }
+        // A variant such as `us(dvorak)` is another layout; `basic` is the plain one
+        match part.split_once('(').and_then(|(_, v)| v.split_once(')')) {
+            Some((variant, _)) if variant != "basic" => Some(format!("{name}({variant})")),
+            _ => Some(name.to_owned()),
+        }
+    })
+}
+
+/// Splits at `+` and `_`, but not inside parentheses, where a variant name may contain an underscore
+fn symbol_parts(symbols: &str) -> Vec<&str> {
+    let mut parts = Vec::new();
+    let (mut depth, mut start) = (0usize, 0);
+    for (i, c) in symbols.char_indices() {
+        match c {
+            '(' => depth += 1,
+            ')' => depth = depth.saturating_sub(1),
+            '+' | '_' if depth == 0 => {
+                parts.push(&symbols[start..i]);
+                start = i + 1;
+            }
+            _ => {}
+        }
+    }
+    parts.push(&symbols[start..]);
+    parts
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -85,5 +124,49 @@ mod tests {
     fn rejects_characters_outside_the_layout() {
         assert_eq!(key_for_char('ü'), None);
         assert_eq!(key_for_char('€'), None);
+    }
+
+    #[test]
+    fn reads_the_primary_layout_of_a_keymap() {
+        let keymap =
+            |symbols: &str| format!("xkb_keymap {{\n xkb_symbols \"{symbols}\" {{ }};\n}};");
+        assert_eq!(
+            layout_of_keymap(&keymap("pc+us+inet(evdev)")).as_deref(),
+            Some("us")
+        );
+        assert_eq!(
+            layout_of_keymap(&keymap("pc+de+us:2+inet(evdev)")).as_deref(),
+            Some("de")
+        );
+        assert_eq!(
+            layout_of_keymap(&keymap("pc+fr(azerty)+inet(evdev)")).as_deref(),
+            Some("fr(azerty)")
+        );
+        assert_eq!(
+            layout_of_keymap(&keymap("pc+us(dvorak)+inet(evdev)")).as_deref(),
+            Some("us(dvorak)")
+        );
+        assert_eq!(
+            layout_of_keymap(&keymap("pc+us(basic)+inet(evdev)")).as_deref(),
+            Some("us")
+        );
+        assert_eq!(
+            layout_of_keymap(&keymap("pc_us_inet(evdev)")).as_deref(),
+            Some("us")
+        );
+        assert_eq!(
+            layout_of_keymap(&keymap("pc_de_us:2_inet(evdev)")).as_deref(),
+            Some("de")
+        );
+        assert_eq!(
+            layout_of_keymap(&keymap("pc_us(dvorak)_inet(evdev)")).as_deref(),
+            Some("us(dvorak)")
+        );
+        assert_eq!(
+            layout_of_keymap(&keymap("pc_cz(qwerty_bksl)_inet(evdev)")).as_deref(),
+            Some("cz(qwerty_bksl)")
+        );
+        assert_eq!(layout_of_keymap(&keymap("pc+inet(evdev)")), None);
+        assert_eq!(layout_of_keymap("not a keymap"), None);
     }
 }

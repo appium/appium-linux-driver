@@ -11,15 +11,18 @@ The driver starts it on demand and talks to it with newline-delimited JSON-RPC o
 |Method|Parameters|Notes|
 |---|---|---|
 |`ping`, `version`||`version` returns the helper and protocol versions|
-|`input.info`||`{backend, region}`: the backend in use (`libei`) and the logical screen area that pointer coordinates refer to|
+|`input.info`||`{backend, region, layout}`: the backend in use (`libei`), the logical screen area that pointer coordinates refer to (a position outside it is rejected), and the keyboard layout of the session (`null` if unknown)|
 |`input.pointerMove`|`x`, `y`|Moves the pointer to absolute logical coordinates|
 |`input.button`|`button`, `down`|`button` is 0 left, 1 middle, 2 right, 3 back, 4 forward|
 |`input.key`|`code`, `down`|`code` is a Linux evdev key code|
-|`input.type`|`text`|Types characters of the US keyboard layout, and nothing if one of them is not on it|
+|`input.type`|`text`|Types characters of the US keyboard layout, and nothing if one of them is not on it or the session has another layout; at most 10,000 characters. Use `input.key` with key codes for other layouts|
 
 Input goes through libei, on the EIS socket of a Mutter RemoteDesktop session that is opened on the first `input.*`
-call. A session without such a compositor answers with the error code `-32001`. Other platforms than Linux build the
-helper without the input backend. KWin's `fake_input` and `capture.*` (PipeWire) are planned.
+call. That needs GNOME (Mutter) 45 or newer, where `ConnectToEIS` was added to the RemoteDesktop service. Without a
+compositor that offers it, the helper answers with the error code `-32001` and tries again after 5 seconds; a lost
+connection is opened again on the next call. A key or button that is held keeps its device emulating until it is
+released, so that holding and dragging work across requests. A request line is limited to 1 MiB. Other platforms than
+Linux build the helper without the input backend. KWin's `fake_input` and `capture.*` (PipeWire) are planned.
 
 ```bash
 npm run build:helper     # cargo build --release

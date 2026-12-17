@@ -5,12 +5,17 @@
 #   docker/dev.sh                                          # a shell in the session
 #   docker/dev.sh cargo test --manifest-path native/Cargo.toml
 #   docker/dev.sh scripts/ci/run-e2e.sh                    # after `npm install` in the container
+#   docker/dev.sh --build ...                              # builds the images again, e.g. after a change of a Dockerfile
 # Works with Colima: export DOCKER_HOST=unix://$HOME/.colima/default/docker.sock
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
-docker build -q -t appium-linux-driver-test "$root/docker" >/dev/null
-docker build -q -t appium-linux-driver-dev -f "$root/docker/Dockerfile.dev" "$root/docker" >/dev/null
+build=
+if [ "${1:-}" = "--build" ]; then build=1; shift; fi
+if [ -n "$build" ] || ! docker image inspect appium-linux-driver-dev >/dev/null 2>&1; then
+  docker build -q -t appium-linux-driver-test "$root/docker" >/dev/null
+  docker build -q -t appium-linux-driver-dev -f "$root/docker/Dockerfile.dev" "$root/docker" >/dev/null
+fi
 
 tty=(-i)
 [ -t 0 ] && [ -t 1 ] && tty=(-it)

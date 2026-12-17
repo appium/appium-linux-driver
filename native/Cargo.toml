@@ -18,4 +18,4 @@ serde_json = "1"
 [target.'cfg(target_os = "linux")'.dependencies]
 zbus = { version = "5", default-features = false, features = ["blocking-api", "async-io"] }
 reis = "0.7"
-rustix = { version = "1", features = ["event"] }
+rustix = { version = "1", features = ["event", "time"] }

@@ -6,7 +6,8 @@ import {describe, it} from 'node:test';
 
 import type {AppiumLogger} from '@appium/types';
 
-import {HelperClient, getPrebuiltHelperPath, resolveHelperPath} from '../../lib/helper/client.js';
+import {HelperClient, HelperRequestError, getPrebuiltHelperPath, resolveHelperPath} from '../../lib/helper/client.js';
+import {ERROR_METHOD_NOT_FOUND} from '../../lib/helper/protocol.js';
 
 // A stand-in helper implementing the same line protocol as native/src/main.rs
 const FAKE_HELPER = `
@@ -39,7 +40,13 @@ describe('HelperClient', () => {
   it('turns error responses into exceptions', async () => {
     const client = startHelper();
     try {
-      await assert.rejects(client.request('input.click'), /nope \(helper error -32601\)/);
+      await assert.rejects(
+        client.request('input.click'),
+        (e: unknown) =>
+          e instanceof HelperRequestError &&
+          e.code === ERROR_METHOD_NOT_FOUND &&
+          /nope \(helper error -32601\)/.test(e.message),
+      );
     } finally {
       await client.stop();
     }

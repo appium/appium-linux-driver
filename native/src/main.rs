@@ -8,7 +8,7 @@ mod input;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::io::{self, BufRead, Write};
+use std::io::{self, BufRead, Read, Write};
 
 use input::{Input, InputError};
 
@@ -52,6 +52,10 @@ fn handle(input: &mut Input, req: &Request) -> Result<Value, RpcError> {
         method if input::handles(method) => input.call(method, &req.params).map_err(|e| match e {
             InputError::Unavailable(message) => RpcError {
                 code: ERROR_UNAVAILABLE,
+                message,
+            },
+            InputError::MethodNotFound(message) => RpcError {
+                code: ERROR_METHOD_NOT_FOUND,
                 message,
             },
             InputError::InvalidParams(message) => RpcError {
@@ -101,13 +105,65 @@ fn process_line(input: &mut Input, line: &str) -> Option<String> {
     Some(serde_json::to_string(&response).expect("responses are serializable"))
 }
 
+/// A request line longer than this is refused, so that a client cannot make the helper buffer without end
+const MAX_LINE_BYTES: u64 = 1 << 20;
+
+enum Line {
+    Text(String),
+    TooLong,
+    Eof,
+}
+
+/// Reads one line of at most `MAX_LINE_BYTES`; the rest of a longer one is skipped
+fn read_line(reader: &mut impl BufRead, buf: &mut Vec<u8>) -> io::Result<Line> {
+    buf.clear();
+    let read = reader
+        .by_ref()
+        .take(MAX_LINE_BYTES + 1)
+        .read_until(b'\n', buf)?;
+    if read == 0 {
+        return Ok(Line::Eof);
+    }
+    if buf.len() as u64 > MAX_LINE_BYTES && buf.last() != Some(&b'\n') {
+        loop {
+            buf.clear();
+            let read = reader
+                .by_ref()
+                .take(MAX_LINE_BYTES)
+                .read_until(b'\n', buf)?;
+            if read == 0 || buf.last() == Some(&b'\n') {
+                break;
+            }
+        }
+        return Ok(Line::TooLong);
+    }
+    Ok(Line::Text(String::from_utf8_lossy(buf).into_owned()))
+}
+
+fn too_long_response() -> String {
+    let response = Response {
+        id: 0,
+        result: None,
+        error: Some(RpcError {
+            code: ERROR_PARSE,
+            message: format!("the request is longer than {MAX_LINE_BYTES} bytes"),
+        }),
+    };
+    serde_json::to_string(&response).expect("responses are serializable")
+}
+
 fn main() {
-    let stdin = io::stdin();
+    let mut stdin = io::stdin().lock();
     let mut stdout = io::stdout().lock();
     let mut input = Input::new();
-    for line in stdin.lock().lines() {
-        let Ok(line) = line else { break };
-        if let Some(out) = process_line(&mut input, &line) {
+    let mut buf = Vec::new();
+    loop {
+        let out = match read_line(&mut stdin, &mut buf) {
+            Ok(Line::Text(line)) => process_line(&mut input, &line),
+            Ok(Line::TooLong) => Some(too_long_response()),
+            Ok(Line::Eof) | Err(_) => break,
+        };
+        if let Some(out) = out {
             if writeln!(stdout, "{out}")
                 .and_then(|()| stdout.flush())
                 .is_err()
@@ -140,6 +196,25 @@ mod tests {
         let v = run(r#"{"id":2,"method":"version"}"#);
         assert_eq!(v["result"]["protocol"], PROTOCOL_VERSION);
         assert!(v["result"]["version"].is_string());
+    }
+
+    #[test]
+    fn reports_an_unknown_input_method_as_not_found() {
+        let v = run(r#"{"id":4,"method":"input.nope"}"#);
+        assert_eq!(v["error"]["code"], ERROR_METHOD_NOT_FOUND);
+    }
+
+    #[test]
+    fn reads_lines_and_skips_the_excess_of_a_long_one() {
+        let long = "x".repeat(MAX_LINE_BYTES as usize + 10);
+        let data = format!("first\n{long}\nsecond\n");
+        let mut reader = io::Cursor::new(data.into_bytes());
+        let mut buf = Vec::new();
+        let mut next = |reader: &mut io::Cursor<Vec<u8>>| read_line(reader, &mut buf).unwrap();
+        assert!(matches!(next(&mut reader), Line::Text(t) if t == "first\n"));
+        assert!(matches!(next(&mut reader), Line::TooLong));
+        assert!(matches!(next(&mut reader), Line::Text(t) if t == "second\n"));
+        assert!(matches!(next(&mut reader), Line::Eof));
     }
 
     #[test]

@@ -76,6 +76,9 @@ session as on a desktop, for example `gnome-calculator &` or `kcalc &`, and `app
 (`native/target/debug/appium-linux-helper`) can talk to them. Format and lint on macOS as usual
 (`npm run format:check`, `npm run lint`, `cargo fmt --check` in `native/`), or run them in the container.
 
+The images are built on the first run only. After a change of `docker/Dockerfile` or `docker/Dockerfile.dev`, or to get
+newer packages, build them again with `docker/dev.sh --build`.
+
 To start over, remove the volumes: `docker volume rm $(docker volume ls -q --filter name=appium-linux-driver-dev)`.
 
 ### Troubleshooting
