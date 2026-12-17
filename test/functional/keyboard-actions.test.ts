@@ -57,12 +57,19 @@ describe('W3C actions', {timeout: TEST_TIMEOUT}, () => {
     await expectExpression((text) => /^7\D8$/.test(text), 'Shift was still held after releaseActions');
   });
 
-  it('should refuse pointer actions', async () => {
+  it('should refuse a pointer move, because Mutter does not tell where the window is', async () => {
     await assert.rejects(
       async () =>
         await driver.performActions([
-          {type: 'pointer', id: 'mouse', parameters: {pointerType: 'mouse'}, actions: [{type: 'pause', duration: 0}]},
-        ]),
+          {type: 'pointer', id: 'mouse', actions: [{type: 'pointerMove', x: 5, y: 5}]},
+        ] as any),
+      /unsupported operation.*Mutter has no window API/,
+    );
+  });
+
+  it('should refuse the wheel', async () => {
+    await assert.rejects(
+      async () => await driver.performActions([{type: 'wheel', id: 'wheel', actions: []}] as any),
       /not supported yet/,
     );
   });

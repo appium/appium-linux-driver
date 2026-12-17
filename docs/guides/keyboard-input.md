@@ -16,12 +16,32 @@ earlier `performActions` holds stays held. A special key that does not exist is 
 
 ## W3C Actions
 
-`performActions` runs `key` and `none` input sources: `keyDown`, `keyUp` and `pause`. The actions of one tick of all
-sources run together, and a tick lasts as long as its longest pause. Held keys stay pressed until `releaseActions` or the
-end of the session. If a run fails, the keys that it pressed are released; keys of earlier calls stay held. A pause lasts
-at most 5 minutes, the pauses of one call add up to at most 10 minutes, and a call has at most 10,000 actions.
-`pointer` and `wheel` sources are rejected with `unsupported operation` for now: pointer input needs the position of the
-window on the screen, which the driver does not know yet.
+`performActions` runs `key`, `pointer` and `none` input sources: `keyDown`, `keyUp`, the mouse actions below and `pause`.
+The actions of one tick of all sources run together, and a tick lasts as long as its longest pause or timed move. Held
+keys and buttons stay pressed until `releaseActions` or the end of the session. If a run fails, the keys and buttons that
+it pressed are released; those of earlier calls stay held. A pause lasts at most 5 minutes, the pauses and moves of one
+call add up to at most 10 minutes, and a call has at most 10,000 actions. The `wheel` source is rejected with
+`unsupported operation` for now.
+
+### Mouse
+
+A `pointer` source acts as a mouse (`pointerType` `mouse`, the default; `pen` and `touch` are `unsupported operation`).
+`pointerDown` and `pointerUp` take `button` 0 to 4 (left, middle, right, back, forward); a press of a button that is down
+and a release of one that is up do nothing. `pointerMove` takes whole-number `x` and `y`, an optional `duration` in
+milliseconds (the pointer then moves in steps of about 16 ms) and an `origin`:
+
+| `origin` | The move counts from |
+|--|--|
+| `viewport` (default) | The top-left corner of the content area of the current window, which is where element rects start |
+| `pointer` | Where the last move left the pointer; before the first move, the corner of the window |
+| an element | The center of the element, in the window of the session |
+
+A position outside the screen fails with `move target out of bounds`. Where the window is on the screen comes from the
+compositor, so pointer moves need KDE (KWin); elsewhere they fail with `unsupported operation` and the reason, because a
+wrong position would click the wrong thing. Presses and releases do not need it. KWin excludes the title bar that it
+draws from the content area; a title bar that the application draws itself (a Qt window in a session without a
+server-side decoration, such as KWin without a decoration theme) is part of the window for KWin, and positions are off by its height. A popup or menu has no window of its
+own for the compositor, so positions in one are not supported yet; the elements of the current window are.
 
 ## Security
 

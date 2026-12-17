@@ -1,3 +1,5 @@
+import {errors} from 'appium/driver.js';
+
 import {NULL_KEY, ensureKnownKey, getSpecialKeyCode, isModifierCode, isSpecialKeyRange} from './keys.js';
 import {convertToDriverError} from './request.js';
 import type {HelperRequester} from './request.js';
@@ -34,6 +36,35 @@ export class HelperInput {
     return await (code === undefined
       ? this.send('input.key', {char: value, down})
       : this.send('input.key', {code, down}));
+  }
+
+  /**
+   * Moves the pointer.
+   *
+   * @param x - The horizontal position on the screen, in logical pixels
+   * @param y - The vertical position on the screen
+   * @throws {errors.MoveTargetOutOfBoundsError} If the position is outside the screen
+   * @throws {errors.UnsupportedOperationError} If the session offers no input injection
+   */
+  async movePointer(x: number, y: number): Promise<void> {
+    try {
+      await this.helper.request('input.pointerMove', {x, y});
+    } catch (e) {
+      const error = convertToDriverError(e);
+      throw error instanceof errors.InvalidArgumentError ? new errors.MoveTargetOutOfBoundsError(error.message) : error;
+    }
+  }
+
+  /**
+   * Presses or releases a mouse button.
+   *
+   * @param button - A W3C button number: 0 left, 1 middle, 2 right, 3 back, 4 forward
+   * @param down - Press when true, release when false
+   * @returns Whether the button changed its state: a button that is already down, or a release of one that is up,
+   *   does nothing
+   */
+  async pressButton(button: number, down: boolean): Promise<boolean> {
+    return await this.send('input.button', {button, down});
   }
 
   /**

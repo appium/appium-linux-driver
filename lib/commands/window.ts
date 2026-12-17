@@ -17,6 +17,8 @@ declare module '../driver.js' {
     maximizeWindow(): Promise<W3CRect>;
     minimizeWindow(): Promise<W3CRect>;
     fullScreenWindow(): Promise<W3CRect>;
+    /** @internal */
+    getWindowOrigin(): Promise<{x: number; y: number}>;
   }
 }
 
@@ -144,6 +146,17 @@ export async function minimizeWindow(this: LinuxDriver): Promise<W3CRect> {
  */
 export async function fullScreenWindow(this: LinuxDriver): Promise<W3CRect> {
   return await changeWindow(this, {fullscreen: true, minimized: false});
+}
+
+/**
+ * @returns The screen position of the top-left corner of the content area of the current window, which is what
+ *   AT-SPI coordinates of its elements start at
+ * @throws {errors.UnsupportedOperationError} If the session has no window channel, or the window cannot be told
+ *   from the others of the application
+ */
+export async function getWindowOrigin(this: LinuxDriver): Promise<{x: number; y: number}> {
+  const {client} = await locateWindow(this, await resolveCurrentWindow(this));
+  return {x: client.x, y: client.y};
 }
 
 async function changeWindow(driver: LinuxDriver, change: WindowChange): Promise<W3CRect> {

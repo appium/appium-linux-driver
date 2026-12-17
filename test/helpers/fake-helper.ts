@@ -1,6 +1,6 @@
 import {HelperRequestError} from '../../lib/helper/client.js';
 import {HelperManager} from '../../lib/helper/manager.js';
-import {ERROR_NOT_FOUND, PROTOCOL_VERSION} from '../../lib/helper/protocol.js';
+import {ERROR_INVALID_PARAMS, ERROR_NOT_FOUND, PROTOCOL_VERSION} from '../../lib/helper/protocol.js';
 import type {CompositorWindow} from '../../lib/helper/windows.js';
 
 /** Answers like the helper and records the requests; the `version` request is answered but not recorded */
@@ -15,6 +15,8 @@ export class FakeHelper {
   delayMs = 0;
   /** The windows that `window.list` returns and `window.update` changes, as the compositor would */
   windows: CompositorWindow[] = [];
+  /** With a size, `input.pointerMove` refuses positions outside it, as the compositor would */
+  screen: {width: number; height: number} | null = null;
 
   constructor(private readonly failure?: HelperRequestError) {}
 
@@ -48,6 +50,22 @@ export class FakeHelper {
         }
       }
       return {window} as T;
+    }
+    if (method === 'input.button') {
+      const key = `button ${String(params.button)}`;
+      const changed = this.held.has(key) !== params.down;
+      if (params.down) {
+        this.held.add(key);
+      } else {
+        this.held.delete(key);
+      }
+      return {changed} as T;
+    }
+    if (method === 'input.pointerMove' && this.screen) {
+      const {x, y} = params as {x: number; y: number};
+      if (x < 0 || y < 0 || x >= this.screen.width || y >= this.screen.height) {
+        throw new HelperRequestError('The position is outside the screen area', ERROR_INVALID_PARAMS);
+      }
     }
     if (method === 'input.release') {
       this.held.clear();

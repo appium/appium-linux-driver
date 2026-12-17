@@ -131,19 +131,17 @@ describe('W3C actions', () => {
     await driver.performActions([{type: 'none', id: 'n', actions: [{type: 'pause', duration: 0}]}]);
   });
 
-  it('refuses the pointer and the wheel before it runs anything', async () => {
+  it('refuses the wheel before it runs anything', async () => {
     const helper = new FakeHelper();
     const driver = createDriver(helper);
-    for (const type of ['pointer', 'wheel']) {
-      await assert.rejects(
-        async () =>
-          await driver.performActions([
-            ...buildKeyActions({type: 'keyDown', value: 'a'}),
-            {type, id: 'p', actions: []} as unknown as ActionSequence,
-          ]),
-        /not supported yet/,
-      );
-    }
+    await assert.rejects(
+      async () =>
+        await driver.performActions([
+          ...buildKeyActions({type: 'keyDown', value: 'a'}),
+          {type: 'wheel', id: 'w', actions: []} as unknown as ActionSequence,
+        ]),
+      /not supported yet/,
+    );
     assert.deepEqual(helper.requests, []);
   });
 
@@ -153,7 +151,7 @@ describe('W3C actions', () => {
       {type: 'keyDown', value: 'ab'},
       {type: 'keyDown'},
       {type: 'pause', duration: -1},
-      {type: 'pointerDown'},
+      {type: 'pointerDown', button: 0},
     ]) {
       await assert.rejects(
         async () => await driver.performActions(buildKeyActions(action)),

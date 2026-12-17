@@ -26,10 +26,12 @@ RUN useradd -m -s /bin/bash tester && mkdir -p /home/tester/.npm /home/tester/.c
 USER tester
 WORKDIR /home/tester
 
-# KWin needs the SYS_NICE capability in a container (docker run --cap-add=SYS_NICE); its plugins are in kwin-common
+# KWin needs the SYS_NICE capability in a container (docker run --cap-add=SYS_NICE); its plugins are in kwin-common.
+# breeze is the window decoration: without one a Qt application draws its own title bar, which KWin cannot tell apart
+# from the content
 FROM gnome AS kde
 USER root
 RUN apt-get update && apt-get install -y --no-install-recommends \
-      kwin-wayland kwin-common kwin-data kcalc qt6-wayland \
+      kwin-wayland kwin-common kwin-data kcalc qt6-wayland breeze \
     && rm -rf /var/lib/apt/lists/*
 USER tester

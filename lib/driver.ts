@@ -32,6 +32,7 @@ import {findElOrEls} from './commands/find.js';
 import {getPageSource} from './commands/source.js';
 import {
   fullScreenWindow,
+  getWindowOrigin,
   getWindowHandle,
   getWindowHandles,
   getWindowRect,
@@ -64,6 +65,8 @@ export class LinuxDriver
   appRef: ObjectRef | null = null;
   /** @internal Window selected with `setWindow`; null until then, which means all windows */
   currentWindowRef: ObjectRef | null = null;
+  /** @internal Where actions left the pointer on the screen; null until one moves it */
+  pointerAt: {x: number; y: number} | null = null;
   /** @internal */
   elements = new ElementRegistry();
   /** @internal The native helper, started by the first command that needs it; tests may set a stand-in */
@@ -214,6 +217,7 @@ export class LinuxDriver
     this.appRef = null;
     this.appInfo = null;
     this.currentWindowRef = null;
+    this.pointerAt = null;
     this.launched = null;
     this.elements.clear();
   }
@@ -251,4 +255,5 @@ Object.assign(LinuxDriver.prototype, {
   maximizeWindow,
   minimizeWindow,
   fullScreenWindow,
+  getWindowOrigin,
 });

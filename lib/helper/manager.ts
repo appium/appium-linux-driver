@@ -3,7 +3,7 @@ import {errors} from 'appium/driver.js';
 
 import {HelperClient, resolveHelperPath} from './client.js';
 import {HelperInput} from './input.js';
-import {INPUT_PROTOCOL, WINDOW_PROTOCOL} from './protocol.js';
+import {INPUT_PROTOCOL, POINTER_PROTOCOL, WINDOW_PROTOCOL} from './protocol.js';
 import type {HelperInfo} from './protocol.js';
 import {convertToDriverError} from './request.js';
 import type {HelperRequester} from './request.js';
@@ -58,6 +58,26 @@ export class HelperManager {
   }
 
   /**
+   * Moves the pointer to a position on the screen; see `HelperInput.movePointer`.
+   *
+   * @throws {errors.MoveTargetOutOfBoundsError} If the position is outside the screen
+   * @throws {errors.UnsupportedOperationError} If the helper is not installed, too old, or has no input channel
+   */
+  async movePointer(x: number, y: number): Promise<void> {
+    await new HelperInput(await this.acquire(POINTER_PROTOCOL)).movePointer(x, y);
+  }
+
+  /**
+   * Presses or releases a mouse button; see `HelperInput.pressButton`.
+   *
+   * @returns Whether the button changed its state
+   * @throws {errors.UnsupportedOperationError} If the helper is not installed, too old, or has no input channel
+   */
+  async pressButton(button: number, down: boolean): Promise<boolean> {
+    return await new HelperInput(await this.acquire(POINTER_PROTOCOL)).pressButton(button, down);
+  }
+
+  /**
    * Types text at the end of the focused field, see `HelperInput.appendText`.
    *
    * @throws {errors.UnsupportedOperationError} If the helper is not installed, too old, or has no input channel
@@ -94,8 +114,8 @@ export class HelperManager {
     return await new HelperWindows(await this.acquire(WINDOW_PROTOCOL)).update(id, change);
   }
 
-  /** Releases the keys that key actions hold; does nothing if the helper is not running */
-  async releaseHeldKeys(): Promise<void> {
+  /** Releases the keys and buttons that actions hold; does nothing if the helper is not running */
+  async releaseHeldInput(): Promise<void> {
     if (this.current?.running) {
       await new HelperInput(this.current).releaseAll();
     }
