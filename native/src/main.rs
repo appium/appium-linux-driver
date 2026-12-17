@@ -39,7 +39,9 @@ struct Response {
 fn handle(req: &Request) -> Result<Value, RpcError> {
     match req.method.as_str() {
         "ping" => Ok(json!({ "pong": true })),
-        "version" => Ok(json!({ "version": env!("CARGO_PKG_VERSION"), "protocol": PROTOCOL_VERSION })),
+        "version" => {
+            Ok(json!({ "version": env!("CARGO_PKG_VERSION"), "protocol": PROTOCOL_VERSION }))
+        }
         // Reserved namespaces: `input.*` (libei / fake_input) and `capture.*` (PipeWire)
         other => Err(RpcError {
             code: ERROR_METHOD_NOT_FOUND,
@@ -55,13 +57,24 @@ fn process_line(line: &str) -> Option<String> {
     }
     let response = match serde_json::from_str::<Request>(line) {
         Ok(req) => match handle(&req) {
-            Ok(result) => Response { id: req.id, result: Some(result), error: None },
-            Err(error) => Response { id: req.id, result: None, error: Some(error) },
+            Ok(result) => Response {
+                id: req.id,
+                result: Some(result),
+                error: None,
+            },
+            Err(error) => Response {
+                id: req.id,
+                result: None,
+                error: Some(error),
+            },
         },
         Err(e) => Response {
             id: 0,
             result: None,
-            error: Some(RpcError { code: ERROR_PARSE, message: format!("invalid request: {e}") }),
+            error: Some(RpcError {
+                code: ERROR_PARSE,
+                message: format!("invalid request: {e}"),
+            }),
         },
     };
     Some(serde_json::to_string(&response).expect("responses are serializable"))
@@ -73,7 +86,10 @@ fn main() {
     for line in stdin.lock().lines() {
         let Ok(line) = line else { break };
         if let Some(out) = process_line(&line) {
-            if writeln!(stdout, "{out}").and_then(|()| stdout.flush()).is_err() {
+            if writeln!(stdout, "{out}")
+                .and_then(|()| stdout.flush())
+                .is_err()
+            {
                 break;
             }
         }
@@ -90,7 +106,10 @@ mod tests {
 
     #[test]
     fn answers_ping() {
-        assert_eq!(run(r#"{"id":1,"method":"ping"}"#), json!({"id": 1, "result": {"pong": true}}));
+        assert_eq!(
+            run(r#"{"id":1,"method":"ping"}"#),
+            json!({"id": 1, "result": {"pong": true}})
+        );
     }
 
     #[test]

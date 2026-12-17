@@ -51,9 +51,7 @@ describe('LinuxDriver - basic', {timeout: TEST_TIMEOUT}, () => {
       await (await driver!.$(`~${id}`)).click();
     }
     const expression = await driver!.$('~source_view');
-    const started = Date.now();
     await driver!.waitUntil(async () => (await expression.getText()) === '7+3', {timeout: 3000, interval: 20});
-    console.log(`expression updated ${Date.now() - started} ms after the last click returned`);
   });
 
   it('should scope lookups to an element', async () => {
