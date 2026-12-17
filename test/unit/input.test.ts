@@ -8,7 +8,7 @@ import {LinuxDriver} from '../../lib/driver.js';
 import {HelperRequestError} from '../../lib/helper/client.js';
 import {HelperInput} from '../../lib/helper/input.js';
 import {HelperManager} from '../../lib/helper/manager.js';
-import {ERROR_UNAVAILABLE} from '../../lib/helper/protocol.js';
+import {ERROR_UNAVAILABLE, INPUT_PROTOCOL} from '../../lib/helper/protocol.js';
 import {FakeHelper, createHelperManager, createIdleHelperManager} from '../helpers/fake-helper.js';
 import {FakeTransport, ROLE, createRef} from '../helpers/fake-transport.js';
 import type {FakeNode} from '../helpers/fake-transport.js';
@@ -356,7 +356,23 @@ describe('the helper of a session', () => {
       async () => await createHelperManager(old).pressKey('a', true),
       /protocol 1.*update the helper/,
     );
-    assert.equal(old.running, false);
+  });
+
+  it('keeps a helper that is older than a feature for the features that it has, and does not start another', async () => {
+    const old = new FakeHelper();
+    old.protocol = INPUT_PROTOCOL;
+    let launches = 0;
+    const manager = new HelperManager(() => {
+      launches++;
+      return old;
+    });
+    await manager.pressKey('a', true);
+    for (let i = 0; i < 3; i++) {
+      await assert.rejects(async () => await manager.listWindows(1), /protocol 2.*needs 3/);
+    }
+    await manager.pressKey('a', false);
+    assert.equal(launches, 1);
+    assert.equal(old.running, true);
   });
 
   it('does not wait for a helper that cannot release the keys when it stops', async () => {

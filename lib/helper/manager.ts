@@ -2,10 +2,11 @@ import type {AppiumLogger} from '@appium/types';
 import {errors} from 'appium/driver.js';
 
 import {HelperClient, resolveHelperPath} from './client.js';
-import {HelperInput, convertToDriverError} from './input.js';
-import type {HelperRequester} from './input.js';
-import {PROTOCOL_VERSION} from './protocol.js';
+import {HelperInput} from './input.js';
+import {INPUT_PROTOCOL, WINDOW_PROTOCOL} from './protocol.js';
 import type {HelperInfo} from './protocol.js';
+import {convertToDriverError} from './request.js';
+import type {HelperRequester} from './request.js';
 import {HelperWindows} from './windows.js';
 import type {CompositorWindow, WindowChange} from './windows.js';
 
@@ -38,6 +39,8 @@ export function createHelperLauncher(log: () => AppiumLogger): HelperLauncher {
 /** Owns the helper process of a session: starts it when a command needs it and again after it died */
 export class HelperManager {
   private current: HelperProcess | null = null;
+  /** The protocol that the running helper speaks */
+  private protocol = 0;
 
   constructor(
     private readonly launch: HelperLauncher,
@@ -51,7 +54,7 @@ export class HelperManager {
    * @throws {errors.UnsupportedOperationError} If the helper is not installed, too old, or has no input channel
    */
   async pressKey(value: string, down: boolean): Promise<boolean> {
-    return await new HelperInput(await this.acquire()).pressKey(value, down);
+    return await new HelperInput(await this.acquire(INPUT_PROTOCOL)).pressKey(value, down);
   }
 
   /**
@@ -60,7 +63,7 @@ export class HelperManager {
    * @throws {errors.UnsupportedOperationError} If the helper is not installed, too old, or has no input channel
    */
   async appendText(text: string): Promise<void> {
-    await new HelperInput(await this.acquire()).appendText(text);
+    await new HelperInput(await this.acquire(INPUT_PROTOCOL)).appendText(text);
   }
 
   /**
@@ -69,7 +72,7 @@ export class HelperManager {
    * @throws {errors.UnsupportedOperationError} If the helper is not installed, too old, or has no input channel
    */
   async clearFocused(): Promise<void> {
-    await new HelperInput(await this.acquire()).clearFocused();
+    await new HelperInput(await this.acquire(INPUT_PROTOCOL)).clearFocused();
   }
 
   /**
@@ -78,7 +81,7 @@ export class HelperManager {
    * @throws {errors.UnsupportedOperationError} If the helper is not installed, or the session has no window channel
    */
   async listWindows(pid: number): Promise<CompositorWindow[]> {
-    return await new HelperWindows(await this.acquire()).list(pid);
+    return await new HelperWindows(await this.acquire(WINDOW_PROTOCOL)).list(pid);
   }
 
   /**
@@ -88,7 +91,7 @@ export class HelperManager {
    * @throws {errors.NoSuchWindowError} If the window is gone
    */
   async updateWindow(id: string, change: WindowChange): Promise<CompositorWindow> {
-    return await new HelperWindows(await this.acquire()).update(id, change);
+    return await new HelperWindows(await this.acquire(WINDOW_PROTOCOL)).update(id, change);
   }
 
   /** Releases the keys that key actions hold; does nothing if the helper is not running */
@@ -121,26 +124,31 @@ export class HelperManager {
     await helper.stop();
   }
 
-  private async acquire(): Promise<HelperProcess> {
+  /**
+   * @param minProtocol - The first protocol that has what the caller needs. A helper that is older keeps running for
+   *   the features that it has, and is not started again for each request that it cannot serve.
+   */
+  private async acquire(minProtocol: number): Promise<HelperProcess> {
     if (!this.current?.running) {
       const started = this.launch();
       try {
-        await ensureCompatible(started);
+        this.protocol = await readProtocol(started);
       } catch (e) {
         await started.stop().catch(() => {});
         throw convertToDriverError(e);
       }
       this.current = started;
     }
+    if (this.protocol < minProtocol) {
+      throw new errors.UnsupportedOperationError(
+        `The native helper speaks protocol ${this.protocol}, this needs ${minProtocol}: update the helper`,
+      );
+    }
     return this.current;
   }
 }
 
-async function ensureCompatible(helper: HelperProcess): Promise<void> {
+async function readProtocol(helper: HelperProcess): Promise<number> {
   const info = await helper.request<HelperInfo>('version');
-  if (!(info?.protocol >= PROTOCOL_VERSION)) {
-    throw new errors.UnsupportedOperationError(
-      `The native helper speaks protocol ${info?.protocol}, the driver needs ${PROTOCOL_VERSION}: update the helper`,
-    );
-  }
+  return typeof info?.protocol === 'number' ? info.protocol : 0;
 }

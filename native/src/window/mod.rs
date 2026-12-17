@@ -56,6 +56,7 @@ pub struct Change {
 }
 
 /// Why a `window.*` call failed
+#[derive(Debug)]
 pub enum WindowError {
     /// The session has no window channel
     Unavailable(String),
@@ -77,12 +78,12 @@ trait Backend {
 
 /// How `wait_until_applied` decides that a window has followed a change
 pub struct Settling {
-    /// The time between two reads
-    pub poll: Duration,
     /// The time without a change after which a window that did change is taken as done
     pub quiet: Duration,
     /// The time after which a window that did not change at all is taken as done: the client refused the change
     pub idle: Duration,
+    /// The time after which the wait ends whatever the window does, e.g. one that keeps resizing itself
+    pub limit: Duration,
 }
 
 /// Whether the window shows everything that the change asks for
@@ -97,35 +98,36 @@ fn is_applied(change: &Change, window: &Window) -> bool {
         && change.fullscreen.is_none_or(|f| window.fullscreen == f)
 }
 
-/// Reads the window until it shows the change. Wayland clients follow a change some time after the compositor
-/// has taken it, and one may clamp it, so the wait also ends when the window stops changing, or never changes.
+/// Follows the window until it shows the change. Wayland clients follow a change some time after the compositor
+/// has taken it, and one may clamp it, so the wait also ends when the window stops changing, or never changes, and
+/// at the latest after `limit`.
+///
+/// `next` waits for the next state of the window for at most the given time and gives `None` if there is none.
 fn wait_until_applied(
     change: &Change,
     first: Window,
     settling: &Settling,
-    mut read: impl FnMut() -> Result<Window, WindowError>,
+    mut next: impl FnMut(Duration) -> Result<Option<Window>, WindowError>,
 ) -> Result<Window, WindowError> {
     let started = Instant::now();
-    let mut seen = first.clone();
-    let mut changed_at = None;
     let mut current = first.clone();
+    let mut changed_at = None;
     while !is_applied(change, &current) {
-        let now = Instant::now();
-        let done = match changed_at {
-            Some(at) => now.duration_since(at) >= settling.quiet,
-            None => now.duration_since(started) >= settling.idle,
-        };
-        if done {
+        // Only a difference from the first state counts: it is what the change has caused so far
+        let quiet_until = changed_at.map_or(started + settling.idle, |at| at + settling.quiet);
+        let until = quiet_until.min(started + settling.limit);
+        let wait = until.saturating_duration_since(Instant::now());
+        if wait.is_zero() {
             break;
         }
-        std::thread::sleep(settling.poll);
-        current = read()?;
-        if current != seen {
-            seen = current.clone();
-            // Only a difference from the first read counts: it is what the change has caused so far
-            if current != first {
-                changed_at = Some(Instant::now());
+        match next(wait)? {
+            Some(window) => {
+                if window != current && window != first {
+                    changed_at = Some(Instant::now());
+                }
+                current = window;
             }
+            None => break,
         }
     }
     Ok(current)
@@ -133,7 +135,7 @@ fn wait_until_applied(
 
 type Connector = Box<dyn Fn() -> Result<Box<dyn Backend>, String>>;
 
-/// Owns the backend, which is connected on first use and again after the connection is lost
+/// Owns the backend, which is connected on first use and again after a call failed
 pub struct Windows {
     backend: Option<Box<dyn Backend>>,
     connect: Connector,
@@ -166,20 +168,34 @@ impl Windows {
         match method {
             "window.list" => {
                 let p: ListParams = parse(params)?;
-                let backend = self.backend()?;
-                let windows = backend.list(p.pid)?;
-                Ok(json!({ "backend": backend.name(), "windows": windows }))
+                self.run(|backend| {
+                    let windows = backend.list(p.pid)?;
+                    Ok(json!({ "backend": backend.name(), "windows": windows }))
+                })
             }
             "window.update" => {
                 let change: Change = parse(params)?;
                 validate(&change)?;
-                let window = self.backend()?.update(&change)?;
-                Ok(json!({ "window": window }))
+                self.run(|backend| Ok(json!({ "window": backend.update(&change)? })))
             }
             other => Err(WindowError::MethodNotFound(format!(
                 "method '{other}' is not implemented"
             ))),
         }
+    }
+
+    /// Runs an operation on the backend. A failure drops the connection, which may be the cause (KWin restarted, the
+    /// bus went away), so that the next call connects again.
+    fn run<T>(
+        &mut self,
+        op: impl FnOnce(&mut dyn Backend) -> Result<T, WindowError>,
+    ) -> Result<T, WindowError> {
+        let backend = self.backend()?;
+        let result = op(backend.as_mut());
+        if matches!(result, Err(WindowError::Failed(_))) {
+            self.backend = None;
+        }
+        result
     }
 
     fn backend(&mut self) -> Result<&mut Box<dyn Backend>, WindowError> {
@@ -348,9 +364,9 @@ mod tests {
 
     fn quick() -> Settling {
         Settling {
-            poll: Duration::from_millis(1),
             quiet: Duration::from_millis(15),
             idle: Duration::from_millis(30),
+            limit: Duration::from_millis(100),
         }
     }
 
@@ -360,23 +376,34 @@ mod tests {
         next
     }
 
+    /// A source of states that waits for the time it is given when it has none, like the real one
+    fn replay(states: Vec<Window>) -> impl FnMut(Duration) -> Result<Option<Window>, WindowError> {
+        let mut states = states.into_iter();
+        move |timeout| match states.next() {
+            Some(window) => Ok(Some(window)),
+            None => {
+                std::thread::sleep(timeout);
+                Ok(None)
+            }
+        }
+    }
+
+    fn width_change(width: i32) -> Change {
+        Change {
+            id: "{a}".into(),
+            width: Some(width),
+            ..Change::default()
+        }
+    }
+
     #[test]
     fn waits_for_the_client_to_follow() {
-        let change = Change {
-            id: "{a}".into(),
-            width: Some(500),
-            ..Change::default()
-        };
         let first = window("{a}");
-        let mut reads = 0;
-        let done = wait_until_applied(&change, first.clone(), &quick(), || {
-            reads += 1;
-            Ok(wider(&first, if reads < 3 { 300 } else { 500 }))
-        })
-        .ok()
-        .unwrap();
+        let states = vec![wider(&first, 400), wider(&first, 500)];
+        let done = wait_until_applied(&width_change(500), first, &quick(), replay(states))
+            .ok()
+            .unwrap();
         assert_eq!(done.frame.width, 500);
-        assert_eq!(reads, 3);
     }
 
     #[test]
@@ -386,51 +413,56 @@ mod tests {
             minimized: Some(false),
             ..Change::default()
         };
-        let done = wait_until_applied(&change, window("{a}"), &quick(), || {
-            panic!("no read is needed")
+        let done = wait_until_applied(&change, window("{a}"), &quick(), |_| {
+            panic!("no state is needed")
         });
         assert!(done.is_ok());
     }
 
     #[test]
     fn stops_when_the_client_clamps_the_change() {
-        let change = Change {
-            id: "{a}".into(),
-            width: Some(10),
-            ..Change::default()
-        };
         let first = window("{a}");
-        // The client settles on a width that is not the one asked for
-        let done = wait_until_applied(&change, first.clone(), &quick(), || Ok(wider(&first, 120)))
+        let states = vec![wider(&first, 120)];
+        let started = Instant::now();
+        let done = wait_until_applied(&width_change(10), first, &quick(), replay(states))
             .ok()
             .unwrap();
         assert_eq!(done.frame.width, 120);
+        assert!(started.elapsed() < Duration::from_millis(90));
     }
 
     #[test]
     fn stops_when_the_client_ignores_the_change() {
-        let change = Change {
-            id: "{a}".into(),
-            width: Some(10),
-            ..Change::default()
-        };
         let first = window("{a}");
         let started = Instant::now();
-        let done = wait_until_applied(&change, first.clone(), &quick(), || Ok(first.clone()))
+        let done = wait_until_applied(&width_change(10), first.clone(), &quick(), replay(vec![]))
             .ok()
             .unwrap();
         assert_eq!(done, first);
-        assert!(started.elapsed() < Duration::from_secs(1));
+        assert!(started.elapsed() < Duration::from_millis(90));
+    }
+
+    #[test]
+    fn ends_at_the_limit_for_a_window_that_keeps_changing() {
+        let first = window("{a}");
+        let mut width = 100;
+        let started = Instant::now();
+        let done = wait_until_applied(&width_change(10), first.clone(), &quick(), |_| {
+            // A new state every few milliseconds, never the one asked for
+            std::thread::sleep(Duration::from_millis(3));
+            width += 1;
+            Ok(Some(wider(&first, width)))
+        })
+        .ok()
+        .unwrap();
+        assert!(done.frame.width > 100);
+        assert!(started.elapsed() >= Duration::from_millis(100));
+        assert!(started.elapsed() < Duration::from_millis(400));
     }
 
     #[test]
     fn passes_on_a_failed_read() {
-        let change = Change {
-            id: "{a}".into(),
-            width: Some(10),
-            ..Change::default()
-        };
-        let done = wait_until_applied(&change, window("{a}"), &quick(), || {
+        let done = wait_until_applied(&width_change(10), window("{a}"), &quick(), |_| {
             Err(WindowError::NotFound("gone".into()))
         });
         assert!(matches!(done, Err(WindowError::NotFound(_))));
@@ -493,6 +525,39 @@ mod tests {
                 Err(WindowError::Unavailable(m)) if m == "no KWin"
             ));
         }
+    }
+
+    #[test]
+    fn connects_again_after_a_failed_call() {
+        struct Failing;
+        impl Backend for Failing {
+            fn name(&self) -> &'static str {
+                "failing"
+            }
+            fn list(&mut self, _: Option<u32>) -> Result<Vec<Window>, WindowError> {
+                Err(WindowError::Failed("the bus is gone".into()))
+            }
+            fn update(&mut self, change: &Change) -> Result<Window, WindowError> {
+                Err(WindowError::NotFound(change.id.clone()))
+            }
+        }
+        let connects = Rc::new(RefCell::new(0));
+        let counter = connects.clone();
+        let mut w = Windows::with_connector(
+            Box::new(move || {
+                *counter.borrow_mut() += 1;
+                Ok(Box::new(Failing) as Box<dyn Backend>)
+            }),
+            Duration::ZERO,
+        );
+        assert_eq!(code(w.call("window.list", &Value::Null)), "failed");
+        assert_eq!(code(w.call("window.list", &Value::Null)), "failed");
+        assert_eq!(*connects.borrow(), 2);
+        // A window that is gone is not a lost connection
+        let params = json!({"id": "{1}", "x": 1});
+        assert_eq!(code(w.call("window.update", &params)), "gone");
+        assert_eq!(code(w.call("window.update", &params)), "gone");
+        assert_eq!(*connects.borrow(), 3);
     }
 
     #[test]

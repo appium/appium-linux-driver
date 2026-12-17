@@ -21,7 +21,7 @@ switch to it: call `getWindowHandles`, pick the new handle and `switchToWindow` 
 ## Window size and position
 
 Where the compositor lets another client read and move windows, the driver can too. That is **KDE (KWin)** today,
-through a script that the native helper runs in KWin. **GNOME's Mutter has no such interface**, so there only the
+through a script that the native helper runs in KWin; that needs Plasma 6. **GNOME's Mutter has no such interface**, so there only the
 reading falls back to the toolkit.
 
 | Command | KDE (KWin) | GNOME (Mutter), X11 |
@@ -42,6 +42,7 @@ several windows have one title. If it cannot, `setWindowRect` and the state comm
 
 Element rects stay relative to the window that contains them.
 
-Window geometry needs the [native helper](../getting-started/index.md). A decoration that the compositor draws
+Window geometry needs the [native helper](../getting-started/index.md), in a version that has it (protocol 3). An older
+helper keeps serving keyboard input, and the window commands then fail with `unsupported operation`. A decoration that the compositor draws
 (server-side) is part of the window rect, but not of the area that the toolkit reports for the window, which is
 smaller by the title bar.

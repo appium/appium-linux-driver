@@ -3,6 +3,10 @@
  * One request or response per line on stdin/stdout; stderr carries the helper's logs.
  */
 export const PROTOCOL_VERSION = 3;
+/** The first protocol with the `input.*` methods that the driver uses; an older helper does not type or press */
+export const INPUT_PROTOCOL = 2;
+/** The first protocol with the `window.*` methods */
+export const WINDOW_PROTOCOL = 3;
 
 /** A request from the driver to the helper */
 export interface HelperRequest {

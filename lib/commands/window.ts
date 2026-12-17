@@ -4,7 +4,6 @@ import {errors} from 'appium/driver.js';
 import {CoordType, getRefKey} from '../atspi/index.js';
 import type {WindowInfo} from '../atspi/index.js';
 import type {LinuxDriver} from '../driver.js';
-import {matchWindow} from '../helper/index.js';
 import type {CompositorWindow, WindowChange} from '../helper/index.js';
 
 declare module '../driver.js' {
@@ -58,14 +57,15 @@ export async function setWindow(this: LinuxDriver, handle: string): Promise<void
  */
 export async function getWindowRect(this: LinuxDriver): Promise<W3CRect> {
   const window = await resolveCurrentWindow(this);
-  const located = await locateWindow(this, window).catch((e) => {
-    if (e instanceof errors.UnsupportedOperationError) {
-      return null; // the session has no window channel
+  // Reading worked without the compositor before, so whatever goes wrong with it falls back to the toolkit
+  const located = await locateWindow(this, window).catch((e: Error) => {
+    if (!(e instanceof errors.UnsupportedOperationError)) {
+      this.log.warn(`Cannot read the window from the compositor: ${e.message}`);
     }
-    throw e;
+    return null;
   });
   if (located) {
-    return toRect(located);
+    return buildRect(located);
   }
   const {atspi} = this.requireApp();
   try {
@@ -99,6 +99,14 @@ export async function setWindowRect(
   for (const [name, value] of Object.entries(given)) {
     if (value != null && !Number.isInteger(value)) {
       throw new errors.InvalidArgumentError(`'${name}' must be a whole number`);
+    }
+  }
+  for (const [name, value] of [
+    ['width', width],
+    ['height', height],
+  ] as const) {
+    if (value != null && value < 1) {
+      throw new errors.InvalidArgumentError(`'${name}' must be at least 1`);
     }
   }
   const change: WindowChange = {maximized: false, fullscreen: false, minimized: false};
@@ -139,7 +147,7 @@ export async function fullScreenWindow(this: LinuxDriver): Promise<W3CRect> {
 
 async function changeWindow(driver: LinuxDriver, change: WindowChange): Promise<W3CRect> {
   const located = await locateWindow(driver, await resolveCurrentWindow(driver));
-  return toRect(await driver.helper.updateWindow(located.id, change));
+  return buildRect(await driver.helper.updateWindow(located.id, change));
 }
 
 /**
@@ -153,18 +161,60 @@ async function locateWindow(driver: LinuxDriver, window: WindowInfo): Promise<Co
     throw new errors.UnsupportedOperationError('The process of the application is not known');
   }
   const windows = await driver.helper.listWindows(appPid);
-  const size = await atspi
-    .getExtents(window.ref, CoordType.Screen)
-    .then(({width, height}) => ({width, height}))
-    .catch(() => null);
-  const match = matchWindow(windows, window.name, size);
+  let match = matchWindow(windows, window.name, null);
+  if ('problem' in match && match.ambiguous) {
+    // The size of the window is only worth a round trip when the title does not tell
+    const size = await atspi
+      .getExtents(window.ref, CoordType.Screen)
+      .then(({width, height}) => ({width, height}))
+      .catch(() => null);
+    match = matchWindow(windows, window.name, size);
+  }
   if ('problem' in match) {
     throw new errors.UnsupportedOperationError(match.problem);
   }
   return match.window;
 }
 
-const toRect = ({frame: {x, y, width, height}}: CompositorWindow): W3CRect => ({x, y, width, height});
+/** The result of `matchWindow`: the window, or why none could be told */
+export type WindowMatch = {window: CompositorWindow} | {problem: string; ambiguous: boolean};
+
+/**
+ * Finds the window of the compositor that an AT-SPI window stands for: they share the process and the title, and
+ * the size tells apart windows with one title.
+ *
+ * @param windows - The windows of the application's process
+ * @param name - The name of the AT-SPI window, which is its title
+ * @param size - The size that AT-SPI reports for it, which is the size of the content area; null if unknown
+ */
+export function matchWindow(
+  windows: CompositorWindow[],
+  name: string,
+  size: {width: number; height: number} | null,
+): WindowMatch {
+  const own = windows.filter((w) => !w.popup);
+  const named = own.filter((w) => w.title === name);
+  if (named.length === 1) {
+    return {window: named[0]};
+  }
+  if (named.length === 0) {
+    return own.length === 1
+      ? {window: own[0]}
+      : {
+          problem: `The compositor has no window titled '${name}' among the ${own.length} of the application`,
+          ambiguous: false,
+        };
+  }
+  const sized = size ? named.filter((w) => w.client.width === size.width && w.client.height === size.height) : [];
+  return sized.length === 1
+    ? {window: sized[0]}
+    : {
+        problem: `${named.length} windows of the application are titled '${name}', which does not tell them apart`,
+        ambiguous: size === null,
+      };
+}
+
+const buildRect = ({frame: {x, y, width, height}}: CompositorWindow): W3CRect => ({x, y, width, height});
 
 async function resolveCurrentWindow(driver: LinuxDriver): Promise<WindowInfo> {
   const {atspi, appRef} = driver.requireApp();

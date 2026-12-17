@@ -1,7 +1,12 @@
 import assert from 'node:assert/strict';
+import {execFileSync} from 'node:child_process';
+import type {ChildProcess} from 'node:child_process';
+import {existsSync, mkdtempSync, readdirSync, rmSync, writeFileSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
 import {after, before, describe, it} from 'node:test';
 
-import {CoordType} from '../../lib/atspi/index.js';
+import {AtspiSession, CoordType, launchApp, terminateApp} from '../../lib/atspi/index.js';
 import {LinuxDriver} from '../../lib/driver.js';
 import {HelperClient, resolveHelperPath} from '../../lib/helper/client.js';
 
@@ -90,5 +95,84 @@ describe('window geometry on KWin', {timeout: 120_000}, () => {
 
   it('refuses an empty size', async () => {
     await assert.rejects(async () => await driver.setWindowRect(null, null, 0, 100), {name: 'InvalidArgumentError'});
+  });
+});
+
+const busctl = (...args: string[]): string => execFileSync('busctl', ['--user', ...args], {encoding: 'utf8'}).trim();
+const KWIN_SCRIPTING = ['call', 'org.kde.KWin', '/Scripting', 'org.kde.kwin.Scripting'];
+
+describe('the scripts that the helper loads into KWin', {timeout: 120_000}, () => {
+  let helper: HelperClient;
+  let dir: string;
+  let app: ChildProcess;
+  let session: AtspiSession;
+
+  const loadUserScript = (name: string): number => {
+    const path = join(dir, `${name}.js`);
+    writeFileSync(path, 'workspace.windowAdded.connect(function () {});');
+    const id = Number(busctl(...KWIN_SCRIPTING, 'loadScript', 'ss', path, name).split(' ')[1]);
+    busctl('call', 'org.kde.KWin', `/Scripting/Script${id}`, 'org.kde.kwin.Script', 'run');
+    return id;
+  };
+  const isLoaded = (name: string): boolean => busctl(...KWIN_SCRIPTING, 'isScriptLoaded', 's', name).endsWith('true');
+
+  before(async () => {
+    dir = mkdtempSync(join(tmpdir(), 'kwin-scripts-'));
+    session = await AtspiSession.connect();
+    await session.enableAccessibility();
+    app = launchApp({command: APP});
+    await new Promise<void>((resolve, reject) => {
+      app.once('spawn', () => resolve());
+      app.once('error', reject);
+    });
+    await session.waitForApplication(app.pid as number, TIMEOUT_MS);
+    helper = HelperClient.start(resolveHelperPath() as string, {debug() {}, warn() {}} as any);
+  });
+
+  after(async () => {
+    await helper?.stop();
+    await terminateApp(app);
+    session?.close();
+    rmSync(dir, {recursive: true, force: true});
+  });
+
+  const countWindows = async (): Promise<number> =>
+    (await helper.request<{windows: unknown[]}>('window.list', {pid: app.pid})).windows.length;
+
+  it('still run after a script that is loaded elsewhere was unloaded', async () => {
+    // KWin numbers a script by the count of the loaded ones, so the next one gets the number of the last
+    const names = ['appium-test-a', 'appium-test-b', 'appium-test-c'];
+    names.forEach(loadUserScript);
+    try {
+      busctl(...KWIN_SCRIPTING, 'unloadScript', 's', 'appium-test-b');
+      assert.equal(await countWindows(), 1);
+      assert.equal(await countWindows(), 1);
+    } finally {
+      for (const name of names) {
+        busctl(...KWIN_SCRIPTING, 'unloadScript', 's', name);
+      }
+    }
+  });
+
+  it('leave nothing behind, and a helper that was killed leaves nothing for the next one', async () => {
+    const runtime = process.env.XDG_RUNTIME_DIR as string;
+    const stale = 'appium-linux-window-999999-deadbeef';
+    const file = join(runtime, `${stale}.js`);
+    writeFileSync(file, 'workspace.windowAdded.connect(function () {});');
+    busctl(...KWIN_SCRIPTING, 'loadScript', 'ss', file, stale);
+    assert.ok(isLoaded(stale));
+    // The helper sweeps when it connects to KWin, which is at the first window request
+    const fresh = HelperClient.start(resolveHelperPath() as string, {debug() {}, warn() {}} as any);
+    try {
+      await fresh.request('window.list', {pid: app.pid});
+    } finally {
+      await fresh.stop();
+    }
+    assert.equal(isLoaded(stale), false);
+    assert.equal(existsSync(file), false);
+    assert.deepEqual(
+      readdirSync(runtime).filter((f) => f.startsWith('appium-linux-window-')),
+      [],
+    );
   });
 });

@@ -4,11 +4,12 @@ import {describe, it} from 'node:test';
 import {errors} from 'appium/driver.js';
 
 import {AtspiSession} from '../../lib/atspi/session.js';
+import {matchWindow} from '../../lib/commands/window.js';
 import {LinuxDriver} from '../../lib/driver.js';
 import {HelperRequestError} from '../../lib/helper/client.js';
-import {HelperWindows, matchWindow} from '../../lib/helper/index.js';
-import type {CompositorWindow} from '../../lib/helper/index.js';
-import {ERROR_INVALID_PARAMS, ERROR_UNAVAILABLE} from '../../lib/helper/protocol.js';
+import {ERROR_INTERNAL, ERROR_INVALID_PARAMS, ERROR_UNAVAILABLE} from '../../lib/helper/protocol.js';
+import {HelperWindows} from '../../lib/helper/windows.js';
+import type {CompositorWindow} from '../../lib/helper/windows.js';
 import {FakeHelper, createHelperManager, createIdleHelperManager} from '../helpers/fake-helper.js';
 import {FakeTransport, ROLE, createRef} from '../helpers/fake-transport.js';
 
@@ -70,6 +71,34 @@ describe('window geometry', () => {
     assert.deepEqual(await createDriver(helper).getWindowRect(), {x: 0, y: 0, width: 400, height: 300});
   });
 
+  it('falls back to the toolkit, and says so, when the compositor fails in another way', async () => {
+    const helper = new FakeHelper(new HelperRequestError('script error', ERROR_INTERNAL));
+    const driver = createDriver(helper);
+    const warnings: string[] = [];
+    driver.log.warn = (message: unknown) => void warnings.push(String(message));
+    assert.deepEqual(await driver.getWindowRect(), {x: 0, y: 0, width: 400, height: 300});
+    assert.match(warnings.join(), /script error/);
+  });
+
+  it('asks AT-SPI for the size only when the title does not tell the windows apart', async () => {
+    const helper = new FakeHelper();
+    helper.windows = [buildWindow('{1}', 'Main')];
+    const driver = createDriver(helper);
+    let extents = 0;
+    driver.atspi!.getExtents = async () => {
+      extents++;
+      return {x: 0, y: 0, width: 400, height: 300};
+    };
+    await driver.getWindowRect();
+    assert.equal(extents, 0);
+    helper.windows = [
+      buildWindow('{1}', 'Main'),
+      buildWindow('{2}', 'Main', {client: {x: 0, y: 0, width: 5, height: 5}}),
+    ];
+    await driver.getWindowRect();
+    assert.equal(extents, 1);
+  });
+
   it('moves and resizes after leaving the maximized, full screen and minimized states', async () => {
     const helper = new FakeHelper();
     helper.windows = [buildWindow('{1}', 'Main', {maximized: true, minimized: true})];
@@ -116,6 +145,8 @@ describe('window geometry', () => {
       async () => await driver.setWindowRect(null, null, NaN, null),
       /'width' must be a whole number/,
     );
+    await assert.rejects(async () => await driver.setWindowRect(null, null, 0, 100), {name: 'InvalidArgumentError'});
+    await assert.rejects(async () => await driver.setWindowRect(null, null, 100, -1), /'height' must be at least 1/);
   });
 
   it('reports a window that closed in between as gone', async () => {
@@ -154,7 +185,11 @@ describe('matching the windows of the compositor', () => {
     const large = buildWindow('{5}', 'Doc', {client: {x: 0, y: 0, width: 200, height: 160}});
     assert.deepEqual(matchWindow([small, large], 'Doc', {width: 200, height: 160}), {window: large});
     assert.ok('problem' in matchWindow([small, large], 'Doc', {width: 1, height: 1}));
-    assert.ok('problem' in matchWindow([small, large], 'Doc', null));
+    // Without a size the caller is told that one would help
+    const unknown = matchWindow([small, large], 'Doc', null);
+    assert.ok('problem' in unknown && unknown.ambiguous);
+    const wrong = matchWindow([small, large], 'Doc', {width: 1, height: 1});
+    assert.ok('problem' in wrong && !wrong.ambiguous);
   });
 
   it('gives a reason when no title fits among several windows', () => {
