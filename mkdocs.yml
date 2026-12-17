@@ -41,5 +41,6 @@ nav:
   - Guides:
       - guides/accessibility-setup.md
       - guides/headless-sessions.md
+      - guides/windows.md
   - Troubleshooting: troubleshooting/index.md
   - contributing.md

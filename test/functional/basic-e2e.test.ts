@@ -74,7 +74,7 @@ describe('LinuxDriver - basic', {timeout: TEST_TIMEOUT}, () => {
   it('should expose the window of the app', async () => {
     const handles = await driver!.getWindowHandles();
     assert.ok(handles.length >= 1);
-    assert.equal(await driver!.getWindowHandle(), handles[0]);
+    assert.ok(handles.includes(await driver!.getWindowHandle()));
     await driver!.switchToWindow(handles[0]);
     assert.ok((await driver!.getWindowSize()).width > 0);
     await assert.rejects(async () => await driver!.switchToWindow('no-such-window'));

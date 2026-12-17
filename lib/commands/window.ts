@@ -1,7 +1,7 @@
 import type {Rect as W3CRect} from '@appium/types';
 import {errors} from 'appium/driver.js';
 
-import {CoordType, getExtents, listWindows} from '../atspi/index.js';
+import {CoordType, getExtents, getRefKey, listWindows} from '../atspi/index.js';
 import type {WindowInfo} from '../atspi/index.js';
 import type {LinuxDriver} from '../driver.js';
 
@@ -15,7 +15,8 @@ declare module '../driver.js' {
 }
 
 /**
- * @returns The handle of the current window: the one selected with `setWindow`, else the active or first window
+ * @returns The handle of the current window: the one selected with `setWindow`, else the active or first window.
+ *   Until a window is selected, lookups still cover all windows, whichever one is reported here.
  * @throws {errors.NoSuchWindowError} If the application has no window
  */
 export async function getWindowHandle(this: LinuxDriver): Promise<string> {
@@ -63,7 +64,7 @@ async function resolveCurrentWindow(driver: LinuxDriver): Promise<WindowInfo> {
   const windows = await listWindows(atspi.a11y, appRef);
   const selected = driver.currentWindowRef;
   const found = selected
-    ? windows.find((w) => w.ref.bus === selected.bus && w.ref.path === selected.path)
+    ? windows.find((w) => getRefKey(w.ref) === getRefKey(selected))
     : (windows.find((w) => w.active) ?? windows[0]);
   if (!found) {
     throw new errors.NoSuchWindowError(selected ? 'The current window was closed' : 'The application has no window');

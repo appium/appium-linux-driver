@@ -1,5 +1,6 @@
 import {createHash} from 'node:crypto';
 
+import {isGoneError} from './element-ops.js';
 import {getRefKey} from './transport.js';
 import type {AtspiTransport, ObjectRef} from './transport.js';
 import {walkTree} from './walker.js';
@@ -39,7 +40,8 @@ export const buildWindowHandle = (ref: ObjectRef): string =>
  * @returns The windows of the application, in the order the toolkit reports them
  */
 export async function listWindows(t: AtspiTransport, appRef: ObjectRef): Promise<WindowInfo[]> {
-  const top = await walkTree(t, appRef, {maxDepth: 1});
+  // Role, name and states are all that is needed to tell windows apart
+  const top = await walkTree(t, appRef, {maxDepth: 1, fields: {props: true, states: true, interfaces: false}});
   return top.children
     .filter((n) => isWindowRole(n.roleName))
     .map((n) => ({handle: buildWindowHandle(n.ref), ref: n.ref, name: n.name, active: n.states.includes('active')}));
@@ -65,12 +67,30 @@ export async function walkWindowScope(
   if (!window) {
     return await walkTree(t, appRef, options);
   }
-  const top = await walkTree(t, appRef, {...options, maxDepth: 1});
+  // Only the role and the ref of the top-level objects matter here; the objects that are kept are walked below
+  const [root, top] = await Promise.all([
+    walkTree(t, appRef, {...options, maxDepth: 0}),
+    walkTree(t, appRef, {...options, maxDepth: 1, fields: {props: false, states: false, interfaces: false}}),
+  ]);
   const key = getRefKey(window);
   if (!top.children.some((n) => getRefKey(n.ref) === key)) {
     throw new WindowGoneError();
   }
   const kept = top.children.filter((n) => getRefKey(n.ref) === key || !isWindowRole(n.roleName));
-  const children = await Promise.all(kept.map(async (n) => await walkTree(t, n.ref, options).catch(() => null)));
-  return {...top, children: children.filter((c): c is NodeInfo => c !== null)};
+  const children = await Promise.all(
+    kept.map(async (n) => {
+      try {
+        return await walkTree(t, n.ref, options);
+      } catch (e) {
+        if (!isGoneError(e)) {
+          throw e;
+        }
+        if (getRefKey(n.ref) === key) {
+          throw new WindowGoneError();
+        }
+        return null; // a menu or popover that closed in the meantime
+      }
+    }),
+  );
+  return {...root, children: children.filter((c): c is NodeInfo => c !== null)};
 }

@@ -72,3 +72,53 @@ describe('windows', () => {
     );
   });
 });
+
+describe('walkWindowScope errors', () => {
+  /** Fails the child listing of one object; the shallow read of the top-level objects does not list children */
+  const failChildrenOf = (path: string, message: string) => {
+    const fake = new FakeTransport(createMultiWindowApp());
+    const inner = fake.call.bind(fake);
+    fake.call = async (...args: Parameters<typeof inner>) => {
+      if (args[1] === path && args[3] === 'GetChildren') {
+        throw new Error(message);
+      }
+      return await inner(...args);
+    };
+    return fake;
+  };
+
+  it('reports the selected window closing during the walk as gone', async () => {
+    const fake = failChildrenOf('/main', 'org.freedesktop.DBus.Error.UnknownObject');
+    await assert.rejects(
+      async () => await walkWindowScope(fake, createRef('/root'), createRef('/main')),
+      WindowGoneError,
+    );
+  });
+
+  it('drops a menu that closed during the walk', async () => {
+    const fake = failChildrenOf('/menu', 'org.freedesktop.DBus.Error.UnknownObject');
+    const tree = await walkWindowScope(fake, createRef('/root'), createRef('/main'));
+    assert.deepEqual(
+      tree.children.map((c) => c.ref.path),
+      ['/main'],
+    );
+  });
+
+  it('does not hide other failures', async () => {
+    const fake = failChildrenOf('/main', 'Invalid arguments');
+    await assert.rejects(
+      async () => await walkWindowScope(fake, createRef('/root'), createRef('/main')),
+      /Invalid arguments/,
+    );
+  });
+
+  it('keeps windows apart with the minimal fields of a role-only locator', async () => {
+    const fields = {props: false, states: false, interfaces: false};
+    const fake = new FakeTransport(createMultiWindowApp());
+    const tree = await walkWindowScope(fake, createRef('/root'), createRef('/second'), {fields});
+    assert.deepEqual(
+      tree.children.map((c) => c.ref.path),
+      ['/second', '/menu'],
+    );
+  });
+});
