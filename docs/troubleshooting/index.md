@@ -31,3 +31,8 @@ The widget has no accessibility action. Pointer input needs the native helper, w
 
 AT-SPI actions are queued in the application's main loop; the click command returns before the app has handled
 it. Wait for the expected state in your test (for example with a `waitUntil`), or set `appium:clickSettleDelay`.
+
+## "Unknown or expired element id"
+
+The driver remembers at most 10,000 found elements per session, to keep its memory use bounded. When the limit is
+reached, the least recently used ones are forgotten. Find the element again instead of holding on to its id.

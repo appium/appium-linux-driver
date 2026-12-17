@@ -67,10 +67,30 @@ describe('ElementRegistry', () => {
     assert.deepEqual(registry.resolve(a), ref('/a'));
   });
 
+  it('evicts the least recently used element once the limit is reached', () => {
+    const registry = new ElementRegistry(2);
+    const a = registry.register(ref('/a'));
+    const b = registry.register(ref('/b'));
+    registry.resolve(a); // /b is now the least recently used
+    registry.register(ref('/c'));
+    assert.deepEqual(registry.resolve(a), ref('/a'));
+    assert.throws(() => registry.resolve(b), /Unknown or expired element id/);
+  });
+
+  it('gives an evicted object a fresh id and does not leak the reverse index', () => {
+    const registry = new ElementRegistry(1);
+    const a = registry.register(ref('/a'));
+    registry.register(ref('/b'));
+    const again = registry.register(ref('/a'));
+    assert.notEqual(again, a);
+    assert.deepEqual(registry.resolve(again), ref('/a'));
+    assert.equal((registry as unknown as {byRef: Map<string, string>}).byRef.size, 1);
+  });
+
   it('rejects unknown ids and forgets everything on clear', () => {
     const registry = new ElementRegistry();
     const id = registry.register(ref('/a'));
     registry.clear();
-    assert.throws(() => registry.resolve(id), /Unknown element id/);
+    assert.throws(() => registry.resolve(id), /Unknown or expired element id/);
   });
 });
