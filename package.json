@@ -64,11 +64,11 @@
   },
   "dependencies": {
     "@colors/colors": "^1.6.0",
-    "@xmldom/xmldom": "^0.9",
+    "@xmldom/xmldom": "^0.x",
     "asyncbox": "^7.1.0",
-    "dbus-native": "^0.16",
+    "dbus-native": "^0.x",
     "teen_process": "^5.0.1",
-    "xpath": "^0.1"
+    "xpath": "^0.x"
   },
   "devDependencies": {
     "@appium/archward": "^1.2.0",
