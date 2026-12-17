@@ -17,11 +17,13 @@ import {
   terminateApp,
   waitForApplication,
   waitForStableTree,
+  walkWindowScope,
+  WindowGoneError,
   connectAtspi,
   enableAccessibility,
   SUPPORTED_STRATEGIES,
 } from './atspi/index.js';
-import type {AppInfo, AtspiConnection, ObjectRef} from './atspi/index.js';
+import type {AppInfo, AtspiConnection, NodeFields, NodeInfo, ObjectRef} from './atspi/index.js';
 import {linuxListApplications} from './commands/applications.js';
 import {
   clear,
@@ -38,6 +40,7 @@ import {
 import {execute} from './commands/execute.js';
 import {findElOrEls} from './commands/find.js';
 import {getPageSource} from './commands/source.js';
+import {getWindowHandle, getWindowHandles, getWindowRect, setWindow} from './commands/window.js';
 import {DEFAULT_LAUNCH_TIMEOUT_MS, LINUX_CONSTRAINTS} from './constraints.js';
 import type {LinuxConstraints} from './constraints.js';
 import {ElementRegistry} from './element-registry.js';
@@ -59,6 +62,8 @@ export class LinuxDriver
   atspi: AtspiConnection | null = null;
   /** @internal Root accessible of the automated application */
   appRef: ObjectRef | null = null;
+  /** @internal Window selected with `setWindow`; null until then, which means all windows */
+  currentWindowRef: ObjectRef | null = null;
   /** @internal */
   elements = new ElementRegistry();
 
@@ -127,6 +132,27 @@ export class LinuxDriver
     return {atspi: this.atspi, appRef: this.appRef};
   }
 
+  /**
+   * Reads the part of the tree that lookups and the page source work on: the current window (see `setWindow`)
+   * unless `searchAllWindows` is set, else the whole application.
+   *
+   * @param fields - Which node data to read, everything by default
+   * @returns The application node with the scoped top-level objects as children
+   * @throws {errors.NoSuchWindowError} If the selected window was closed
+   */
+  async walkScope(fields?: NodeFields): Promise<NodeInfo> {
+    const {atspi, appRef} = this.requireApp();
+    const window = this.opts.searchAllWindows ? null : this.currentWindowRef;
+    try {
+      return await walkWindowScope(atspi.a11y, appRef, window, {fields, onWarning: (m) => this.log.debug(m)});
+    } catch (e) {
+      if (e instanceof WindowGoneError) {
+        throw new errors.NoSuchWindowError('The current window was closed; switch to another one');
+      }
+      throw e;
+    }
+  }
+
   /** @returns Applications that are registered with the AT-SPI registry */
   async listApplications(): Promise<AppInfo[]> {
     return await listApplications(this.requireApp().atspi.a11y);
@@ -188,6 +214,7 @@ export class LinuxDriver
     this.atspi = null;
     this.appRef = null;
     this.appInfo = null;
+    this.currentWindowRef = null;
     this.launched = null;
     this.elements.clear();
   }
@@ -213,4 +240,9 @@ Object.assign(LinuxDriver.prototype, {
   findElOrEls,
   // source
   getPageSource,
+  // window
+  getWindowHandle,
+  getWindowHandles,
+  getWindowRect,
+  setWindow,
 });

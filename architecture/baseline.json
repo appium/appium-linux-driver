@@ -22,6 +22,9 @@
       {
         "cycle": ["lib/commands/source.ts", "lib/driver.ts"],
         "reason": "Mixin: the module types `this` as the driver class that attaches it."
+      },
+      {
+        "cycle": ["lib/commands/window.ts", "lib/driver.ts"]
       }
     ]
   }

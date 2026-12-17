@@ -37,6 +37,7 @@ Exactly one of `appium:appPath` and `appium:processId` is required.
 | `appium:processId` | `number` | Not specified | Attach to a running process (or one of its child processes) instead of launching one. |
 | `appium:launchTimeout` | `number` | `20000` | Milliseconds to wait for the app to appear on the accessibility bus and for its tree to settle. |
 | `appium:clickSettleDelay` | `number` | `0` | Milliseconds to wait after a click. AT-SPI actions run asynchronously in the app, so the UI can lag behind (about 250 ms was measured for GNOME Calculator). Prefer explicit waits; use this to slow every click uniformly. |
+| `appium:searchAllWindows` | `boolean` | `false` | Keep searching all windows after `switchToWindow`. By default lookups and the page source are limited to the current window, plus its menus and popovers. |
 | `appium:skipAppKill` | `boolean` | `false` | Leave the launched app running when the session ends. |
 
 ## Native Helper

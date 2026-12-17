@@ -16,5 +16,7 @@ export {SUPPORTED_STRATEGIES, collectRequestedAttributes, selectNodes, buildXPat
 export {buildDocument, getFieldsForAttributes, isEnabled, getRoleTag, serializePretty} from './tree.js';
 export {connectAtspi, enableAccessibility, getRefKey} from './transport.js';
 export type {AtspiConnection, ObjectRef} from './transport.js';
+export {WindowGoneError, listWindows, walkWindowScope, buildWindowHandle} from './windows.js';
+export type {WindowInfo} from './windows.js';
 export {walkTree} from './walker.js';
 export type {NodeFields, NodeInfo} from './walker.js';

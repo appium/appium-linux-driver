@@ -28,3 +28,11 @@ To test a state that is not exposed as an attribute, match it in `states`:
 
 `getElementRect` returns the extents relative to the application window. AT-SPI has no usable global
 coordinates under Wayland.
+
+## Windows
+
+Each top-level `frame`, `dialog`, `alert`, `file chooser` or `window` is a window with its own handle
+(`getWindowHandles`). Until `switchToWindow` is called, lookups and the page source cover all windows. After
+that they cover the current window and the transient top-level objects of the application (menus, popovers,
+tooltips), so that the items of a dropdown stay findable. Set `appium:searchAllWindows` to search every window
+regardless. Looking up from an element is not affected: it only searches below that element.

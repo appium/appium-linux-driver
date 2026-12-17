@@ -29,7 +29,7 @@ declare module '../driver.js' {
  * @param strategy - Locator strategy
  * @param selector - Locator value
  * @param mult - Whether to return all matches
- * @param context - Id of the element to search in; the whole app by default
+ * @param context - Id of the element to search in; the current window (or the whole app) by default
  * @throws {errors.NoSuchElementError} If a single element is requested and nothing matches
  */
 export async function findElOrEls(
@@ -39,7 +39,7 @@ export async function findElOrEls(
   mult: boolean,
   context?: string,
 ): Promise<any> {
-  const {atspi, appRef} = this.requireApp();
+  const {atspi} = this.requireApp();
   let expression: string;
   try {
     expression = buildXPath(strategy, selector);
@@ -48,12 +48,14 @@ export async function findElOrEls(
   }
   // Only read what the expression looks at: every skipped group of attributes saves a D-Bus call per node
   const fields = getFieldsForAttributes(collectRequestedAttributes(expression));
-  const scope = context ? this.elements.resolve(util.unwrapElement(context)) : appRef;
+  const contextRef = context ? this.elements.resolve(util.unwrapElement(context)) : null;
 
   const search = async (): Promise<NodeInfo[]> => {
     let tree: NodeInfo;
     try {
-      tree = await walkTree(atspi.a11y, scope, {fields, onWarning: (m) => this.log.debug(m)});
+      tree = contextRef
+        ? await walkTree(atspi.a11y, contextRef, {fields, onWarning: (m) => this.log.debug(m)})
+        : await this.walkScope(fields);
     } catch (e) {
       if (context && isGoneError(e)) {
         throw new errors.StaleElementReferenceError(`The context element no longer exists`);

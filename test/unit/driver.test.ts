@@ -20,6 +20,7 @@ describe('LinuxDriver', () => {
       'environment',
       'processId',
       'launchTimeout',
+      'searchAllWindows',
       'skipAppKill',
       'helperPath',
     ]) {
@@ -52,6 +53,10 @@ describe('LinuxDriver', () => {
       'elementSelected',
       'findElOrEls',
       'getPageSource',
+      'getWindowHandle',
+      'getWindowHandles',
+      'getWindowRect',
+      'setWindow',
     ]) {
       assert.equal(typeof (LinuxDriver.prototype as any)[name], 'function', `${name} is missing`);
     }

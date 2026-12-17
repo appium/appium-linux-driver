@@ -29,6 +29,10 @@ export const LINUX_CONSTRAINTS = {
   clickSettleDelay: {
     isNumber: true,
   },
+  /** Search all windows even after `switchToWindow`; by default lookups are limited to the current window */
+  searchAllWindows: {
+    isBoolean: true,
+  },
   /** Do not terminate the app when the session ends */
   skipAppKill: {
     isBoolean: true,

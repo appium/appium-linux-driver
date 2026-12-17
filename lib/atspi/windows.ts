@@ -1,0 +1,76 @@
+import {createHash} from 'node:crypto';
+
+import {getRefKey} from './transport.js';
+import type {AtspiTransport, ObjectRef} from './transport.js';
+import {walkTree} from './walker.js';
+import type {NodeInfo, WalkOptions} from './walker.js';
+
+/** Roles of top-level objects that users see as windows; other top-level objects (menus, tooltips) are transient */
+const WINDOW_ROLES: ReadonlySet<string> = new Set(['frame', 'window', 'dialog', 'alert', 'file chooser']);
+
+/** A top-level window of an application */
+export interface WindowInfo {
+  /** Stable for as long as the window exists; derived from its accessible object */
+  handle: string;
+  ref: ObjectRef;
+  name: string;
+  /** Whether the toolkit reports it as the active (focused) window */
+  active: boolean;
+}
+
+/** Thrown when the window that a scope refers to does not exist (anymore) */
+export class WindowGoneError extends Error {
+  constructor(message = 'The window no longer exists') {
+    super(message);
+    this.name = 'WindowGoneError';
+  }
+}
+
+/** @returns Whether the role is one of a window, as opposed to a transient top-level object such as a menu */
+export const isWindowRole = (roleName: string): boolean => WINDOW_ROLES.has(roleName);
+
+/** @returns The W3C window handle of a top-level accessible object */
+export const buildWindowHandle = (ref: ObjectRef): string =>
+  createHash('sha1').update(getRefKey(ref)).digest('hex').slice(0, 16);
+
+/**
+ * @param t - The AT-SPI bus transport
+ * @param appRef - Root accessible of the application
+ * @returns The windows of the application, in the order the toolkit reports them
+ */
+export async function listWindows(t: AtspiTransport, appRef: ObjectRef): Promise<WindowInfo[]> {
+  const top = await walkTree(t, appRef, {maxDepth: 1});
+  return top.children
+    .filter((n) => isWindowRole(n.roleName))
+    .map((n) => ({handle: buildWindowHandle(n.ref), ref: n.ref, name: n.name, active: n.states.includes('active')}));
+}
+
+/**
+ * Walks the part of the application that belongs to a window: the window itself plus the transient top-level
+ * objects (menus, popovers, tooltips), which would otherwise vanish from lookups as soon as they open.
+ *
+ * @param t - The AT-SPI bus transport
+ * @param appRef - Root accessible of the application
+ * @param window - The window to scope to; null walks the whole application
+ * @param options - Walk options
+ * @returns The application node whose children are the scoped top-level objects
+ * @throws {WindowGoneError} If the window is not a top-level object of the application
+ */
+export async function walkWindowScope(
+  t: AtspiTransport,
+  appRef: ObjectRef,
+  window: ObjectRef | null,
+  options: WalkOptions = {},
+): Promise<NodeInfo> {
+  if (!window) {
+    return await walkTree(t, appRef, options);
+  }
+  const top = await walkTree(t, appRef, {...options, maxDepth: 1});
+  const key = getRefKey(window);
+  if (!top.children.some((n) => getRefKey(n.ref) === key)) {
+    throw new WindowGoneError();
+  }
+  const kept = top.children.filter((n) => getRefKey(n.ref) === key || !isWindowRole(n.roleName));
+  const children = await Promise.all(kept.map(async (n) => await walkTree(t, n.ref, options).catch(() => null)));
+  return {...top, children: children.filter((c): c is NodeInfo => c !== null)};
+}

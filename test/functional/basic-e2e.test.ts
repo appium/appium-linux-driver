@@ -71,6 +71,15 @@ describe('LinuxDriver - basic', {timeout: TEST_TIMEOUT}, () => {
     assert.ok(width > 0 && height > 0);
   });
 
+  it('should expose the window of the app', async () => {
+    const handles = await driver!.getWindowHandles();
+    assert.ok(handles.length >= 1);
+    assert.equal(await driver!.getWindowHandle(), handles[0]);
+    await driver!.switchToWindow(handles[0]);
+    assert.ok((await driver!.getWindowSize()).width > 0);
+    await assert.rejects(async () => await driver!.switchToWindow('no-such-window'));
+  });
+
   it('should list the applications on the accessibility bus', async () => {
     const apps = (await driver!.executeScript('linux: listApplications', [])) as Array<{name: string; pid: number}>;
     assert.ok(apps.some((a) => a.name === 'gnome-calculator'));
