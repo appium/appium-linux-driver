@@ -20,7 +20,7 @@ interface Result {
   stderr: string;
 }
 
-const exists = async (file: string) =>
+const hasFile = async (file: string) =>
   await stat(file).then(
     () => true,
     () => false,
@@ -53,9 +53,9 @@ describe('install-gnome-extension and uninstall-gnome-extension scripts', () => 
   };
   /** The list that the gsettings stub answers with */
   const setEnabledExtensions = async (ids: string[]) =>
-    await writeFile(path.join(dir, 'enabled'), `[${ids.map((id) => `'${id}'`).join(', ')}]`);
+    await writeFile(path.join(dir, 'enabled-extensions'), `[${ids.map((id) => `'${id}'`).join(', ')}]`);
   const getEnabledExtensions = async (): Promise<string[]> =>
-    [...(await readFile(path.join(dir, 'enabled'), 'utf8')).matchAll(/'([^']*)'/g)].map((m) => m[1]);
+    [...(await readFile(path.join(dir, 'enabled-extensions'), 'utf8')).matchAll(/'([^']*)'/g)].map((m) => m[1]);
 
   const run = async (name: 'install' | 'uninstall', ...args: string[]): Promise<Result> => {
     const script = path.join(ROOT, 'scripts', `${name}-gnome-extension.mjs`);
@@ -76,14 +76,14 @@ describe('install-gnome-extension and uninstall-gnome-extension scripts', () => 
     );
     await writeFile(path.join(target, 'stale.js'), 'old');
     assert.equal((await run('install', '--dir', extensions, '--files-only')).code, 0);
-    assert.ok(!(await exists(path.join(target, 'stale.js'))), 'a file of the older copy is still there');
-    assert.ok(await exists(path.join(target, 'metadata.json')));
+    assert.ok(!(await hasFile(path.join(target, 'stale.js'))), 'a file of the older copy is still there');
+    assert.ok(await hasFile(path.join(target, 'metadata.json')));
   });
 
   it('removes it again', async () => {
     await run('install', '--dir', extensions, '--files-only');
     assert.equal((await run('uninstall', '--dir', extensions, '--files-only')).code, 0);
-    assert.ok(!(await exists(path.join(extensions, uuid))));
+    assert.ok(!(await hasFile(path.join(extensions, uuid))));
   });
 
   it('adds the extension to the enabled ones once, keeps the others, and takes it out again', async () => {
@@ -92,6 +92,25 @@ describe('install-gnome-extension and uninstall-gnome-extension scripts', () => 
     assert.deepEqual(await getEnabledExtensions(), [OTHER, uuid]);
     await run('uninstall', '--dir', extensions);
     assert.deepEqual(await getEnabledExtensions(), [OTHER]);
+  });
+
+  it('fails when GNOME Shell settings are not there, and goes on without gsettings', async () => {
+    await writeFile(path.join(dir, 'no-schema'), '');
+    const failed = await run('install', '--dir', extensions);
+    assert.equal(failed.code, 1);
+    assert.match(failed.stderr, /install-gnome-extension: gsettings .* failed: No such schema/);
+    assert.ok(!failed.stdout.includes('Log out'), 'it asks for a log out although the extension will not load');
+    await rm(path.join(bin, 'gsettings'));
+    const missing = await run('install', '--dir', extensions);
+    assert.equal(missing.code, 0);
+    assert.match(missing.stdout, /gsettings is not available/);
+  });
+
+  it('warns when the user extensions are disabled in the shell', async () => {
+    await writeFile(path.join(dir, 'disable-user-extensions'), 'true');
+    const result = await run('install', '--dir', extensions);
+    assert.equal(result.code, 0);
+    assert.match(result.stderr, /user extensions disabled/);
   });
 
   it('leaves the enabled extensions alone with --files-only', async () => {
@@ -116,10 +135,14 @@ describe('install-gnome-extension and uninstall-gnome-extension scripts', () => 
   });
 });
 
-/** Answers `get` with the file `enabled` and writes the value of `set` to it; only builtins, the PATH is just the stubs */
+/**
+ * Answers `get` with the file named like the key (`false` if there is none) and writes the value of `set` to it; it
+ * fails like a host without the schema when the file `no-schema` exists. Only builtins: the PATH is just the stubs.
+ */
 const GSETTINGS = `
+if [ -e "$DIR/no-schema" ]; then echo "No such schema 'org.gnome.shell'" >&2; exit 1; fi
 case "$1" in
-  get) read -r line < "$DIR/enabled"; echo "$line" ;;
-  set) printf '%s' "$4" > "$DIR/enabled" ;;
+  get) if [ -e "$DIR/$3" ]; then read -r line < "$DIR/$3"; echo "$line"; else echo false; fi ;;
+  set) printf '%s' "$4" > "$DIR/$3" ;;
 esac
 `;

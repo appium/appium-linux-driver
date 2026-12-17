@@ -5,51 +5,6 @@ import Shell from 'gi://Shell';
 import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
-const BUS_NAME = 'io.appium.LinuxDriver.Windows';
-const OBJECT_PATH = '/io/appium/LinuxDriver/Windows';
-const INTERFACE = `
-<node>
-  <interface name="io.appium.LinuxDriver.Windows">
-    <method name="List"><arg type="s" direction="out" name="windows"/></method>
-    <method name="Get"><arg type="s" direction="in" name="id"/><arg type="s" direction="out" name="window"/></method>
-    <method name="Update"><arg type="s" direction="in" name="change"/><arg type="s" direction="out" name="window"/></method>
-  </interface>
-</node>`;
-
-const POPUP_TYPES = new Set([
-  Meta.WindowType.MENU,
-  Meta.WindowType.DROPDOWN_MENU,
-  Meta.WindowType.POPUP_MENU,
-  Meta.WindowType.TOOLTIP,
-  Meta.WindowType.NOTIFICATION,
-  Meta.WindowType.COMBO,
-  Meta.WindowType.DND,
-  Meta.WindowType.OVERRIDE_OTHER,
-]);
-
-const toRect = (r) => ({x: r.x, y: r.y, width: r.width, height: r.height});
-
-function describe(w) {
-  const frame = w.get_frame_rect();
-  return {
-    id: String(w.get_id()),
-    pid: w.get_pid(),
-    title: w.get_title() ?? '',
-    resourceClass: w.get_wm_class() ?? '',
-    desktopFile: Shell.WindowTracker.get_default().get_window_app(w)?.get_id() ?? '',
-    frame: toRect(frame),
-    // The content of a client-drawn window starts at its frame, which is where AT-SPI coordinates start
-    client: toRect(w.get_client_content_rect()),
-    popup: POPUP_TYPES.has(w.get_window_type()),
-    minimized: w.minimized,
-    fullscreen: w.is_fullscreen(),
-    maximized: w.is_maximized(),
-  };
-}
-
-/** @returns The window with the id, or undefined */
-const findWindow = (id) => global.display.list_all_windows().find((w) => String(w.get_id()) === id);
-
 export default class WindowsExtension extends Extension {
   enable() {
     this._sources = new Set();
@@ -133,3 +88,48 @@ export default class WindowsExtension extends Extension {
     this._sources.add(source);
   }
 }
+
+const BUS_NAME = 'io.appium.LinuxDriver.Windows';
+const OBJECT_PATH = '/io/appium/LinuxDriver/Windows';
+const INTERFACE = `
+<node>
+  <interface name="io.appium.LinuxDriver.Windows">
+    <method name="List"><arg type="s" direction="out" name="windows"/></method>
+    <method name="Get"><arg type="s" direction="in" name="id"/><arg type="s" direction="out" name="window"/></method>
+    <method name="Update"><arg type="s" direction="in" name="change"/><arg type="s" direction="out" name="window"/></method>
+  </interface>
+</node>`;
+
+const POPUP_TYPES = new Set([
+  Meta.WindowType.MENU,
+  Meta.WindowType.DROPDOWN_MENU,
+  Meta.WindowType.POPUP_MENU,
+  Meta.WindowType.TOOLTIP,
+  Meta.WindowType.NOTIFICATION,
+  Meta.WindowType.COMBO,
+  Meta.WindowType.DND,
+  Meta.WindowType.OVERRIDE_OTHER,
+]);
+
+const toRect = (r) => ({x: r.x, y: r.y, width: r.width, height: r.height});
+
+function describe(w) {
+  const frame = w.get_frame_rect();
+  return {
+    id: String(w.get_id()),
+    pid: w.get_pid(),
+    title: w.get_title() ?? '',
+    resourceClass: w.get_wm_class() ?? '',
+    desktopFile: Shell.WindowTracker.get_default().get_window_app(w)?.get_id() ?? '',
+    frame: toRect(frame),
+    // The content of a client-drawn window starts at its frame, which is where AT-SPI coordinates start
+    client: toRect(w.get_client_content_rect()),
+    popup: POPUP_TYPES.has(w.get_window_type()),
+    minimized: w.minimized,
+    fullscreen: w.is_fullscreen(),
+    maximized: w.is_maximized(),
+  };
+}
+
+/** @returns The window with the id, or undefined */
+const findWindow = (id) => global.display.list_all_windows().find((w) => String(w.get_id()) === id);

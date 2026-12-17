@@ -73,6 +73,8 @@ scripts take these options after `--`:
 | `--files-only` | Only copies or removes the files and leaves the enabled extensions alone; enable it yourself, for example with `gnome-extensions enable windows@linux-driver.appium.io` |
 | `--dir <path>` | Uses this extensions directory instead of the one of the user |
 
+The extension also serves while the screen is locked. If GNOME Shell has user extensions disabled (`disable-user-extensions`), the script warns, since the shell will not load it then.
+
 While it is enabled, any program on the session bus of the user can read and move the windows of the user, which is
 what the extension is for; do not enable it in a session that runs untrusted programs. Without the extension the
 window commands fail with `unsupported operation` and the reason, and `getWindowRect` falls back to the toolkit.

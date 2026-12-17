@@ -14,8 +14,8 @@ use std::time::{Duration, Instant};
 /// How long a failed connection is not tried again
 const RETRY_AFTER: Duration = Duration::from_secs(5);
 
-/// How long a call to a service on the session bus may take. A KWin request makes three (load, start, unload) and may
-/// wait for the script and for the client, so that a request ends well within the 30 s that the driver allows.
+/// How long one call to a service on the session bus may take. A request of a backend makes several calls, and has to
+/// end well within the 30 s that the driver allows.
 #[cfg(target_os = "linux")]
 const BUS_TIMEOUT: Duration = Duration::from_secs(3);
 

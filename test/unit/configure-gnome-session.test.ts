@@ -28,12 +28,12 @@ describe('configure-gnome-session script', {skip: process.platform === 'win32'},
 
   const run = async (searchPath: string, ...args: string[]) =>
     await exec(process.execPath, [SCRIPT, ...args], {env: {PATH: searchPath}});
-  const calls = async () => (await readFile(path.join(dir, 'calls'), 'utf8')).trim().split('\n');
+  const readCalls = async () => (await readFile(path.join(dir, 'calls'), 'utf8')).trim().split('\n');
 
   it('switches off the hot corners and the animations', async () => {
     await run(dir);
     assert.deepEqual(
-      (await calls()).filter((c) => c.startsWith('set')),
+      (await readCalls()).filter((c) => c.startsWith('set')),
       [
         'set org.gnome.desktop.interface enable-hot-corners false',
         'set org.gnome.desktop.interface enable-animations false',
@@ -44,7 +44,7 @@ describe('configure-gnome-session script', {skip: process.platform === 'win32'},
   it('gives the settings their defaults back with --restore', async () => {
     await run(dir, '--restore');
     assert.deepEqual(
-      (await calls()).filter((c) => c.startsWith('reset')),
+      (await readCalls()).filter((c) => c.startsWith('reset')),
       ['reset org.gnome.desktop.interface enable-hot-corners', 'reset org.gnome.desktop.interface enable-animations'],
     );
   });

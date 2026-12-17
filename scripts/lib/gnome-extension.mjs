@@ -8,6 +8,8 @@ import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {parseArgs, promisify} from 'node:util';
 
+import {GsettingsMissingError, gsettings} from './gsettings.mjs';
+
 const exec = promisify(execFile);
 const source = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'native', 'shell-extension');
 const {uuid, 'shell-version': shellVersions} = JSON.parse(await readFile(path.join(source, 'metadata.json'), 'utf8'));
@@ -71,7 +73,7 @@ function log(message) {
 /** The shell loads an extension only for the versions that its metadata lists, and says nothing otherwise */
 async function warnAboutVersion() {
   const {stdout} = await exec('gnome-shell', ['--version']).catch(() => ({stdout: ''}));
-  const major = /(\d+)(?:\.\d+)*\s*$/.exec(stdout.trim())?.[1];
+  const major = /GNOME Shell (\d+)/.exec(stdout)?.[1];
   if (major && !shellVersions.includes(major)) {
     process.stderr.write(
       `Warning: this is GNOME Shell ${major}, and the extension supports ${shellVersions.join(', ')} only, ` +
@@ -80,24 +82,33 @@ async function warnAboutVersion() {
   }
 }
 
-/** Changes the list of enabled extensions of GNOME Shell; that is what `gnome-extensions enable` does too, but it needs a shell that already knows the extension */
+/**
+ * Changes the list of enabled extensions of GNOME Shell; that is what `gnome-extensions enable` does too, but it needs
+ * a shell that already knows the extension.
+ *
+ * @throws {Error} If gsettings fails, e.g. because GNOME Shell is not installed
+ */
 async function setEnabled(enable) {
   let current;
   try {
-    ({stdout: current} = await exec('gsettings', ['get', 'org.gnome.shell', 'enabled-extensions']));
-  } catch {
-    log('gsettings is not available, so the extension is not enabled. Enable it with `gnome-extensions enable`.');
-    return;
+    current = await gsettings('get', 'org.gnome.shell', 'enabled-extensions');
+  } catch (e) {
+    if (e instanceof GsettingsMissingError) {
+      log('gsettings is not available, so the extension is not enabled. Enable it with `gnome-extensions enable`.');
+      return;
+    }
+    throw e;
   }
   const list = [...current.matchAll(/'([^']*)'/g)].map((m) => m[1]).filter((id) => id !== uuid);
   if (enable) {
     list.push(uuid);
   }
-  const value = `[${list.map((id) => `'${id}'`).join(', ')}]`;
-  try {
-    await exec('gsettings', ['set', 'org.gnome.shell', 'enabled-extensions', value]);
-  } catch (e) {
-    throw new Error(`could not change the enabled extensions: ${e.stderr?.trim() ?? e.message}`, {cause: e});
-  }
+  await gsettings('set', 'org.gnome.shell', 'enabled-extensions', `[${list.map((id) => `'${id}'`).join(', ')}]`);
   log(enable ? 'Enabled the extension.' : 'Disabled the extension.');
+  if (enable && (await gsettings('get', 'org.gnome.shell', 'disable-user-extensions')) === 'true') {
+    process.stderr.write(
+      'Warning: GNOME Shell has user extensions disabled, so it will not load this one. ' +
+        'Turn them on with `gsettings set org.gnome.shell disable-user-extensions false`.\n',
+    );
+  }
 }

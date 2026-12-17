@@ -9,7 +9,7 @@ use serde_json::json;
 use zbus::blocking::{Connection, Proxy as BusProxy};
 
 use super::{
-    connect_to_service, is_applied, wait_until_applied, Backend, Change, Settling, Window,
+    connect_to_service, is_applied, wait_until_applied, Backend, Change, Rect, Settling, Window,
     WindowError, SETTLING,
 };
 
@@ -33,6 +33,9 @@ struct Answer {
 
 struct Mutter {
     bus: Connection,
+    /// The unique name of the shell that served the extension when it was found: calls go to it, not to the
+    /// well-known name, which another client could take if the extension does not hold it
+    owner: String,
 }
 
 /// Connects to the extension of a running gnome-shell
@@ -49,7 +52,7 @@ pub fn connect() -> Result<Box<dyn Backend>, String> {
     if shell.as_deref() != Some(owner.as_str()) {
         return Err(format!("{BUS_NAME} is not owned by GNOME Shell"));
     }
-    Ok(Box::new(Mutter { bus }))
+    Ok(Box::new(Mutter { bus, owner }))
 }
 
 impl Backend for Mutter {
@@ -73,7 +76,7 @@ impl Backend for Mutter {
         let deadline = Instant::now() + SETTLING.limit;
         let mut window = before;
         for (step, wait_for_frame) in steps {
-            window = self.apply(&step, wait_for_frame, deadline)?;
+            window = self.apply(&step, wait_for_frame.then_some(window.frame), deadline)?;
         }
         Ok(window)
     }
@@ -81,45 +84,54 @@ impl Backend for Mutter {
 
 /// The steps that a change takes, each with whether the frame is awaited after it. A change of the state and of the
 /// geometry is two steps, because the frame that the geometry builds on is the one that the state leaves, which the
-/// client reaches later than the state flag. A change that the window already shows takes no step.
+/// client reaches later than the state flag. Only maximized and full screen change the frame. A minimize comes last,
+/// like in the extension and the KWin script, so that the move does not meet a minimized window. A change that the
+/// window already shows takes no step.
 fn plan(change: &Change, before: &Window) -> Vec<(Change, bool)> {
     if is_applied(change, before) {
         return Vec::new();
     }
-    let flips = change.maximized.is_some_and(|m| m != before.maximized)
-        || change.minimized.is_some_and(|m| m != before.minimized)
+    let reframes = change.maximized.is_some_and(|m| m != before.maximized)
         || change.fullscreen.is_some_and(|f| f != before.fullscreen);
+    let flips = reframes || change.minimized.is_some_and(|m| m != before.minimized);
     let moves = change.x.is_some()
         || change.y.is_some()
         || change.width.is_some()
         || change.height.is_some();
-    if flips && moves {
-        let states = Change {
-            id: change.id.clone(),
-            maximized: change.maximized,
-            minimized: change.minimized,
-            fullscreen: change.fullscreen,
-            ..Change::default()
-        };
-        let geometry = Change {
-            id: change.id.clone(),
-            x: change.x,
-            y: change.y,
-            width: change.width,
-            height: change.height,
-            ..Change::default()
-        };
-        return vec![(states, true), (geometry, false)];
+    if !(flips && moves) {
+        return vec![(change.clone(), reframes)];
     }
-    vec![(change.clone(), flips)]
+    let states = Change {
+        id: change.id.clone(),
+        maximized: change.maximized,
+        minimized: change.minimized.filter(|minimized| !minimized),
+        fullscreen: change.fullscreen,
+        ..Change::default()
+    };
+    let geometry = Change {
+        id: change.id.clone(),
+        x: change.x,
+        y: change.y,
+        width: change.width,
+        height: change.height,
+        minimized: change.minimized.filter(|minimized| *minimized),
+        ..Change::default()
+    };
+    let mut steps = Vec::new();
+    if states.maximized.is_some() || states.minimized.is_some() || states.fullscreen.is_some() {
+        steps.push((states, reframes));
+    }
+    steps.push((geometry, false));
+    steps
 }
 
 impl Mutter {
-    /// Sends the change and follows the window until it shows it, within the deadline
+    /// Sends the change and follows the window until it shows it, within the deadline. With the frame that the
+    /// window had before, it then also waits for the frame to follow the new state.
     fn apply(
         &self,
         change: &Change,
-        wait_for_frame: bool,
+        frame_before: Option<Rect>,
         deadline: Instant,
     ) -> Result<Window, WindowError> {
         let body: String = self.call("Update", &(json!(change).to_string(),))?;
@@ -138,21 +150,39 @@ impl Mutter {
             thread::sleep(timeout.min(POLL));
             self.get(&change.id).map(Some)
         })?;
-        if wait_for_frame {
-            return self.wait_for_frame(applied, deadline);
+        match frame_before {
+            Some(frame) => self.wait_for_frame(applied, frame, deadline),
+            None => Ok(applied),
         }
-        Ok(applied)
     }
 
-    /// Follows the window until its frame has not changed for `FRAME_QUIET`, at most until the deadline
-    fn wait_for_frame(&self, mut window: Window, deadline: Instant) -> Result<Window, WindowError> {
-        let mut stable_since = Instant::now();
-        while stable_since.elapsed() < FRAME_QUIET && Instant::now() < deadline {
+    /// Follows the window until its frame has changed and then not for `FRAME_QUIET`. A frame that does not change
+    /// at all is taken as the client's answer after `SETTLING.idle`, as in `wait_until_applied`: a client that has not
+    /// answered yet looks the same as one that has settled.
+    fn wait_for_frame(
+        &self,
+        mut window: Window,
+        frame_before: Rect,
+        deadline: Instant,
+    ) -> Result<Window, WindowError> {
+        let started = Instant::now();
+        let mut stable_since = started;
+        let mut changed = window.frame != frame_before;
+        while Instant::now() < deadline {
+            let done = if changed {
+                stable_since.elapsed() >= FRAME_QUIET
+            } else {
+                started.elapsed() >= SETTLING.idle
+            };
+            if done {
+                break;
+            }
             thread::sleep(POLL);
             let next = self.get(&window.id)?;
             if next.frame != window.frame {
                 stable_since = Instant::now();
             }
+            changed |= next.frame != frame_before;
             window = next;
         }
         Ok(window)
@@ -169,7 +199,7 @@ impl Mutter {
         B: serde::Serialize + zbus::zvariant::DynamicType,
         R: for<'de> zbus::zvariant::DynamicDeserialize<'de>,
     {
-        BusProxy::new(&self.bus, BUS_NAME, OBJECT_PATH, INTERFACE)
+        BusProxy::new(&self.bus, self.owner.as_str(), OBJECT_PATH, INTERFACE)
             .and_then(|extension| extension.call(method, body))
             .map_err(|e| WindowError::Failed(format!("the GNOME Shell extension failed: {e}")))
     }
@@ -216,7 +246,7 @@ mod tests {
         assert!(gone.window.is_none());
     }
 
-    fn shown(maximized: bool) -> Window {
+    fn build_window(maximized: bool) -> Window {
         let mut window: Window = serde_json::from_str::<Vec<Window>>(LISTED)
             .unwrap()
             .remove(0);
@@ -224,7 +254,7 @@ mod tests {
         window
     }
 
-    fn change(f: impl FnOnce(&mut Change)) -> Change {
+    fn build_change(f: impl FnOnce(&mut Change)) -> Change {
         let mut change = Change {
             id: "1703485190".into(),
             ..Change::default()
@@ -235,31 +265,31 @@ mod tests {
 
     #[test]
     fn takes_no_step_for_a_change_that_is_shown() {
-        let same = change(|c| {
+        let same = build_change(|c| {
             c.maximized = Some(false);
             c.x = Some(460);
         });
-        assert!(plan(&same, &shown(false)).is_empty());
+        assert!(plan(&same, &build_window(false)).is_empty());
     }
 
     #[test]
     fn takes_one_step_for_a_move_and_waits_for_the_frame_after_a_state_only() {
-        let moved = change(|c| c.x = Some(10));
-        let steps = plan(&moved, &shown(false));
+        let moved = build_change(|c| c.x = Some(10));
+        let steps = plan(&moved, &build_window(false));
         assert_eq!(steps, vec![(moved, false)]);
-        let maximize = change(|c| c.maximized = Some(true));
-        let steps = plan(&maximize, &shown(false));
+        let maximize = build_change(|c| c.maximized = Some(true));
+        let steps = plan(&maximize, &build_window(false));
         assert_eq!(steps, vec![(maximize, true)]);
     }
 
     #[test]
     fn leaves_the_state_and_waits_for_the_frame_before_it_moves() {
-        let both = change(|c| {
+        let both = build_change(|c| {
             c.maximized = Some(false);
             c.x = Some(50);
             c.y = Some(50);
         });
-        let steps = plan(&both, &shown(true));
+        let steps = plan(&both, &build_window(true));
         assert_eq!(steps.len(), 2);
         assert_eq!(steps[0].0.maximized, Some(false));
         assert_eq!(steps[0].0.x, None);
@@ -267,5 +297,39 @@ mod tests {
         assert_eq!((steps[1].0.x, steps[1].0.y), (Some(50), Some(50)));
         assert_eq!(steps[1].0.maximized, None);
         assert!(!steps[1].1);
+    }
+
+    #[test]
+    fn does_not_wait_for_a_frame_that_a_minimize_leaves_alone() {
+        let minimize = build_change(|c| c.minimized = Some(true));
+        assert_eq!(
+            plan(&minimize, &build_window(false)),
+            vec![(minimize, false)]
+        );
+    }
+
+    #[test]
+    fn minimizes_after_the_move() {
+        let both = build_change(|c| {
+            c.minimized = Some(true);
+            c.x = Some(5);
+        });
+        let steps = plan(&both, &build_window(false));
+        assert_eq!(steps.len(), 1);
+        assert_eq!((steps[0].0.x, steps[0].0.minimized), (Some(5), Some(true)));
+    }
+
+    #[test]
+    fn brings_the_window_back_before_it_moves() {
+        let mut minimized = build_window(false);
+        minimized.minimized = true;
+        let both = build_change(|c| {
+            c.minimized = Some(false);
+            c.x = Some(5);
+        });
+        let steps = plan(&both, &minimized);
+        assert_eq!(steps.len(), 2);
+        assert_eq!((steps[0].0.minimized, steps[0].1), (Some(false), false));
+        assert_eq!(steps[1].0.x, Some(5));
     }
 }
