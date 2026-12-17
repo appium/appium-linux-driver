@@ -22,8 +22,10 @@ position of the window on the screen, which the driver does not know yet.
 
 ## Limits
 
-- Characters must be on the US keyboard layout. `input.type` refuses any other character, and a session with another
-  keyboard layout, instead of typing the wrong ones.
+- Text set through AT-SPI can hold any Unicode character. Typing through the helper is limited to characters of the US
+  keyboard layout, because it sends key codes and the compositor turns them into characters with the keymap of the
+  session. A character that is not on that layout, or a session with another keyboard layout, is refused instead of
+  typing the wrong characters.
 - The helper needs a compositor that it can inject input into: GNOME (Mutter) 45 or newer, or KWin. Without one the
   commands fail with `unsupported operation` and the reason.
 - Keys go to the window that has the keyboard focus, which is not necessarily the window of the application.
