@@ -4,7 +4,8 @@
     "runtime": [],
     "typeOnly": [
       {
-        "cycle": ["lib/commands/actions.ts", "lib/driver.ts"]
+        "cycle": ["lib/commands/actions.ts", "lib/driver.ts"],
+        "reason": "Mixin: the module types `this` as the driver class that attaches it."
       },
       {
         "cycle": ["lib/commands/applications.ts", "lib/driver.ts"],

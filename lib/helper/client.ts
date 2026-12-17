@@ -116,6 +116,8 @@ export class HelperClient {
       const timer = setTimeout(() => {
         this.pending.delete(id);
         reject(new Error(`The helper did not answer '${method}' within ${REQUEST_TIMEOUT_MS}ms`));
+        // A stuck helper may still press keys later and holds up every request behind it
+        this.kill();
       }, REQUEST_TIMEOUT_MS);
       this.pending.set(id, {resolve: resolve as (v: unknown) => void, reject, timer});
       this.proc.stdin.write(`${JSON.stringify(message)}\n`);
@@ -153,6 +155,12 @@ export class HelperClient {
     } finally {
       clearTimeout(timer);
     }
+  }
+
+  private kill(): void {
+    this.closed = true;
+    this.proc.kill('SIGKILL');
+    this.failAll(new Error('The helper was stopped because it did not answer in time'));
   }
 
   private onLine(line: string): void {

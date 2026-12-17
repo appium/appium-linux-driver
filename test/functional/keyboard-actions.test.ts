@@ -11,7 +11,7 @@ const CAPS = {
   'appium:automationName': 'Linux',
   'appium:appPath': TEST_APP,
 };
-const SHIFT = '';
+const SHIFT = '\uE008';
 
 const press = (...keys: string[]) =>
   keys.flatMap((value) => [

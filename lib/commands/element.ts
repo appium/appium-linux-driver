@@ -53,10 +53,7 @@ export async function click(this: LinuxDriver, elementId: string): Promise<void>
 export async function setValue(this: LinuxDriver, text: string, elementId: string): Promise<void> {
   const {atspi} = this.requireApp();
   const ref = this.elements.resolve(elementId);
-  const typeAtEnd = async (input: HelperInput) => {
-    await input.moveToEnd();
-    await input.typeText(text);
-  };
+  const typeAtEnd = async (input: HelperInput) => await input.appendText(text);
   if (/[\uE000-\uE05F]/.test(text)) {
     await focusAndType(this, elementId, typeAtEnd);
     return;
@@ -157,12 +154,13 @@ async function replaceText(
 ): Promise<void> {
   const {atspi} = driver.requireApp();
   const ref = driver.elements.resolve(elementId);
+  let focused = false;
   const ok = await runGuarded(async () => {
-    await atspi.grabFocus(ref).catch(rethrowIfGone(() => false));
+    focused = await atspi.grabFocus(ref).catch(rethrowIfGone(() => false));
     return await atspi.setTextContents(ref, text).catch(rethrowIfGone(() => false));
   });
   if (!ok) {
-    await typeWithHelper(driver, typeInstead);
+    await typeWithHelper(driver, focused, typeInstead);
   }
 }
 
@@ -174,13 +172,23 @@ async function focusAndType(
 ): Promise<void> {
   const {atspi} = driver.requireApp();
   const ref = driver.elements.resolve(elementId);
-  await runGuarded(async () => await atspi.grabFocus(ref).catch(rethrowIfGone(() => false)));
-  await typeWithHelper(driver, type);
+  const focused = await runGuarded(async () => await atspi.grabFocus(ref).catch(rethrowIfGone(() => false)));
+  await typeWithHelper(driver, focused, type);
 }
 
-async function typeWithHelper(driver: LinuxDriver, type: (input: HelperInput) => Promise<void>): Promise<void> {
+/** Types into the focused element; without the focus the keys would go to another window */
+async function typeWithHelper(
+  driver: LinuxDriver,
+  focused: boolean,
+  type: (input: HelperInput) => Promise<void>,
+): Promise<void> {
+  if (!focused) {
+    throw new errors.ElementNotInteractableError(
+      'The element refuses AT-SPI text updates and cannot take the keyboard focus, so typing would reach another element',
+    );
+  }
   try {
-    await type(driver.getInput());
+    await type(await driver.helper.getInput());
   } catch (e) {
     const error = toDriverError(e);
     if (error instanceof errors.UnsupportedOperationError) {

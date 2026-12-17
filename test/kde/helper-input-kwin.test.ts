@@ -48,7 +48,7 @@ describe('native helper - input on KWin', {timeout: 120_000}, () => {
 
   before(async () => {
     const path = resolveHelperPath();
-    assert.ok(path, 'build the helper first: cargo build --manifest-path native/Cargo.toml');
+    assert.ok(path, 'build the helper first (npm run build:helper), or point APPIUM_LINUX_HELPER to a build');
     helper = HelperClient.start(path, LOG);
     session = await AtspiSession.connect();
     await session.enableAccessibility();

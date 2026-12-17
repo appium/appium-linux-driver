@@ -2,7 +2,7 @@
  * Newline-delimited JSON-RPC between the driver and the native helper (native/ in this repository).
  * One request or response per line on stdin/stdout; stderr carries the helper's logs.
  */
-export const PROTOCOL_VERSION = 1;
+export const PROTOCOL_VERSION = 2;
 
 /** A request from the driver to the helper */
 export interface HelperRequest {

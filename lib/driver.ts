@@ -35,9 +35,7 @@ import {DEFAULT_LAUNCH_TIMEOUT_MS, LINUX_CONSTRAINTS} from './constraints.js';
 import type {LinuxConstraints} from './constraints.js';
 import {ElementRegistry} from './element-registry.js';
 import {executeMethodMap} from './execute-method-map.js';
-import {HelperClient, resolveHelperPath} from './helper/client.js';
-import {HelperInput} from './helper/input.js';
-import type {HelperRequester} from './helper/input.js';
+import {HelperManager, createHelperLauncher} from './helper/manager.js';
 
 type LinuxDriverOpts = DriverOpts<LinuxConstraints>;
 type LinuxDriverCaps = DriverCaps<LinuxConstraints>;
@@ -60,7 +58,7 @@ export class LinuxDriver
   /** @internal */
   elements = new ElementRegistry();
   /** @internal The native helper, started by the first command that needs it; tests may set a stand-in */
-  helper: (HelperRequester & {readonly running: boolean; stop(): Promise<void>}) | null = null;
+  helper = new HelperManager(createHelperLauncher(() => this.log));
 
   private appInfo: AppInfo | null = null;
   private launched: ChildProcess | null = null;
@@ -109,7 +107,7 @@ export class LinuxDriver
         this.log.warn(`Cannot terminate the application: ${(e as Error).message}`);
       }
     }
-    await this.stopHelper();
+    await this.helper.stop();
     this.atspi?.close();
     this.resetState();
     await super.deleteSession();
@@ -143,25 +141,6 @@ export class LinuxDriver
       }
       throw e;
     }
-  }
-
-  /**
-   * Keyboard input through the native helper, which is started on first use and again after it died.
-   *
-   * @throws {errors.UnsupportedOperationError} If the helper is not installed
-   */
-  getInput(): HelperInput {
-    if (!this.helper?.running) {
-      const path = resolveHelperPath();
-      if (!path) {
-        throw new errors.UnsupportedOperationError(
-          'The native helper is not installed, which input without AT-SPI needs. Build it with `appium driver doctor linux`',
-        );
-      }
-      this.log.info(`Starting the native helper '${path}'`);
-      this.helper = HelperClient.start(path, this.log);
-    }
-    return new HelperInput(this.helper);
   }
 
   /** @returns Applications that are registered with the AT-SPI registry */
@@ -219,21 +198,6 @@ export class LinuxDriver
     this.appRef = this.appInfo.ref;
     const nodeCount = await this.atspi.waitForStableTree(this.appRef, timeoutMs);
     this.log.info(`Attached to '${this.appInfo.name}' (pid ${pid}); its accessibility tree has ${nodeCount} nodes`);
-  }
-
-  private async stopHelper(): Promise<void> {
-    const helper = this.helper;
-    this.helper = null;
-    if (!helper?.running) {
-      return;
-    }
-    try {
-      // The keys that a sequence holds must not stay pressed in the compositor
-      await new HelperInput(helper).releaseAll();
-    } catch (e) {
-      this.log.debug(`Cannot release the held keys: ${(e as Error).message}`);
-    }
-    await helper.stop();
   }
 
   private resetState(): void {

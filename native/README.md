@@ -14,8 +14,8 @@ The driver starts it on demand and talks to it with newline-delimited JSON-RPC o
 |`input.info`||`{backend, region, layout}`: the backend in use (`libei` or `kwin`), the logical screen area that pointer coordinates refer to (a position outside it is rejected), and the keyboard layout of the session (`null` if unknown)|
 |`input.pointerMove`|`x`, `y`|Moves the pointer to absolute logical coordinates|
 |`input.button`|`button`, `down`|`button` is 0 left, 1 middle, 2 right, 3 back, 4 forward|
-|`input.key`|`code` or `char`, `down`|`code` is a Linux evdev key code; `char` is one character of the US layout, pressed with Shift when it needs it. Held keys are remembered|
-|`input.release`||Releases the keys that `input.key` holds|
+|`input.key`|`code` or `char`, `down`|`code` is a Linux evdev key code; `char` is one character of the US layout, pressed with Shift when it needs it. Held keys are remembered: a release of a key that is not held, and a repeated press, do nothing|
+|`input.release`||Releases the keys that `input.key` holds; does not connect to the compositor if there are none|
 |`input.type`|`text`|Types characters of the US keyboard layout, and nothing if one of them is not on it or the session has another layout; at most 10,000 characters. Use `input.key` with key codes for other layouts|
 
 Input goes through the first backend that the session offers:

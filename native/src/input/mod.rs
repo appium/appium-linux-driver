@@ -79,6 +79,10 @@ impl KeyState {
         code: u32,
         down: bool,
     ) -> Result<(), BackendError> {
+        // W3C: a release of a key that is not held does nothing, and a key is held once however often it is pressed
+        if self.held.contains(&code) == down {
+            return Ok(());
+        }
         backend.key(code, down)?;
         self.held.retain(|&c| c != code);
         if down {
@@ -219,6 +223,10 @@ impl Input {
                 })
             }
             "input.release" => {
+                // Nothing to release without a connection or held keys, so do not connect for it
+                if self.backend.is_none() || self.keys.held.is_empty() {
+                    return Ok(json!({}));
+                }
                 self.run(|backend, keys| keys.release_all(backend).map(|()| json!({})))
             }
             "input.type" => {
@@ -819,5 +827,34 @@ mod tests {
             );
         }
         assert!(log.borrow().is_empty());
+    }
+
+    #[test]
+    fn ignores_a_release_of_a_key_that_is_not_held_and_a_repeated_press() {
+        let (mut input, log) = input();
+        for params in [
+            json!({"code": 30, "down": false}),
+            json!({"code": 30, "down": true}),
+            json!({"code": 30, "down": true}),
+            json!({"code": 42, "down": false}),
+            json!({"code": 30, "down": false}),
+            json!({"code": 30, "down": false}),
+        ] {
+            assert!(input.call("input.key", &params).is_ok());
+        }
+        assert_eq!(*log.borrow(), ["key 30 true", "key 30 false"]);
+    }
+
+    #[test]
+    fn does_not_connect_to_release_nothing() {
+        let (mut input, _, connects) = input_with(Behaviour::default());
+        assert!(input.call("input.release", &Value::Null).is_ok());
+        assert_eq!(connects.get(), 0);
+        // After a connection, with no key held, it still has nothing to do
+        assert!(input
+            .call("input.button", &json!({"button": 0, "down": true}))
+            .is_ok());
+        assert!(input.call("input.release", &Value::Null).is_ok());
+        assert_eq!(connects.get(), 1);
     }
 }

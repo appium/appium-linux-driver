@@ -1,7 +1,7 @@
 import {errors} from 'appium/driver.js';
 
 import {HelperRequestError} from './client.js';
-import {NULL_KEY, getSpecialKeyCode, isModifierCode, isSpecialKeyRange} from './keys.js';
+import {NULL_KEY, ensureKnownKey, getSpecialKeyCode, isModifierCode, isSpecialKeyRange} from './keys.js';
 import {ERROR_INVALID_PARAMS, ERROR_UNAVAILABLE} from './protocol.js';
 
 /** The part of the helper client that the input needs; lets tests answer in its place */
@@ -13,6 +13,8 @@ const KEY_CTRL = 29;
 const KEY_A = 30;
 const KEY_BACKSPACE = 14;
 const KEY_END = 107;
+/** Characters per `input.type`: a long text must not exceed the request size or time limits of the helper */
+const TYPE_CHUNK_CHARS = 2000;
 
 /** Keyboard input through the native helper. The helper's errors are reported as W3C driver errors */
 export class HelperInput {
@@ -21,32 +23,28 @@ export class HelperInput {
   /**
    * Presses or releases one key of a W3C key action.
    *
-   * @param value - A single character of the US layout, or a W3C special key such as `` (Enter)
+   * @param value - A single character of the US layout, or a W3C special key such as `\uE007` (Enter)
    * @param down - Press when true, release when false
    * @throws {errors.InvalidArgumentError} If the key does not exist on the US layout
    * @throws {errors.UnsupportedOperationError} If the session offers no input injection
    */
-  async key(value: string, down: boolean): Promise<void> {
+  async pressKey(value: string, down: boolean): Promise<void> {
+    ensureKnownKey(value);
     if (value === NULL_KEY) {
       return;
     }
     const code = getSpecialKeyCode(value);
-    if (code !== undefined) {
-      await this.send('input.key', {code, down});
-    } else if (isSpecialKeyRange(value)) {
-      throw new errors.InvalidArgumentError(`The special key ${toCodePoint(value)} is not supported`);
-    } else {
-      await this.send('input.key', {char: value, down});
-    }
+    await (code === undefined ? this.send('input.key', {char: value, down}) : this.send('input.key', {code, down}));
   }
 
   /**
    * Types text as Send Keys does: runs of characters are typed, special keys are pressed, and a modifier stays
-   * held until the NULL key or the end of the text.
+   * held until the NULL key or the end of the text. A special key that does not exist fails before anything is typed.
    *
-   * @param text - The text, which may contain W3C special keys
+   * @param text - The text, which may hold W3C special keys
    */
   async typeText(text: string): Promise<void> {
+    Array.from(text).forEach(ensureKnownKey);
     const heldCodes: number[] = [];
     let run = '';
     const flush = async () => {
@@ -56,11 +54,14 @@ export class HelperInput {
       // Typing releases the Shift that it presses itself, so with a modifier held every key is pressed on its own
       if (heldCodes.length > 0) {
         for (const char of run) {
-          await this.key(char, true);
-          await this.key(char, false);
+          await this.pressKey(char, true);
+          await this.pressKey(char, false);
         }
       } else {
-        await this.send('input.type', {text: run});
+        const chars = Array.from(run);
+        for (let start = 0; start < chars.length; start += TYPE_CHUNK_CHARS) {
+          await this.send('input.type', {text: chars.slice(start, start + TYPE_CHUNK_CHARS).join('')});
+        }
       }
       run = '';
     };
@@ -79,11 +80,11 @@ export class HelperInput {
           run += char;
         } else {
           await flush();
-          await this.key(char, true);
+          await this.pressKey(char, true);
           if (code !== undefined && isModifierCode(code)) {
             heldCodes.push(code);
           } else {
-            await this.key(char, false);
+            await this.pressKey(char, false);
           }
         }
       }
@@ -93,16 +94,22 @@ export class HelperInput {
     }
   }
 
-  /** Selects the content of the focused field and deletes it */
-  async clearFocused(): Promise<void> {
-    await this.chord(KEY_CTRL, KEY_A);
-    await this.send('input.key', {code: KEY_BACKSPACE, down: true});
-    await this.send('input.key', {code: KEY_BACKSPACE, down: false});
+  /**
+   * Moves the caret of the focused field to its end, then types the text.
+   *
+   * @param text - The text, which may hold W3C special keys
+   */
+  async appendText(text: string): Promise<void> {
+    Array.from(text).forEach(ensureKnownKey);
+    await this.pressChord(KEY_CTRL, KEY_END);
+    await this.typeText(text);
   }
 
-  /** Moves the caret of the focused field to its end */
-  async moveToEnd(): Promise<void> {
-    await this.chord(KEY_CTRL, KEY_END);
+  /** Selects the content of the focused field and deletes it */
+  async clearFocused(): Promise<void> {
+    await this.pressChord(KEY_CTRL, KEY_A);
+    await this.send('input.key', {code: KEY_BACKSPACE, down: true});
+    await this.send('input.key', {code: KEY_BACKSPACE, down: false});
   }
 
   /** Releases the keys that earlier key actions hold */
@@ -110,7 +117,7 @@ export class HelperInput {
     await this.send('input.release');
   }
 
-  private async chord(modifier: number, code: number): Promise<void> {
+  private async pressChord(modifier: number, code: number): Promise<void> {
     await this.send('input.key', {code: modifier, down: true});
     try {
       await this.send('input.key', {code, down: true});
@@ -143,8 +150,4 @@ export function toDriverError(error: unknown): Error {
     }
   }
   return error as Error;
-}
-
-function toCodePoint(key: string): string {
-  return `U+${key.codePointAt(0)?.toString(16).toUpperCase().padStart(4, '0')}`;
 }

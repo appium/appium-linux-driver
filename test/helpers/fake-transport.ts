@@ -15,6 +15,8 @@ export interface FakeNode {
   text?: string;
   /** Names of the `Action` interface; the interface is missing when unset */
   actions?: string[];
+  /** GrabFocus answers false */
+  refusesFocus?: boolean;
   /** Makes every call to this node fail with the given message */
   fail?: string;
 }
@@ -118,7 +120,7 @@ export class FakeTransport implements AtspiTransport {
         node.text = String(body?.[0]);
         return true as T;
       case 'org.a11y.atspi.Component.GrabFocus':
-        return true as T;
+        return !node.refusesFocus as T;
       default:
         throw new Error(`FakeTransport: unsupported call ${iface}.${member} (${JSON.stringify(body)})`);
     }
