@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import {describe, it} from 'node:test';
 
+import type {AppiumLogger} from '@appium/types';
+
 import {HelperClient} from '../../lib/helper/client.js';
 
 // A stand-in helper implementing the same line protocol as native/src/main.rs
@@ -16,7 +18,8 @@ rl.on('line', (line) => {
 });
 `;
 
-const start = () => HelperClient.start(process.execPath, ['-e', FAKE_HELPER]);
+const LOG = {debug() {}, warn() {}} as unknown as AppiumLogger;
+const start = () => HelperClient.start(process.execPath, LOG, ['-e', FAKE_HELPER]);
 
 describe('HelperClient', () => {
   it('matches responses to requests', async () => {

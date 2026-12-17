@@ -29,10 +29,6 @@ model {
       description 'Doctor checks that verify the host can automate Linux apps'
       metadata { paths 'lib/doctor/**' }
     }
-    logger = component 'logger' {
-      description 'Shared logger'
-      metadata { paths 'lib/logger.ts' }
-    }
     utils = component 'utils' {
       description 'Dependency-free helpers (/proc process tree, module root)'
       metadata { paths 'lib/utils.ts' }
@@ -43,13 +39,10 @@ model {
   linux.driver -> linux.commands
   linux.driver -> linux.protocol
   linux.driver -> linux.registry
-  linux.driver -> linux.logger
   linux.commands -> linux.atspi
   linux.commands -> linux.driver
-  linux.commands -> linux.logger
   linux.registry -> linux.atspi
   linux.atspi -> linux.utils
-  linux.helper -> linux.logger
   linux.helper -> linux.utils
   linux.doctor -> linux.atspi
   linux.doctor -> linux.helper

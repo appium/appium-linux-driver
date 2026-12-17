@@ -8,7 +8,6 @@ import {buildDocument} from '../atspi/tree.js';
 import {walkTree} from '../atspi/walker.js';
 import type {NodeInfo} from '../atspi/walker.js';
 import type {LinuxDriver} from '../driver.js';
-import {log} from '../logger.js';
 
 declare module '../driver.js' {
   interface LinuxDriver {
@@ -39,7 +38,7 @@ export async function findElOrEls(
   const search = async (): Promise<NodeInfo[]> => {
     let tree: NodeInfo;
     try {
-      tree = await walkTree(atspi.a11y, scope, {onWarning: (m) => log.debug(m)});
+      tree = await walkTree(atspi.a11y, scope, {onWarning: (m) => this.log.debug(m)});
     } catch (e) {
       if (context && isGoneError(e)) {
         throw new errors.StaleElementReferenceError(`The context element no longer exists`);

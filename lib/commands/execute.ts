@@ -1,7 +1,6 @@
 import type {StringRecord} from '@appium/types';
 
 import type {LinuxDriver} from '../driver.js';
-import {log} from '../logger.js';
 
 declare module '../driver.js' {
   interface LinuxDriver {
@@ -16,7 +15,7 @@ declare module '../driver.js' {
  * @param args - Arguments to pass to the script
  */
 export async function execute(this: LinuxDriver, script: string, args?: readonly any[] | StringRecord): Promise<any> {
-  log.info(`Executing extension command '${script}'`);
+  this.log.info(`Executing extension command '${script}'`);
   const formattedScript = String(script)
     .trim()
     .replace(/^linux:\s*/, 'linux: ');

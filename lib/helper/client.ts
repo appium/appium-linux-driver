@@ -4,7 +4,8 @@ import {existsSync} from 'node:fs';
 import path from 'node:path';
 import readline from 'node:readline';
 
-import {log} from '../logger.js';
+import type {AppiumLogger} from '@appium/types';
+
 import {getModuleRoot} from '../utils.js';
 import type {HelperInfo, HelperRequest, HelperResponse} from './protocol.js';
 
@@ -34,17 +35,20 @@ export class HelperClient {
   private readonly pending = new Map<number, Pending>();
   private closed = false;
 
-  private constructor(private readonly proc: ChildProcessWithoutNullStreams) {
+  private constructor(
+    private readonly proc: ChildProcessWithoutNullStreams,
+    private readonly log: AppiumLogger,
+  ) {
     readline.createInterface({input: proc.stdout}).on('line', (line) => this.onLine(line));
-    readline.createInterface({input: proc.stderr}).on('line', (line) => log.debug(`[helper] ${line}`));
+    readline.createInterface({input: proc.stderr}).on('line', (line) => this.log.debug(`[helper] ${line}`));
     proc.once('exit', (code, signal) => {
       this.closed = true;
       this.failAll(new Error(`The helper exited unexpectedly (code ${code}, signal ${signal})`));
     });
   }
 
-  static start(executable: string, args: readonly string[] = []): HelperClient {
-    return new HelperClient(spawn(executable, [...args], {stdio: ['pipe', 'pipe', 'pipe']}));
+  static start(executable: string, log: AppiumLogger, args: readonly string[] = []): HelperClient {
+    return new HelperClient(spawn(executable, [...args], {stdio: ['pipe', 'pipe', 'pipe']}), log);
   }
 
   async request<T = unknown>(method: string, params?: Record<string, unknown>): Promise<T> {
@@ -90,7 +94,7 @@ export class HelperClient {
     try {
       msg = JSON.parse(line) as HelperResponse;
     } catch {
-      log.warn(`Ignoring a non-JSON line from the helper: ${line}`);
+      this.log.warn(`Ignoring a non-JSON line from the helper: ${line}`);
       return;
     }
     const pending = this.pending.get(msg.id);

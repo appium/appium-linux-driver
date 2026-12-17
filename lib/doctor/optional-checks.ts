@@ -12,7 +12,7 @@ export class OptionalHelperCheck implements IDoctorCheck {
     if (!helper) {
       return doctor.nokOptional('The native helper binary cannot be found (needed for pointer/keyboard input)');
     }
-    const client = HelperClient.start(helper);
+    const client = HelperClient.start(helper, this.log);
     try {
       const info = await client.info();
       return doctor.okOptional(`The native helper ${info.version} (protocol ${info.protocol}) works at '${helper}'`);

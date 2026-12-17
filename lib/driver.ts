@@ -35,7 +35,6 @@ import {DEFAULT_LAUNCH_TIMEOUT_MS, LINUX_CONSTRAINTS} from './constraints.js';
 import type {LinuxConstraints} from './constraints.js';
 import {ElementRegistry} from './element-registry.js';
 import {executeMethodMap} from './execute-method-map.js';
-import {log} from './logger.js';
 import {newMethodMap} from './method-map.js';
 
 type LinuxDriverOpts = DriverOpts<LinuxConstraints>;
@@ -86,7 +85,7 @@ export class LinuxDriver
       try {
         await terminateApp(proc);
       } catch (e) {
-        log.warn(`Cannot terminate the application: ${(e as Error).message}`);
+        this.log.warn(`Cannot terminate the application: ${(e as Error).message}`);
       }
     }
     this.atspi?.close();
@@ -114,7 +113,7 @@ export class LinuxDriver
 
     let pid = processId as number | undefined;
     if (appPath) {
-      log.info(`Launching '${appPath}'`);
+      this.log.info(`Launching '${appPath}'`);
       this.launched = launchApp({
         command: appPath,
         args: (this.opts.arguments as string[] | undefined) ?? [],
@@ -135,7 +134,7 @@ export class LinuxDriver
     }
     this.appRef = this.appInfo.ref;
     const nodeCount = await waitForStableTree(this.atspi.a11y, this.appRef, timeoutMs);
-    log.info(`Attached to '${this.appInfo.name}' (pid ${pid}); its accessibility tree has ${nodeCount} nodes`);
+    this.log.info(`Attached to '${this.appInfo.name}' (pid ${pid}); its accessibility tree has ${nodeCount} nodes`);
   }
 
   private resetState(): void {
