@@ -19,7 +19,7 @@ use zbus::zvariant::{OwnedFd as DbusFd, OwnedObjectPath, Value};
 
 use super::keymap::{keysym_of, scratch_keysym, Keymap};
 use super::keys::layout_of_keymap;
-use super::{ensure_inside, Backend, BackendError, Unicode};
+use super::{ensure_inside, Backend, BackendError, Keysyms, Unicode};
 
 const DESTINATION: &str = "org.gnome.Mutter.RemoteDesktop";
 /// Bounds the handshake and the arrival of the devices
@@ -123,9 +123,19 @@ pub fn connect() -> Result<Box<dyn Backend>, String> {
     };
     libei.wait_for_devices(deadline)?;
     libei.settle()?;
-    let keymap = libei.read_keymap();
-    libei.layout = keymap.as_deref().and_then(layout_of_keymap);
-    libei.keymap = keymap.map(Keymap::parse);
+    libei.load_keymap();
+    // A helper that was killed in the middle of a text leaves its scratch keys in the keymap of the session
+    if libei.can_set_keymap && libei.keymap.as_ref().is_some_and(Keymap::has_scratch) {
+        libei
+            .reset_keymap()
+            .map_err(|_| "cannot reset the keymap that an earlier helper left".to_string())?;
+        libei.load_keymap();
+    }
+    if let Some(keymap) = libei.keymap.as_ref().filter(|_| libei.can_set_keymap) {
+        if keymap.capacity() == 0 {
+            eprintln!("the keymap has no free keys, so only characters of the layout can be typed");
+        }
+    }
     Ok(Box::new(libei))
 }
 
@@ -286,6 +296,12 @@ impl Libei {
             .map(|t| &t.device)
     }
 
+    fn load_keymap(&mut self) {
+        let keymap = self.read_keymap();
+        self.layout = keymap.as_deref().and_then(layout_of_keymap);
+        self.keymap = keymap.map(Keymap::parse);
+    }
+
     /// The text of the XKB keymap that the compositor gave to its virtual keyboard
     fn read_keymap(&self) -> Option<String> {
         let keymap = self.find(DeviceCapability::Keyboard)?.keymap()?;
@@ -333,9 +349,10 @@ impl Libei {
         Ok(())
     }
 
+    /// Puts the compositor's own keymap back; the flag stays set if that fails, so that the next call tries again
     fn reset_keymap(&mut self) -> Result<(), BackendError> {
-        self.keymap_changed = false;
         self.set_keymap(None)?;
+        self.keymap_changed = false;
         self.await_keyboard()
     }
 
@@ -480,11 +497,21 @@ impl Backend for Libei {
         })
     }
 
+    fn keysyms(&self) -> Option<&dyn Keysyms> {
+        Some(self)
+    }
+
+    fn keysyms_mut(&mut self) -> Option<&mut dyn Keysyms> {
+        Some(self)
+    }
+}
+
+impl Keysyms for Libei {
     fn unicode(&self) -> Unicode {
-        match (&self.keymap, self.can_set_keymap) {
-            (Some(_), true) => Unicode::Any,
-            (Some(_), false) => Unicode::Layout,
-            (None, _) => Unicode::None,
+        match &self.keymap {
+            Some(keymap) if self.can_set_keymap && keymap.capacity() > 0 => Unicode::Any,
+            Some(_) => Unicode::Layout,
+            None => Unicode::None,
         }
     }
 
@@ -495,17 +522,21 @@ impl Backend for Libei {
         let Some(keysym) = keysym_of(c) else {
             return false;
         };
-        keymap.has(keysym) || (self.can_set_keymap && keymap.capacity() > 0)
+        keymap.has(keysym) || self.unicode() == Unicode::Any
     }
 
     fn keysym_keeps_held(&self, c: char) -> bool {
+        !self.needs_key(c)
+    }
+
+    fn needs_key(&self, c: char) -> bool {
         let has = |k| self.keymap.as_ref().is_some_and(|m| m.has(k));
-        keysym_of(c).is_some_and(has)
+        !keysym_of(c).is_some_and(has)
     }
 
     fn keysym_batch(&self) -> usize {
-        match (&self.keymap, self.can_set_keymap) {
-            (Some(keymap), true) => keymap.capacity(),
+        match &self.keymap {
+            Some(keymap) if self.unicode() == Unicode::Any => keymap.capacity(),
             _ => usize::MAX,
         }
     }

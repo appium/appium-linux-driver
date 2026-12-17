@@ -19,10 +19,13 @@ use wayland_client::{Connection, Dispatch, EventQueue, Proxy, QueueHandle, WEnum
 use wayland_protocols::xdg::xdg_output::zv1::client::zxdg_output_manager_v1::ZxdgOutputManagerV1;
 use wayland_protocols::xdg::xdg_output::zv1::client::zxdg_output_v1::{self, ZxdgOutputV1};
 
+use zbus::blocking::connection::Builder as BusBuilder;
+use zbus::blocking::Proxy as BusProxy;
+
 use super::fake_input::org_kde_kwin_fake_input::OrgKdeKwinFakeInput;
 use super::keymap::{keysym_of, Keymap};
 use super::keys::layout_of_keymap;
-use super::{ensure_inside, wait_readable, Backend, BackendError, Unicode};
+use super::{ensure_inside, wait_readable, Backend, BackendError, Keysyms, Unicode};
 
 const CLIENT_NAME: &str = "appium-linux-helper";
 const MAX_KEYMAP_BYTES: usize = 1 << 20;
@@ -37,6 +40,10 @@ const ROUNDTRIP_TIMEOUT: Duration = Duration::from_secs(5);
 const BATCH: u32 = 64;
 /// The version of the interface that has `keyboard_keysym` (KWin 6.5)
 const KEYSYM_VERSION: u32 = 6;
+/// The first KWin that gives a keysym without a key a scratch key; 6.5 only types the keysyms that a key has
+const SCRATCH_KEYS_FROM: (u32, u32, u32) = (6, 6, 0);
+/// The first KWin that keeps held modifiers for a keysym that a key has (6.8 beta); before it they are replaced
+const KEEPS_MODIFIERS_FROM: (u32, u32, u32) = (6, 7, 91);
 
 /// The logical position and size of an output; the parts arrive in separate events
 #[derive(Default, Clone, Copy)]
@@ -109,6 +116,8 @@ pub struct Kwin {
     last_position: Option<(f64, f64)>,
     /// Requests sent since the compositor last confirmed
     pending: u32,
+    /// The version of KWin, if it could be read
+    version: Option<(u32, u32, u32)>,
 }
 
 /// Connects to the Wayland display of the session and binds KWin's fake input interface
@@ -155,7 +164,35 @@ pub fn connect() -> Result<Box<dyn Backend>, String> {
         last_motion: None,
         last_position: None,
         pending: 0,
+        version: kwin_version(),
     }))
+}
+
+/// Reads the version from KWin's support information; the Wayland interface has the same version in 6.5 and 6.6
+fn kwin_version() -> Option<(u32, u32, u32)> {
+    let bus = BusBuilder::session()
+        .ok()?
+        .method_timeout(ROUNDTRIP_TIMEOUT)
+        .build()
+        .ok()?;
+    let kwin = BusProxy::new(&bus, "org.kde.KWin", "/KWin", "org.kde.KWin").ok()?;
+    let info: String = kwin.call("supportInformation", &()).ok()?;
+    parse_version(&info)
+}
+
+fn parse_version(info: &str) -> Option<(u32, u32, u32)> {
+    let version = info
+        .lines()
+        .find_map(|line| line.strip_prefix("KWin version: "))?;
+    let mut numbers = version
+        .split(|c: char| !c.is_ascii_digit())
+        .filter(|part| !part.is_empty())
+        .map(|part| part.parse().ok());
+    Some((
+        numbers.next()??,
+        numbers.next()??,
+        numbers.next().flatten().unwrap_or(0),
+    ))
 }
 
 fn area(output: &OutputArea) -> Option<(i32, i32, i32, i32)> {
@@ -219,6 +256,11 @@ impl Kwin {
             self.confirm()?;
         }
         Ok(())
+    }
+
+    /// Whether a key of the layout types the keysym
+    fn has_key(&self, keysym: u32) -> bool {
+        self.state.keymap.as_ref().is_some_and(|m| m.has(keysym))
     }
 
     fn confirm(&mut self) -> Result<(), BackendError> {
@@ -291,21 +333,50 @@ impl Backend for Kwin {
         Ok(())
     }
 
+    fn keysyms(&self) -> Option<&dyn Keysyms> {
+        Some(self)
+    }
+
+    fn keysyms_mut(&mut self) -> Option<&mut dyn Keysyms> {
+        Some(self)
+    }
+}
+
+impl Keysyms for Kwin {
     fn unicode(&self) -> Unicode {
-        if self.fake_input.version() >= KEYSYM_VERSION {
+        if self.fake_input.version() < KEYSYM_VERSION {
+            Unicode::None
+        } else if self.version.is_some_and(|v| v >= SCRATCH_KEYS_FROM) {
             Unicode::Any
         } else {
-            Unicode::None
+            // KWin 6.5 drops a keysym that no key has, and an unknown version may be that
+            Unicode::Layout
         }
     }
 
     fn can_keysym(&self, c: char) -> bool {
-        self.fake_input.version() >= KEYSYM_VERSION && keysym_of(c).is_some()
+        let Some(keysym) = keysym_of(c) else {
+            return false;
+        };
+        match self.unicode() {
+            Unicode::None => false,
+            Unicode::Layout => self.has_key(keysym),
+            Unicode::Any => true,
+        }
     }
 
     fn keysym_keeps_held(&self, c: char) -> bool {
-        let keymap = self.state.keymap.as_ref();
-        keysym_of(c).is_some_and(|k| keymap.is_some_and(|m| m.has(k)))
+        self.version.is_some_and(|v| v >= KEEPS_MODIFIERS_FROM)
+            && keysym_of(c).is_some_and(|k| self.has_key(k))
+    }
+
+    /// KWin gives the keysyms their keys itself
+    fn prepare_keysyms(&mut self, _chars: &[char]) -> Result<(), BackendError> {
+        Ok(())
+    }
+
+    fn finish_keysyms(&mut self) -> Result<(), BackendError> {
+        Ok(())
     }
 
     /// KWin gives a character without a key a scratch key of its own, and releases it again
@@ -483,6 +554,17 @@ fn read_keymap(fd: OwnedFd, size: u32) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reads_the_version_of_kwin() {
+        let info = "Version\n=======\nKWin version: 6.6.7\nQt Version: 6.10.2\n";
+        assert_eq!(parse_version(info), Some((6, 6, 7)));
+        assert_eq!(parse_version("KWin version: 6.7.91"), Some((6, 7, 91)));
+        assert_eq!(parse_version("KWin version: 6.8"), Some((6, 8, 0)));
+        assert_eq!(parse_version("Qt Version: 6.10.2"), None);
+        assert!(parse_version("KWin version: 6.7.91") >= Some(KEEPS_MODIFIERS_FROM));
+        assert!(parse_version("KWin version: 6.7.6") < Some(KEEPS_MODIFIERS_FROM));
+    }
 
     #[test]
     fn waits_only_for_the_rest_of_the_settle_time() {

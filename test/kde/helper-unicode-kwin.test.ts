@@ -26,7 +26,7 @@ describe('native helper - Unicode typing on KWin', {timeout: 120_000}, () => {
   let app: ChildProcess;
   let appRef: ObjectRef;
 
-  const field = async (): Promise<ObjectRef> => {
+  const findField = async (): Promise<ObjectRef> => {
     const [ref] = await session.prepareLookup('accessibility id', SOURCE_VIEW, {first: true})({
       appRef,
       window: null,
@@ -34,13 +34,13 @@ describe('native helper - Unicode typing on KWin', {timeout: 120_000}, () => {
     assert.ok(ref, `no element with the accessibility id ${SOURCE_VIEW}`);
     return ref;
   };
-  const text = async () => await session.getText(await field());
+  const readText = async () => await session.getText(await findField());
   const expectText = async (expected: string) => {
     const deadline = Date.now() + 5000;
-    let actual = await text();
+    let actual = await readText();
     while (actual !== expected && Date.now() < deadline) {
       await new Promise((resolve) => setTimeout(resolve, 50));
-      actual = await text();
+      actual = await readText();
     }
     assert.equal(actual, expected);
   };

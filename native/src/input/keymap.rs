@@ -8,6 +8,8 @@ const UNICODE_KEYSYM: u32 = 0x0100_0000;
 const SCRATCH_CODES: [std::ops::RangeInclusive<u32>; 2] = [360..=445, 488..=550];
 /// The range of the free key codes that new scratch keys are declared in
 const DECLARED_CODES: std::ops::RangeInclusive<u32> = 488..=550;
+/// The keysyms of `scratch_keysym`: no layout key beyond the XKB key code 360 types one of these
+const UNICODE_KEYSYMS: std::ops::RangeInclusive<u32> = 0x0100_0100..=0x0110_ffff;
 /// How many scratch keys one keymap gets; Mutter has about 130 usable ones
 const MAX_SCRATCH_KEYS: usize = 120;
 
@@ -31,20 +33,18 @@ pub fn keysym_of(c: char) -> Option<u32> {
     }
 }
 
-/// A key that can take another keysym: an existing one that has a single symbol, or a free key code
-enum Slot {
-    Repoint(String),
-    Declare(u32),
-}
-
+/// A parsed XKB keymap: the keysyms that its keys type and the keys that can take another one
 pub struct Keymap {
     text: String,
     /// The keysyms of group 1 at levels 0 to 2, which Mutter's `NotifyKeyboardKeysym` can press
     reachable: HashSet<u32>,
     slots: Vec<Slot>,
+    /// Whether a key beyond the layout types a character, which a helper that was killed has left
+    scratch: bool,
 }
 
 impl Keymap {
+    /// Reads the keymap text; what it does not understand is left out, so that fewer keysyms are reachable
     pub fn parse(text: String) -> Self {
         let (symbols, keycodes) = (
             section(&text, "xkb_symbols"),
@@ -54,6 +54,7 @@ impl Keymap {
         let maximum = codes.maximum;
         let mut reachable = HashSet::new();
         let mut slots = Vec::new();
+        let mut scratch = false;
         for (name, body) in keys(symbols) {
             let levels = first_levels(body);
             reachable.extend(levels.iter().take(3).copied());
@@ -62,6 +63,7 @@ impl Keymap {
                 && code.is_some_and(|c| SCRATCH_CODES.iter().any(|r| r.contains(&c)))
             {
                 slots.push(Slot::Repoint(name.to_owned()));
+                scratch |= UNICODE_KEYSYMS.contains(&levels[0]);
             }
         }
         let used: HashSet<u32> = codes.by_name.values().copied().collect();
@@ -79,7 +81,13 @@ impl Keymap {
             text,
             reachable,
             slots,
+            scratch,
         }
+    }
+
+    /// Whether a scratch key of an earlier `with_scratch` is still in the keymap
+    pub fn has_scratch(&self) -> bool {
+        self.scratch
     }
 
     /// Whether a layout key types the keysym
@@ -122,12 +130,23 @@ impl Keymap {
     }
 }
 
+/// A key that can take another keysym: an existing one that has a single symbol, or a free key code
+enum Slot {
+    Repoint(String),
+    Declare(u32),
+}
+
 /// Replaces the single symbol of the key
 fn repoint(text: &str, name: &str, keysym: u32) -> Option<String> {
-    let start = text.find(&format!("key <{name}> {{"))?;
-    let open = start + text[start..].find('[')?;
-    let close = open + text[open..].find(']')?;
-    Some(format!("{}[ {keysym:#x} {}", &text[..open], &text[close..]))
+    let marker = format!("key <{name}> {{");
+    let body_start = text.find(&marker)? + marker.len();
+    let body = &text[body_start..];
+    let list = symbol_list(&body[..body.find('}')?])?;
+    Some(format!(
+        "{} {keysym:#x} {}",
+        &text[..body_start + list.start],
+        &text[body_start + list.end..]
+    ))
 }
 
 /// The body of a top-level `name "..." { ... };` section
@@ -169,17 +188,33 @@ fn keys(symbols: &str) -> impl Iterator<Item = (&str, &str)> {
     })
 }
 
-/// The keysyms of the first symbol list of a key (its first group) that has numeric entries
+/// The offsets inside the first symbol list of a key: the `[ ... ]` that follows `{` or `=`, not the group index of
+/// `symbols[1]`
+fn symbol_list(body: &str) -> Option<std::ops::Range<usize>> {
+    let mut previous = '{';
+    let mut start = None;
+    for (i, c) in body.char_indices() {
+        match (c, start) {
+            ('[', None) if previous == '{' || previous == '=' => start = Some(i + 1),
+            (']', Some(from)) => return Some(from..i),
+            _ => {}
+        }
+        if !c.is_whitespace() {
+            previous = c;
+        }
+    }
+    None
+}
+
+/// The keysyms of the first symbol list of a key (its first group) that are numeric
 fn first_levels(body: &str) -> Vec<u32> {
-    body.split('[')
-        .skip(1)
-        .filter_map(|list| list.split_once(']'))
-        .map(|(list, _)| {
-            list.split(',')
+    symbol_list(body)
+        .map(|list| {
+            body[list]
+                .split(',')
                 .filter_map(|s| u32::from_str_radix(s.trim().strip_prefix("0x")?, 16).ok())
-                .collect::<Vec<_>>()
+                .collect()
         })
-        .find(|levels| !levels.is_empty())
         .unwrap_or_default()
 }
 
@@ -224,6 +259,25 @@ xkb_symbols "pc_us_inet(evdev)" {
         assert!(!keymap.has(0x0100_00e9));
         // The keys with the symbols in a `symbols[1]` list are found as well
         assert!(keymap.has(0xffbe));
+    }
+
+    #[test]
+    fn repoints_a_single_level_key_that_is_written_with_its_type() {
+        let text = KEYMAP.replace(
+            "key <I128> {\t[ 0x1008ff4a ] };",
+            "key <I128> {\n\t\ttype= \"ONE_LEVEL\",\n\t\tsymbols[1]= [ 0x1008ff4a ]\n\t};",
+        );
+        let text = Keymap::parse(text).with_scratch(&['日']).unwrap();
+        assert!(text.contains(&format!("symbols[1]= [ {:#x} ]", scratch_keysym('日'))));
+        assert!(Keymap::parse(text).has(scratch_keysym('日')));
+    }
+
+    #[test]
+    fn recognizes_the_scratch_keys_that_an_earlier_helper_left() {
+        let keymap = Keymap::parse(KEYMAP.into());
+        assert!(!keymap.has_scratch());
+        let left = keymap.with_scratch(&['日']).unwrap();
+        assert!(Keymap::parse(left).has_scratch());
     }
 
     #[test]

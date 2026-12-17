@@ -68,19 +68,29 @@ pub trait Backend {
     fn flush(&mut self) -> Result<(), BackendError> {
         Ok(())
     }
+    /// The way to type by keysym, if the backend has one
+    fn keysyms(&self) -> Option<&dyn Keysyms> {
+        None
+    }
+    fn keysyms_mut(&mut self) -> Option<&mut dyn Keysyms> {
+        None
+    }
+}
+
+/// Typing by keysym, for the characters that the US layout has no key for. A text is typed as `prepare_keysyms`,
+/// `keysym` for each character, `finish_keysyms`, which are meant to be implemented together.
+pub trait Keysyms {
     /// Which characters `keysym` can type
-    fn unicode(&self) -> Unicode {
-        Unicode::None
-    }
+    fn unicode(&self) -> Unicode;
     /// Whether `keysym` can type the character
-    fn can_keysym(&self, _c: char) -> bool {
-        false
-    }
+    fn can_keysym(&self, c: char) -> bool;
     /// Whether `keysym` leaves the keys that are held alone: a character without a key of the layout does not
-    fn keysym_keeps_held(&self, _c: char) -> bool {
+    fn keysym_keeps_held(&self, c: char) -> bool;
+    /// Whether the character takes one of the keys that `prepare_keysyms` gives out
+    fn needs_key(&self, _c: char) -> bool {
         true
     }
-    /// The most distinct characters that one `prepare_keysyms` takes
+    /// The most distinct characters, which need a key, that one `prepare_keysyms` takes
     fn keysym_batch(&self) -> usize {
         usize::MAX
     }
@@ -90,17 +100,47 @@ pub trait Backend {
         true
     }
     /// Makes the characters ready for `keysym`, e.g. by giving them keys; `finish_keysyms` undoes it
-    fn prepare_keysyms(&mut self, _chars: &[char]) -> Result<(), BackendError> {
-        Ok(())
-    }
+    fn prepare_keysyms(&mut self, chars: &[char]) -> Result<(), BackendError>;
     /// Presses and releases the key of the character
-    fn keysym(&mut self, _c: char) -> Result<(), BackendError> {
-        Err(BackendError::Failed(
-            "the backend cannot type by keysym".into(),
-        ))
+    fn keysym(&mut self, c: char) -> Result<(), BackendError>;
+    /// Undoes `prepare_keysyms`; it is called after every prepare, also after a failed one or a failed typing
+    fn finish_keysyms(&mut self) -> Result<(), BackendError>;
+}
+
+/// The keysym typing of a backend, which is none for a backend without it
+impl dyn Backend + '_ {
+    fn unicode(&self) -> Unicode {
+        self.keysyms().map_or(Unicode::None, |k| k.unicode())
+    }
+    fn can_keysym(&self, c: char) -> bool {
+        self.keysyms().is_some_and(|k| k.can_keysym(c))
+    }
+    fn keysym_keeps_held(&self, c: char) -> bool {
+        self.keysyms().is_some_and(|k| k.keysym_keeps_held(c))
+    }
+    fn needs_key(&self, c: char) -> bool {
+        self.keysyms().is_none_or(|k| k.needs_key(c))
+    }
+    fn keysym_batch(&self) -> usize {
+        self.keysyms().map_or(usize::MAX, |k| k.keysym_batch())
+    }
+    fn mixes_codes_and_keysyms(&self) -> bool {
+        self.keysyms().is_none_or(|k| k.mixes_codes_and_keysyms())
+    }
+    fn prepare_keysyms(&mut self, chars: &[char]) -> Result<(), BackendError> {
+        self.keysyms_mut()
+            .map_or(Ok(()), |k| k.prepare_keysyms(chars))
+    }
+    fn keysym(&mut self, c: char) -> Result<(), BackendError> {
+        match self.keysyms_mut() {
+            Some(k) => k.keysym(c),
+            None => Err(BackendError::Failed(
+                "the backend cannot type by keysym".into(),
+            )),
+        }
     }
     fn finish_keysyms(&mut self) -> Result<(), BackendError> {
-        Ok(())
+        self.keysyms_mut().map_or(Ok(()), |k| k.finish_keysyms())
     }
 }
 
@@ -475,27 +515,36 @@ fn plan_text(backend: &dyn Backend, text: &str) -> Result<Vec<Step>, BackendErro
     if has_keysym && !backend.mixes_codes_and_keysyms() {
         for step in &mut steps {
             if let Step::Code(c, ..) = step {
-                if backend.can_keysym(*c) {
-                    *step = Step::Keysym(*c);
+                if !backend.can_keysym(*c) {
+                    return Err(BackendError::Invalid(format!(
+                        "cannot type {c:?} together with characters beyond the keyboard layout: it has no keysym"
+                    )));
                 }
+                *step = Step::Keysym(*c);
             }
         }
     }
     Ok(steps)
 }
 
-/// A character without a key of the layout drops the keys that are held: the keymap changes or the key is made up
+/// A keysym cannot follow a held key if it would drop it (a character without a key of the layout does: the keymap
+/// changes or the key is made up), or if the held key goes by another channel and the order is not kept
 fn ensure_nothing_held(
     backend: &dyn Backend,
     steps: &[Step],
     held: &[u32],
 ) -> Result<(), BackendError> {
-    let drops = steps
-        .iter()
-        .any(|step| matches!(step, Step::Keysym(c) if !backend.keysym_keeps_held(*c)));
-    if drops && !held.is_empty() {
+    let keysyms = || {
+        steps.iter().filter_map(|step| match step {
+            Step::Keysym(c) => Some(*c),
+            Step::Code(..) => None,
+        })
+    };
+    let drops = keysyms().any(|c| !backend.keysym_keeps_held(c));
+    let unordered = !backend.mixes_codes_and_keysyms() && keysyms().next().is_some();
+    if (drops || unordered) && !held.is_empty() {
         return Err(BackendError::Invalid(
-            "release the held keys first: a character beyond the keyboard layout would drop them"
+            "release the held keys first: typing by keysym would drop them or come before them"
                 .into(),
         ));
     }
@@ -516,7 +565,7 @@ fn type_steps(
         let mut len = 0;
         for step in rest {
             if let Step::Keysym(c) = step {
-                if !distinct.contains(c) {
+                if backend.needs_key(*c) && !distinct.contains(c) {
                     if distinct.len() == batch {
                         break;
                     }
@@ -538,12 +587,16 @@ fn type_chunk(
     distinct: &[char],
     shift_held: bool,
 ) -> Result<(), BackendError> {
-    if !distinct.is_empty() {
-        backend.prepare_keysyms(distinct)?;
-    }
-    let typed = chunk.iter().try_for_each(|step| match *step {
-        Step::Code(_, code, shift) => type_code(backend, code, shift && !shift_held),
-        Step::Keysym(c) => backend.keysym(c),
+    let prepared = if distinct.is_empty() {
+        Ok(())
+    } else {
+        backend.prepare_keysyms(distinct)
+    };
+    let typed = prepared.and_then(|()| {
+        chunk.iter().try_for_each(|step| match *step {
+            Step::Code(_, code, shift) => type_code(backend, code, shift && !shift_held),
+            Step::Keysym(c) => backend.keysym(c),
+        })
     });
     // Undo the preparation also after a failure; the failure of the typing is the one to report
     let finished = if distinct.is_empty() {
@@ -684,6 +737,9 @@ mod tests {
         /// A backend that cannot order key codes after keysyms
         no_mix: bool,
         fail_keysym: bool,
+        fail_prepare: bool,
+        /// With a value, the only characters that need a key
+        needs_key_chars: String,
     }
 
     struct Recorder {
@@ -728,6 +784,15 @@ mod tests {
             self.behaviour.flushes.set(self.behaviour.flushes.get() + 1);
             Ok(())
         }
+        fn keysyms(&self) -> Option<&dyn Keysyms> {
+            Some(self)
+        }
+        fn keysyms_mut(&mut self) -> Option<&mut dyn Keysyms> {
+            Some(self)
+        }
+    }
+
+    impl Keysyms for Recorder {
         fn unicode(&self) -> Unicode {
             self.behaviour.unicode
         }
@@ -750,7 +815,13 @@ mod tests {
         fn mixes_codes_and_keysyms(&self) -> bool {
             !self.behaviour.no_mix
         }
+        fn needs_key(&self, c: char) -> bool {
+            self.behaviour.needs_key_chars.is_empty() || self.behaviour.needs_key_chars.contains(c)
+        }
         fn prepare_keysyms(&mut self, chars: &[char]) -> Result<(), BackendError> {
+            if self.behaviour.fail_prepare {
+                return Err(BackendError::Failed("no keymap".into()));
+            }
             let chars: String = chars.iter().collect();
             self.log.borrow_mut().push(format!("prepare {chars}"));
             Ok(())
@@ -1284,6 +1355,61 @@ mod tests {
             *log.borrow(),
             ["key 29 true", "key 30 true", "key 30 false"]
         );
+    }
+
+    #[test]
+    fn refuses_a_keysym_after_a_held_key_when_the_order_is_not_kept() {
+        let (mut input, log, _) = input_with(Behaviour {
+            layout: Some("fr".into()),
+            layout_chars: "a".into(),
+            no_mix: true,
+            ..any_unicode()
+        });
+        assert!(input
+            .call("input.key", &json!({"code": 29, "down": true}))
+            .is_ok());
+        for result in [
+            input.call("input.key", &json!({"char": "a", "down": true})),
+            type_text(&mut input, "a"),
+        ] {
+            assert!(matches!(result, Err(InputError::InvalidParams(m)) if m.contains("held")));
+        }
+        assert_eq!(*log.borrow(), ["key 29 true"]);
+    }
+
+    #[test]
+    fn types_nothing_when_a_key_code_character_cannot_move_to_keysyms() {
+        let (mut input, log, _) = input_with(Behaviour {
+            no_mix: true,
+            unicode: Unicode::Layout,
+            layout_chars: "é".into(),
+            ..Behaviour::default()
+        });
+        // The tab has no keysym on this backend, but a keysym character is in the text
+        let result = type_text(&mut input, "é\t");
+        assert!(matches!(result, Err(InputError::InvalidParams(m)) if m.contains("together")));
+        assert!(log.borrow().is_empty());
+    }
+
+    #[test]
+    fn finishes_the_keysyms_when_the_preparation_fails() {
+        let (mut input, log, _) = input_with(Behaviour {
+            fail_prepare: true,
+            ..any_unicode()
+        });
+        assert!(type_text(&mut input, "é").is_err());
+        assert_eq!(*log.borrow(), ["finish"]);
+    }
+
+    #[test]
+    fn counts_only_the_characters_that_need_a_key_against_the_batch() {
+        let (mut input, log, _) = input_with(Behaviour {
+            batch: 1,
+            needs_key_chars: "日".into(),
+            ..any_unicode()
+        });
+        assert!(type_text(&mut input, "aé日b").is_ok());
+        assert_eq!(log.borrow().iter().filter(|l| *l == "finish").count(), 1);
     }
 
     #[test]

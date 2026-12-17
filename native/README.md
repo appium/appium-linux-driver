@@ -28,6 +28,9 @@ Input goes through the first backend that the session offers:
    that lists the interface (`X-KDE-Wayland-Interfaces`). Later KWin versions restrict only sandboxed clients. The
    screen area comes from `xdg_output` and the keyboard layout from the keymap that `wl_keyboard` sends. A press waits
    until the pointer has rested for 150 ms, an empirical delay after which Qt clients do not miss it.
+   A character beyond the layout goes by `keyboard_keysym` (interface version 6). KWin 6.5 serves that version but only
+   types a keysym that a key has, so the helper reads the KWin version from `org.kde.KWin.supportInformation` and
+   reports `layout` instead of `any` before 6.6 or when it cannot tell. Before 6.8 a keysym also drops the held modifiers.
 
 Without either, the helper answers with the error code `-32001` that names what was tried, and tries again after
 5 seconds; a lost connection is opened again on the next call. A key or button that is held keeps its libei device
