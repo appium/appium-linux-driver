@@ -35,7 +35,6 @@ import {DEFAULT_LAUNCH_TIMEOUT_MS, LINUX_CONSTRAINTS} from './constraints.js';
 import type {LinuxConstraints} from './constraints.js';
 import {ElementRegistry} from './element-registry.js';
 import {executeMethodMap} from './execute-method-map.js';
-import {newMethodMap} from './method-map.js';
 
 type LinuxDriverOpts = DriverOpts<LinuxConstraints>;
 type LinuxDriverCaps = DriverCaps<LinuxConstraints>;
@@ -45,7 +44,6 @@ export class LinuxDriver
   extends BaseDriver<LinuxConstraints, StringRecord>
   implements ExternalDriver<LinuxConstraints, string, StringRecord>
 {
-  static newMethodMap = newMethodMap;
   static executeMethodMap = executeMethodMap;
 
   /** Connection to the AT-SPI bus; set while a session is active */
