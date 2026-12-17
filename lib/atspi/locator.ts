@@ -1,6 +1,7 @@
 import type {Element} from '@xmldom/xmldom';
 import fontoxpath from 'fontoxpath';
 
+import {InvalidLocatorError} from '../locators/index.js';
 import type {TreeDocument} from './tree.js';
 import type {NodeInfo} from './walker.js';
 
@@ -11,17 +12,25 @@ import type {NodeInfo} from './walker.js';
  * @param expression - The XPath expression; it must select nodes
  * @param excludeRoot - For element-scoped lookups: the root element becomes the XPath context node, so `./button`
  *   and `*` mean its children, and it is left out of the result
- * @throws {Error} If the expression is malformed or does not select nodes
+ * @throws {InvalidLocatorError} If the expression is malformed, fails to evaluate or does not select nodes
  */
 export function selectNodes(tree: TreeDocument, expression: string, excludeRoot = false): NodeInfo[] {
   // oxlint-disable-next-line import/no-named-as-default-member -- fontoxpath is CommonJS: Node ESM sees no named exports
   const {evaluateXPath} = fontoxpath;
   const context = excludeRoot ? tree.root : tree.doc;
-  const result = evaluateXPath(expression, context as unknown as Node, null, null, evaluateXPath.ALL_RESULTS_TYPE);
+  let result: unknown[];
+  try {
+    result = evaluateXPath(expression, context as unknown as Node, null, null, evaluateXPath.ALL_RESULTS_TYPE);
+  } catch (e) {
+    throw new InvalidLocatorError((e as Error).message, {selector: expression, strategy: 'xpath'});
+  }
   const infos: NodeInfo[] = [];
-  for (const item of result as unknown[]) {
+  for (const item of result) {
     if (!isNode(item)) {
-      throw new TypeError(`XPath '${expression}' must select nodes, but it evaluated to a ${typeof item} value`);
+      throw new InvalidLocatorError(`The expression must select nodes, but it evaluated to a ${typeof item} value`, {
+        selector: expression,
+        strategy: 'xpath',
+      });
     }
     const info = tree.nodes.get(item as unknown as Element);
     if (info && !(excludeRoot && (item as unknown) === tree.root)) {

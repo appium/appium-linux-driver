@@ -1,5 +1,6 @@
 import {parseClassChain} from './class-chain.js';
 import type {QueryStep} from './class-chain.js';
+import {InvalidLocatorError} from './errors.js';
 import {parsePredicate} from './predicate.js';
 
 /** Strategies that are matched while the tree is read, without building the whole tree first */
@@ -26,9 +27,17 @@ export interface LazyQuery {
  * @param strategy - Locator strategy
  * @param selector - Locator value
  * @returns The query, or null if the strategy is not a lazy one
- * @throws {Error} If the selector is malformed
+ * @throws {InvalidLocatorError} If the selector is malformed
  */
 export function buildLazyQuery(strategy: string, selector: string): LazyQuery | null {
+  try {
+    return createLazyQuery(strategy, selector);
+  } catch (e) {
+    throw e instanceof InvalidLocatorError ? e.withStrategy(strategy) : e;
+  }
+}
+
+function createLazyQuery(strategy: string, selector: string): LazyQuery | null {
   const literal = quotePredicateLiteral(selector);
   switch (strategy) {
     case 'id':

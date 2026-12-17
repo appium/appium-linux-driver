@@ -63,6 +63,14 @@ describe('LinuxDriver - basic', {timeout: TEST_TIMEOUT}, () => {
     assert.equal(scoped.length, allButtons.length);
   });
 
+  it('should report a malformed locator as an invalid selector', async () => {
+    await assert.rejects(
+      async () => await driver!.findElements('-linux predicate string', `colour == 'red'`),
+      /invalid selector.*Unknown property 'colour'.*at position 0/s,
+    );
+    await assert.rejects(async () => await driver!.findElements('xpath', '//['), /invalid selector/);
+  });
+
   it('should click through the accessibility action', async () => {
     for (const id of ['calc_7_button', 'calc_add_button', 'calc_3_button']) {
       await (await driver!.$(`~${id}`)).click();

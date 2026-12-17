@@ -5,7 +5,12 @@ import {sleep} from 'asyncbox';
 import {isGoneError, getFieldsForAttributes, searchTree, selectNodes, buildDocument, walkTree} from '../atspi/index.js';
 import type {ObjectRef} from '../atspi/index.js';
 import type {LinuxDriver} from '../driver.js';
-import {buildLazyQuery, collectRequestedAttributes} from '../locators/index.js';
+import {
+  InvalidLocatorError,
+  SUPPORTED_STRATEGIES,
+  buildLazyQuery,
+  collectRequestedAttributes,
+} from '../locators/index.js';
 import type {LazyQuery} from '../locators/index.js';
 
 const POLL_INTERVAL_MS = 300;
@@ -33,17 +38,32 @@ export async function findElOrEls(
   mult: boolean,
   context?: string,
 ): Promise<any> {
-  const contextRef = context ? this.elements.resolve(util.unwrapElement(context)) : null;
-  const search = createSearch(this, strategy, selector, contextRef, mult);
+  try {
+    return await lookUpElements(this, strategy, selector, mult, context);
+  } catch (e) {
+    // The W3C error for a locator that cannot be used; the message says what is wrong with it
+    throw e instanceof InvalidLocatorError ? new errors.InvalidSelectorError(e.message) : e;
+  }
+}
+
+async function lookUpElements(
+  driver: LinuxDriver,
+  strategy: string,
+  selector: string,
+  mult: boolean,
+  context?: string,
+): Promise<any> {
+  const contextRef = context ? driver.elements.resolve(util.unwrapElement(context)) : null;
+  const search = createSearch(driver, strategy, selector, contextRef, mult);
 
   let matches = await search();
-  const deadline = Date.now() + (Number(this.implicitWaitMs) || 0);
+  const deadline = Date.now() + (Number(driver.implicitWaitMs) || 0);
   // Errors of a polling round (stale context, bus failure) must surface, so no waitForCondition here
   while (matches.length === 0 && Date.now() < deadline) {
     await sleep(Math.min(POLL_INTERVAL_MS, deadline - Date.now()));
     matches = await search();
   }
-  const wrap = (ref: ObjectRef) => util.wrapElement(this.elements.register(ref));
+  const wrap = (ref: ObjectRef) => util.wrapElement(driver.elements.register(ref));
   if (mult) {
     return matches.map(wrap);
   }
@@ -64,14 +84,11 @@ function createSearch(
   if (strategy === 'xpath') {
     return createXPathSearch(driver, selector, contextRef);
   }
-  let query: LazyQuery | null;
-  try {
-    query = buildLazyQuery(strategy, selector);
-  } catch (e) {
-    throw new errors.InvalidSelectorError((e as Error).message);
-  }
+  const query = buildLazyQuery(strategy, selector);
   if (!query) {
-    throw new errors.InvalidSelectorError(`Unsupported locator strategy '${strategy}'`);
+    throw new InvalidLocatorError(`the strategy is not supported; use one of: ${SUPPORTED_STRATEGIES.join(', ')}`, {
+      strategy,
+    });
   }
   return createLazySearch(driver, query, contextRef, mult);
 }
@@ -110,11 +127,7 @@ function createXPathSearch(
         ? await walkTree(atspi.a11y, contextRef, {fields, onWarning: (m) => driver.log.debug(m)})
         : await driver.walkScope(fields),
     );
-    try {
-      return selectNodes(buildDocument(tree), expression, Boolean(contextRef)).map((n) => n.ref);
-    } catch (e) {
-      throw new errors.InvalidSelectorError(`Invalid XPath '${expression}': ${(e as Error).message}`);
-    }
+    return selectNodes(buildDocument(tree), expression, Boolean(contextRef)).map((n) => n.ref);
   };
 }
 

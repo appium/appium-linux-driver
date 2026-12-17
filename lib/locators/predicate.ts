@@ -1,3 +1,5 @@
+import {InvalidLocatorError} from './errors.js';
+
 /** The value of an element property: text, a state, or a list of words */
 export type PropertyValue = string | boolean | readonly string[];
 
@@ -45,7 +47,7 @@ const WORD_OPERATORS = new Set(['CONTAINS', 'BEGINSWITH', 'ENDSWITH', 'LIKE', 'M
  * `[c]` (case-insensitive) and `[d]` (diacritic-insensitive) modifiers; combined with `AND`, `OR`, `NOT` and parentheses.
  *
  * @param text - The predicate string
- * @throws {Error} If the text is not a valid predicate
+ * @throws {InvalidLocatorError} If the text is not a valid predicate
  */
 export function parsePredicate(text: string): Predicate {
   return new PredicateParser(tokenize(text), text).parse();
@@ -59,6 +61,8 @@ export function combinePredicates(predicates: readonly Predicate[]): Predicate {
 interface Token {
   type: 'word' | 'string' | 'symbol';
   value: string;
+  /** Offset in the predicate */
+  position: number;
 }
 
 function tokenize(text: string): Token[] {
@@ -69,6 +73,7 @@ function tokenize(text: string): Token[] {
     if (/\s/.test(ch)) {
       i++;
     } else if (ch === "'" || ch === '"') {
+      const start = i;
       let value = '';
       i++;
       while (i < text.length && text[i] !== ch) {
@@ -78,23 +83,23 @@ function tokenize(text: string): Token[] {
         value += text[i++];
       }
       if (i >= text.length) {
-        throw new Error(`Unterminated string in predicate '${text}'`);
+        throw new InvalidLocatorError(`The string is not closed, expected ${ch}`, {selector: text, position: start});
       }
       i++;
-      tokens.push({type: 'string', value});
+      tokens.push({type: 'string', value, position: start});
     } else if (/\w/.test(ch)) {
       const start = i;
       while (i < text.length && /[\w.-]/.test(text[i])) {
         i++;
       }
-      tokens.push({type: 'word', value: text.slice(start, i)});
+      tokens.push({type: 'word', value: text.slice(start, i), position: start});
     } else {
       const two = text.slice(i, i + 2);
       const symbol = ['==', '!=', '<>', '&&', '||'].includes(two) ? two : ch;
       if (!'=!()[]{},&|<>'.includes(symbol[0])) {
-        throw new Error(`Unexpected character '${ch}' in predicate '${text}'`);
+        throw new InvalidLocatorError(`Unexpected character '${ch}'`, {selector: text, position: i});
       }
-      tokens.push({type: 'symbol', value: symbol});
+      tokens.push({type: 'symbol', value: symbol, position: i});
       i += symbol.length;
     }
   }
@@ -147,20 +152,25 @@ class PredicateParser {
   }
 
   private parseComparison(): Predicate {
-    const property = this.next('word').value;
+    const propertyToken = this.next('word');
+    const property = propertyToken.value;
     const kind = PROPERTY_KINDS.get(property);
     if (!kind) {
-      throw this.fail(`Unknown property '${property}'; use one of: ${[...PROPERTY_KINDS.keys()].join(', ')}`);
+      throw this.fail(
+        `Unknown property '${property}'; use one of: ${[...PROPERTY_KINDS.keys()].join(', ')}`,
+        propertyToken.position,
+      );
     }
+    const operatorAt = this.tokens[this.position]?.position;
     const operator = this.parseOperator();
     const modifiers = this.parseModifiers();
     const properties = new Set([property]);
     if (kind === 'boolean') {
-      return this.buildBoolean(property, operator, properties);
+      return this.buildBoolean(property, operator, properties, operatorAt);
     }
     if (kind === 'list') {
       if (operator !== 'CONTAINS') {
-        throw this.fail(`'${property}' only supports CONTAINS`);
+        throw this.fail(`'${property}' is a list and only supports CONTAINS`, operatorAt);
       }
       const wanted = fold(this.next('string').value, modifiers);
       return {
@@ -169,27 +179,34 @@ class PredicateParser {
         roles: null,
       };
     }
-    return this.buildString(property, operator, modifiers, properties);
+    return this.buildString(operator, modifiers, {property, properties});
   }
 
-  private buildBoolean(property: string, operator: string, properties: Set<string>): Predicate {
+  private buildBoolean(property: string, operator: string, properties: Set<string>, operatorAt?: number): Predicate {
     if (operator !== '==' && operator !== '!=') {
-      throw this.fail(`'${property}' only supports == and !=`);
+      throw this.fail(`'${property}' is a boolean and only supports == and !=`, operatorAt);
     }
-    const word = this.next().value.toLowerCase();
-    if (word !== 'true' && word !== 'false') {
-      throw this.fail(`'${property}' must be compared with TRUE or FALSE`);
+    const token = this.next();
+    const word = token.value.toLowerCase();
+    if (token.type !== 'word' || (word !== 'true' && word !== 'false')) {
+      throw this.fail(`'${property}' must be compared with TRUE or FALSE`, token.position);
     }
     const expected = (word === 'true') === (operator === '==');
     return {test: (r) => r(property) === expected, properties, roles: null};
   }
 
-  private buildString(property: string, operator: string, modifiers: string, properties: Set<string>): Predicate {
+  private buildString(
+    operator: string,
+    modifiers: string,
+    target: {property: string; properties: Set<string>},
+  ): Predicate {
+    const {property, properties} = target;
+    const valueAt = this.tokens[this.position]?.position;
     const literals =
       operator === 'IN'
         ? this.parseList().map((v) => fold(v, modifiers))
         : [fold(this.next('string').value, modifiers)];
-    const matches = this.createMatcher(operator, literals, modifiers);
+    const matches = this.createMatcher(operator, literals, modifiers, valueAt);
     const read = (r: PropertyReader) => fold(r(property) as string, modifiers);
     // A role comparison tells the search which nodes to skip without reading anything else
     const roles =
@@ -197,7 +214,12 @@ class PredicateParser {
     return {test: (r) => matches(read(r)), properties, roles};
   }
 
-  private createMatcher(operator: string, literals: string[], modifiers: string): (value: string) => boolean {
+  private createMatcher(
+    operator: string,
+    literals: string[],
+    modifiers: string,
+    valueAt?: number,
+  ): (value: string) => boolean {
     const [first] = literals;
     switch (operator) {
       case '==':
@@ -225,7 +247,7 @@ class PredicateParser {
         try {
           regex = new RegExp(`^(?:${first})$`, modifiers.includes('c') ? 'isu' : 'su');
         } catch (e) {
-          throw this.fail(`Invalid regular expression: ${(e as Error).message}`);
+          throw this.fail(`Invalid regular expression: ${(e as Error).message}`, valueAt);
         }
         return (v) => regex.test(v);
       }
@@ -244,7 +266,7 @@ class PredicateParser {
     if (token.type === 'word' && WORD_OPERATORS.has(value)) {
       return value;
     }
-    throw this.fail(`Unknown operator '${token.value}'`);
+    throw this.fail(`Unknown operator '${token.value}'`, token.position);
   }
 
   /** @returns The modifier letters of `[cd]`, or an empty string */
@@ -252,10 +274,11 @@ class PredicateParser {
     if (!this.acceptSymbol('[')) {
       return '';
     }
-    const letters = this.next('word').value.toLowerCase();
+    const lettersToken = this.next('word');
+    const letters = lettersToken.value.toLowerCase();
     this.expectSymbol(']');
     if (!/^[cd]+$/.test(letters)) {
-      throw this.fail(`Unknown modifier '[${letters}]'; use [c], [d] or [cd]`);
+      throw this.fail(`Unknown modifier '[${lettersToken.value}]'; use [c], [d] or [cd]`, lettersToken.position);
     }
     return letters;
   }
@@ -306,8 +329,9 @@ class PredicateParser {
     return token;
   }
 
-  private fail(message: string): Error {
-    return new Error(`${message} in predicate '${this.source}'`);
+  private fail(message: string, position?: number): InvalidLocatorError {
+    const at = position ?? this.tokens[this.position]?.position ?? this.source.length;
+    return new InvalidLocatorError(message, {selector: this.source, position: at});
   }
 }
 

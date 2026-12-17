@@ -101,3 +101,16 @@ order for `>` and `~`, and from the opposite end when negative. Results are alwa
     - Lookups from an element never leave that element: its parent, ancestors and siblings are not reachable, so an
       axis indicator at the start of a chain finds nothing.
     - The `[$predicate$]` form (a descendant satisfies the predicate) is not supported.
+
+## Errors
+
+A locator that cannot be used (an unknown strategy, a malformed predicate or class chain, an XPath that fails to
+evaluate or does not select elements) fails with the W3C `invalid selector` error right away, without waiting for the
+implicit timeout. The message names the strategy and the selector, says what is wrong and, where it can tell, the
+offset of the offending character (counted from 0):
+
+```text
+Invalid '-linux predicate string' locator 'colour == 'red'': Unknown property 'colour'; use one of: role, name, ... (at position 0)
+```
+
+A well-formed locator that matches nothing fails with `no such element`.

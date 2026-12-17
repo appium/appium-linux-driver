@@ -1,3 +1,4 @@
+import {InvalidLocatorError} from './errors.js';
 import {combinePredicates, parsePredicate} from './predicate.js';
 import type {Predicate} from './predicate.js';
 
@@ -37,13 +38,13 @@ export interface QueryStep {
  * the children; `..` is the parent (it has no role name and no index).
  *
  * @param text - The class chain
- * @throws {Error} If the text is not a valid class chain
+ * @throws {InvalidLocatorError} If the text is not a valid class chain
  */
 export function parseClassChain(text: string): QueryStep[] {
   const steps: QueryStep[] = [];
   let i = 0;
   let deep = false;
-  const fail = (message: string) => new Error(`${message} in class chain '${text}'`);
+  const fail = (message: string, at = i) => new InvalidLocatorError(message, {selector: text, position: at});
 
   while (i < text.length) {
     if (text.startsWith('**', i)) {
@@ -52,10 +53,12 @@ export function parseClassChain(text: string): QueryStep[] {
       }
       deep = true;
       i += 2;
-      if (i < text.length && text[i] !== '/') {
-        throw fail(`Expected '/' after '**'`);
+      if (i < text.length) {
+        if (text[i] !== '/') {
+          throw fail(`Expected '/' after '**'`);
+        }
+        i++;
       }
-      i++;
       continue;
     }
     const nameEnd = findNameEnd(text, i);
@@ -73,7 +76,7 @@ export function parseClassChain(text: string): QueryStep[] {
         if (index !== null) {
           throw fail('Predicates must come before the index');
         }
-        predicates.push(parsePredicate(text.slice(i + 2, close)));
+        predicates.push(parseNestedPredicate(text, i + 2, close));
         i = close + 2;
       } else {
         const close = text.indexOf(']', i);
@@ -103,13 +106,17 @@ export function parseClassChain(text: string): QueryStep[] {
     }
   }
   if (deep || steps.length === 0) {
-    throw fail('Missing role name');
+    throw fail('Missing role name', text.length);
   }
   return steps;
 }
 
 /** Splits the axis indicator off a step; `deep` is whether `**` came before it */
-function parseStepHead(head: string, deep: boolean, fail: (message: string) => Error): {axis: StepAxis; role: string} {
+function parseStepHead(
+  head: string,
+  deep: boolean,
+  fail: (message: string) => InvalidLocatorError,
+): {axis: StepAxis; role: string} {
   if (head === '..') {
     if (deep) {
       throw fail(`'**' cannot be followed by an axis`);
@@ -128,6 +135,15 @@ function parseStepHead(head: string, deep: boolean, fail: (message: string) => E
     throw fail(`'**' cannot be followed by an axis`);
   }
   return {axis: axis ?? (deep ? 'descendant' : 'child'), role};
+}
+
+/** Parses the predicate between the backticks, reporting errors at their place in the whole chain */
+function parseNestedPredicate(text: string, from: number, to: number): Predicate {
+  try {
+    return parsePredicate(text.slice(from, to));
+  } catch (e) {
+    throw e instanceof InvalidLocatorError ? e.rebase(text, from) : e;
+  }
 }
 
 /** @returns Where the role name of the step that starts at `from` ends */

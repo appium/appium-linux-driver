@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {describe, it} from 'node:test';
 
-import {buildLazyQuery, parseClassChain, parsePredicate} from '../../lib/locators/index.js';
+import {InvalidLocatorError, buildLazyQuery, parseClassChain, parsePredicate} from '../../lib/locators/index.js';
 import type {PropertyReader} from '../../lib/locators/index.js';
 
 const reader =
@@ -72,16 +72,31 @@ describe('parsePredicate', () => {
   });
 
   it('rejects malformed predicates with a useful message', () => {
-    assert.throws(() => parsePredicate("color == 'red'"), /Unknown property 'color'/);
-    assert.throws(() => parsePredicate("name ~ 'x'"), /Unexpected character '~'/);
-    assert.throws(() => parsePredicate("name == 'x"), /Unterminated string/);
-    assert.throws(() => parsePredicate("name == 'x' AND"), /ends too early/);
-    assert.throws(() => parsePredicate("name == 'x' name"), /Unexpected 'name'/);
-    assert.throws(() => parsePredicate('enabled == 1'), /TRUE or FALSE/);
-    assert.throws(() => parsePredicate("states == 'x'"), /only supports CONTAINS/);
-    assert.throws(() => parsePredicate("name MATCHES '('"), /Invalid regular expression/);
-    assert.throws(() => parsePredicate("name CONTAINS[x] 'a'"), /Unknown modifier/);
-    assert.throws(() => parsePredicate("name IN 'a'"), /IN expects a list/);
+    const rejected = (text: string, reason: RegExp, position: number) =>
+      assert.throws(
+        () => parsePredicate(text),
+        (e: unknown) => {
+          assert.ok(e instanceof InvalidLocatorError, `${text}: ${e}`);
+          assert.match(e.reason, reason, text);
+          assert.equal(e.position, position, text);
+          assert.equal(e.selector, text);
+          return true;
+        },
+      );
+    rejected("color == 'red'", /Unknown property 'color'; use one of: role, name/, 0);
+    rejected("name ~ 'x'", /Unexpected character '~'/, 5);
+    rejected("name == 'x", /not closed/, 8);
+    rejected("name == 'x' AND", /ends too early/, 15);
+    rejected("name == 'x' name", /Unexpected 'name'/, 12);
+    rejected('enabled == 1', /TRUE or FALSE/, 11);
+    rejected("states == 'x'", /only supports CONTAINS/, 7);
+    rejected("enabled CONTAINS 'x'", /only supports == and !=/, 8);
+    rejected("name MATCHES '('", /Invalid regular expression/, 13);
+    rejected("name CONTAINS[x] 'a'", /Unknown modifier '\[x\]'/, 14);
+    rejected("name IN 'a'", /IN expects a list/, 8);
+    rejected("name FOO 'a'", /Unknown operator 'FOO'/, 5);
+    rejected("(name == 'a'", /Expected '\)'/, 12);
+    rejected('', /ends too early/, 0);
   });
 });
 
@@ -125,27 +140,47 @@ describe('parseClassChain', () => {
     assert.equal(parseClassChain('**/menu item')[0].role, 'menu item');
   });
 
-  it('rejects malformed chains', () => {
-    for (const text of [
-      '',
-      '**',
-      'a/',
-      '/a',
-      'a//b',
-      'a[0]',
-      'a[2][3]',
-      'a[1][`name == "x"`]',
-      'a[`name == "x"]',
-      'a[x]',
-      '**/**/a',
-      '^',
-      '**/^a',
-      '**/..',
-      '..[1]',
-      '..a',
-    ]) {
-      assert.throws(() => parseClassChain(text), /class chain/, text);
-    }
+  it('rejects malformed chains and says where', () => {
+    const rejected = (text: string, reason: RegExp, position: number) =>
+      assert.throws(
+        () => parseClassChain(text),
+        (e: unknown) => {
+          assert.ok(e instanceof InvalidLocatorError, `${text}: ${e}`);
+          assert.match(e.reason, reason, text);
+          assert.equal(e.position, position, text);
+          assert.equal(e.selector, text);
+          return true;
+        },
+      );
+    rejected('', /Missing role name/, 0);
+    rejected('**', /Missing role name/, 2);
+    rejected('a/', /Trailing '\/'/, 2);
+    rejected('/a', /Missing role name/, 0);
+    rejected('a//b', /Missing role name/, 2);
+    rejected('a[0]', /non-zero index/, 1);
+    rejected('a[2][3]', /non-zero index/, 4);
+    rejected('a[x]', /non-zero index/, 1);
+    rejected('a[2][`name == "x"`]', /before the index/, 4);
+    rejected('a[`name == "x"]', /Unterminated predicate/, 1);
+    rejected('**/**/a', /Repeated '\*\*'/, 3);
+    rejected('**/^a', /cannot be followed by an axis/, 3);
+    rejected('**/..', /cannot be followed by an axis/, 3);
+    rejected('^', /Missing role name/, 0);
+    rejected('..[1]', /cannot have an index/, 2);
+    rejected('..a', /cannot have a role name/, 0);
+  });
+
+  it('reports errors of a predicate at their place in the chain', () => {
+    assert.throws(
+      () => parseClassChain('frame/button[`name == "a" AND colour == "b"`]'),
+      (e: unknown) => {
+        assert.ok(e instanceof InvalidLocatorError);
+        assert.equal(e.position, 'frame/button[`name == "a" AND '.length);
+        assert.equal(e.selector, 'frame/button[`name == "a" AND colour == "b"`]');
+        assert.match(e.reason, /Unknown property 'colour'/);
+        return true;
+      },
+    );
   });
 });
 
@@ -157,5 +192,16 @@ describe('buildLazyQuery', () => {
     assert.equal(buildLazyQuery('-linux class chain', 'button')?.includesRoot, false);
     assert.equal(buildLazyQuery('xpath', '//a'), null);
     assert.equal(buildLazyQuery('css selector', 'a'), null);
+  });
+
+  it('names the strategy in the errors', () => {
+    assert.throws(
+      () => buildLazyQuery('-linux predicate string', 'colour == 1'),
+      /^InvalidLocatorError: Invalid '-linux predicate string' locator 'colour == 1': Unknown property 'colour'; use one of: .* \(at position 0\)$/,
+    );
+    assert.throws(
+      () => buildLazyQuery('-linux class chain', 'a//b'),
+      /^InvalidLocatorError: Invalid '-linux class chain' locator 'a\/\/b': Missing role name \(at position 2\)$/,
+    );
   });
 });
