@@ -25,4 +25,7 @@
 
 - Function and method names start with a verb (`getRefKey`, `buildXPath`, `isGoneError`), also in tests and helpers.
   Names that Appium dictates (`elementDisplayed`, `findElOrEls`) are the exception.
+- A domain (`lib/atspi`, `lib/locators`) is used through its `index.ts` only, which exports what other domains need and
+  nothing else (lint enforces it). Reading the tree, building the XML document or running a query stay inside the
+  domain; callers ask for the result (`prepareLookup`, `readPageSource`).
 - In a module, exported members come first and private helpers after them, never in between.

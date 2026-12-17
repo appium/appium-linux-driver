@@ -1,0 +1,71 @@
+import assert from 'node:assert/strict';
+import {describe, it} from 'node:test';
+
+import {ElementGoneError, prepareLookup, readPageSource} from '../../lib/atspi/lookup.js';
+import {InvalidLocatorError} from '../../lib/locators/index.js';
+import {FakeTransport, createCalculatorApp, createRef} from '../helpers/fake-transport.js';
+
+const scope = {appRef: createRef('/root'), window: null};
+const paths = async (t: FakeTransport, strategy: string, selector: string, first = false) =>
+  (await prepareLookup(t, strategy, selector, {first})(scope)).map((r) => r.path);
+
+describe('prepareLookup', () => {
+  it('gives the same matches for the XPath and the lazy form of a locator', async () => {
+    const t = new FakeTransport(createCalculatorApp());
+    assert.deepEqual(await paths(t, 'xpath', '//button'), await paths(t, 'class name', 'button'));
+    assert.deepEqual(await paths(t, 'xpath', '//*[@name="7"]'), await paths(t, 'name', '7'));
+    assert.deepEqual(await paths(t, 'xpath', '//*[@accessibility-id="calc_add_button"]'), ['/bplus']);
+  });
+
+  it('returns only the first match when asked to', async () => {
+    const t = new FakeTransport(createCalculatorApp());
+    assert.deepEqual(await paths(t, 'xpath', '//button', true), ['/b7']);
+    assert.deepEqual(await paths(t, 'class name', 'button', true), ['/b7']);
+  });
+
+  it('rejects an unknown strategy and a malformed selector before reading anything', () => {
+    const t = new FakeTransport(createCalculatorApp());
+    assert.throws(() => prepareLookup(t, 'css selector', 'a'), /Invalid 'css selector' locator: .*one of: xpath/);
+    assert.throws(() => prepareLookup(t, '-linux class chain', 'a//b'), InvalidLocatorError);
+    assert.deepEqual(t.calls, []);
+  });
+
+  it('reports a malformed XPath when the lookup runs', async () => {
+    const t = new FakeTransport(createCalculatorApp());
+    await assert.rejects(async () => await prepareLookup(t, 'xpath', '//[')(scope), InvalidLocatorError);
+  });
+
+  it('searches below the context element only, and says when it is gone', async () => {
+    const t = new FakeTransport(createCalculatorApp());
+    const context = createRef('/panel');
+    for (const [strategy, selector] of [
+      ['xpath', './button'],
+      ['-linux class chain', 'button'],
+    ] as const) {
+      const found = await prepareLookup(t, strategy, selector)({...scope, context});
+      assert.deepEqual(
+        found.map((r) => r.path),
+        ['/b7', '/bplus'],
+      );
+    }
+    const nodes = createCalculatorApp();
+    nodes.find((n) => n.path === '/panel')!.fail = 'org.freedesktop.DBus.Error.UnknownObject';
+    for (const [strategy, selector] of [
+      ['xpath', './button'],
+      ['name', '7'],
+    ] as const) {
+      await assert.rejects(
+        async () => await prepareLookup(new FakeTransport(nodes), strategy, selector)({...scope, context}),
+        ElementGoneError,
+      );
+    }
+  });
+});
+
+describe('readPageSource', () => {
+  it('serializes the tree of the scope', async () => {
+    const source = await readPageSource(new FakeTransport(createCalculatorApp()), scope);
+    assert.match(source, /^<\?xml/);
+    assert.match(source, /accessibility-id="calc_7_button"/);
+  });
+});

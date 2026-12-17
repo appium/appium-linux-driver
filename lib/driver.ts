@@ -18,13 +18,11 @@ import {
   waitForApplication,
   waitForStableTree,
   SUPPORTED_STRATEGIES,
-  listScopeChildren,
-  walkWindowScope,
   WindowGoneError,
   connectAtspi,
   enableAccessibility,
 } from './atspi/index.js';
-import type {AppInfo, AtspiConnection, NodeFields, NodeInfo, ObjectRef, SearchScope} from './atspi/index.js';
+import type {AppInfo, AtspiConnection, ObjectRef} from './atspi/index.js';
 import {linuxListApplications} from './commands/applications.js';
 import {
   clear,
@@ -134,40 +132,12 @@ export class LinuxDriver
   }
 
   /**
-   * Reads the part of the tree that lookups and the page source work on: the current window (see `setWindow`)
-   * unless `searchAllWindows` is set, else the whole application.
+   * Runs `read` for the window that lookups and the page source are limited to: the current one (see `setWindow`)
+   * unless `searchAllWindows` is set, else null for the whole application.
    *
-   * @param fields - Which node data to read, everything by default
-   * @returns The application node with the scoped top-level objects as children
-   * @throws {errors.NoSuchWindowError} If the selected window was closed
+   * @throws {errors.NoSuchWindowError} If `read` finds that the selected window was closed
    */
-  async walkScope(fields?: NodeFields): Promise<NodeInfo> {
-    return await this.withWindowScope(async (window) => {
-      const {atspi, appRef} = this.requireApp();
-      return await walkWindowScope(atspi.a11y, appRef, window, {fields, onWarning: (m) => this.log.debug(m)});
-    });
-  }
-
-  /**
-   * Like `walkScope`, but only tells where a search starts, so that it can read the tree lazily.
-   *
-   * @returns The application root and the top-level objects of the current scope
-   * @throws {errors.NoSuchWindowError} If the selected window was closed
-   */
-  async getSearchScope(): Promise<SearchScope> {
-    return await this.withWindowScope(async (window) => {
-      const {atspi, appRef} = this.requireApp();
-      return {root: appRef, children: (await listScopeChildren(atspi.a11y, appRef, window)) ?? undefined};
-    });
-  }
-
-  /** @returns Applications that are registered with the AT-SPI registry */
-  async listApplications(): Promise<AppInfo[]> {
-    return await listApplications(this.requireApp().atspi.a11y);
-  }
-
-  /** Runs `read` for the window that lookups are limited to; null means the whole application */
-  private async withWindowScope<T>(read: (window: ObjectRef | null) => Promise<T>): Promise<T> {
+  async withSearchWindow<T>(read: (window: ObjectRef | null) => Promise<T>): Promise<T> {
     try {
       return await read(this.opts.searchAllWindows ? null : this.currentWindowRef);
     } catch (e) {
@@ -176,6 +146,11 @@ export class LinuxDriver
       }
       throw e;
     }
+  }
+
+  /** @returns Applications that are registered with the AT-SPI registry */
+  async listApplications(): Promise<AppInfo[]> {
+    return await listApplications(this.requireApp().atspi.a11y);
   }
 
   private async startSession(): Promise<void> {

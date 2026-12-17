@@ -1,4 +1,4 @@
-import {buildDocument, serializePretty} from '../atspi/index.js';
+import {readPageSource} from '../atspi/index.js';
 import type {LinuxDriver} from '../driver.js';
 
 declare module '../driver.js' {
@@ -9,5 +9,8 @@ declare module '../driver.js' {
 
 /** @returns The accessibility tree of the app (or of the current window, see `setWindow`) as indented XML */
 export async function getPageSource(this: LinuxDriver): Promise<string> {
-  return serializePretty(buildDocument(await this.walkScope()).doc);
+  const {atspi, appRef} = this.requireApp();
+  return await this.withSearchWindow(
+    async (window) => await readPageSource(atspi.a11y, {appRef, window}, (m) => this.log.debug(m)),
+  );
 }
