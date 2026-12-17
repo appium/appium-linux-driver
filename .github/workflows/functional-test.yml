@@ -25,9 +25,28 @@ jobs:
     runs-on: ubuntu-latest
     steps:
     - uses: actions/checkout@v7
-    # The test image holds Mutter, GNOME Calculator, Node.js and Rust; the sources are copied in
+    # The test image holds Mutter, GNOME Calculator, Node.js and Rust; its layers come from the Actions cache
+    - uses: docker/setup-buildx-action@v4
+    - name: Build the test image
+      uses: docker/build-push-action@v7
+      with:
+        context: docker
+        load: true
+        tags: appium-linux-driver-test
+        cache-from: type=gha
+        cache-to: type=gha,mode=max
+    # The container runs as uid 1001 ('tester'), so the directory must be writable for it
+    - uses: actions/cache@v6
+      with:
+        path: ~/.npm-docker
+        key: npm-${{ runner.os }}-${{ hashFiles('package.json') }}
+        restore-keys: npm-${{ runner.os }}-
     - name: Run the functional tests in the test image
-      run: >-
-        docker/run-in-docker.sh
-        'npm install --no-package-lock
-        && dbus-run-session -- scripts/ci/headless-gnome.sh scripts/ci/run-e2e.sh'
+      env:
+        SKIP_IMAGE_BUILD: 1
+      run: |
+        export NPM_CACHE_DIR="$HOME/.npm-docker"
+        mkdir -p "$NPM_CACHE_DIR" && chmod -R a+rwX "$NPM_CACHE_DIR"
+        docker/run-in-docker.sh \
+          'npm install --no-package-lock
+          && dbus-run-session -- scripts/ci/headless-gnome.sh scripts/ci/run-e2e.sh'
