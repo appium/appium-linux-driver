@@ -18,10 +18,11 @@ use wayland_client::protocol::wl_seat::{self, Capability, WlSeat};
 use wayland_client::{Connection, Dispatch, EventQueue, Proxy, QueueHandle, WEnum};
 use wayland_protocols::xdg::xdg_output::zv1::client::zxdg_output_manager_v1::ZxdgOutputManagerV1;
 use wayland_protocols::xdg::xdg_output::zv1::client::zxdg_output_v1::{self, ZxdgOutputV1};
-use wayland_protocols_plasma::fake_input::client::org_kde_kwin_fake_input::OrgKdeKwinFakeInput;
 
+use super::fake_input::org_kde_kwin_fake_input::OrgKdeKwinFakeInput;
+use super::keymap::{keysym_of, Keymap};
 use super::keys::layout_of_keymap;
-use super::{ensure_inside, wait_readable, Backend, BackendError};
+use super::{ensure_inside, wait_readable, Backend, BackendError, Unicode};
 
 const CLIENT_NAME: &str = "appium-linux-helper";
 const MAX_KEYMAP_BYTES: usize = 1 << 20;
@@ -34,6 +35,8 @@ const POINTER_SETTLE: Duration = Duration::from_millis(150);
 const ROUNDTRIP_TIMEOUT: Duration = Duration::from_secs(5);
 /// The key requests that are queued before the compositor has to confirm them
 const BATCH: u32 = 64;
+/// The version of the interface that has `keyboard_keysym` (KWin 6.5)
+const KEYSYM_VERSION: u32 = 6;
 
 /// The logical position and size of an output; the parts arrive in separate events
 #[derive(Default, Clone, Copy)]
@@ -56,6 +59,7 @@ struct State {
     xdg_manager: Option<ZxdgOutputManagerV1>,
     keyboard: Option<WlKeyboard>,
     layout: Option<String>,
+    keymap: Option<Keymap>,
     /// Set when the compositor has answered the last `wl_display.sync`
     synced: bool,
 }
@@ -114,8 +118,8 @@ pub fn connect() -> Result<Box<dyn Backend>, String> {
     let (globals, mut queue) = registry_queue_init::<State>(&connection)
         .map_err(|e| format!("cannot read the Wayland globals: {e}"))?;
     let qh = queue.handle();
-    // pointer_motion_absolute needs version 3 and keyboard_key version 4
-    let fake_input: OrgKdeKwinFakeInput = globals.bind(&qh, 4..=5, ()).map_err(|_| {
+    // pointer_motion_absolute needs version 3, keyboard_key version 4 and keyboard_keysym version 6
+    let fake_input: OrgKdeKwinFakeInput = globals.bind(&qh, 4..=6, ()).map_err(|_| {
         "org_kde_kwin_fake_input is not offered: the compositor is not KWin, or KWin does not permit this client \
          (set KWIN_WAYLAND_NO_PERMISSION_CHECKS=1 for it, or list the interface in the client's desktop file)"
             .to_string()
@@ -286,6 +290,32 @@ impl Backend for Kwin {
         }
         Ok(())
     }
+
+    fn unicode(&self) -> Unicode {
+        if self.fake_input.version() >= KEYSYM_VERSION {
+            Unicode::Any
+        } else {
+            Unicode::None
+        }
+    }
+
+    fn can_keysym(&self, c: char) -> bool {
+        self.fake_input.version() >= KEYSYM_VERSION && keysym_of(c).is_some()
+    }
+
+    fn keysym_keeps_held(&self, c: char) -> bool {
+        let keymap = self.state.keymap.as_ref();
+        keysym_of(c).is_some_and(|k| keymap.is_some_and(|m| m.has(k)))
+    }
+
+    /// KWin gives a character without a key a scratch key of its own, and releases it again
+    fn keysym(&mut self, c: char) -> Result<(), BackendError> {
+        let keysym = keysym_of(c)
+            .ok_or_else(|| BackendError::Invalid(format!("cannot type {c:?}: it has no keysym")))?;
+        // The release goes with the press: a keysym that is left down repeats
+        self.queue_request(|fake_input| fake_input.keyboard_keysym(keysym, PRESSED))?;
+        self.queue_request(|fake_input| fake_input.keyboard_keysym(keysym, RELEASED))
+    }
 }
 
 /// How much longer to wait before a press, given the time since the pointer moved
@@ -414,6 +444,7 @@ impl Dispatch<WlSeat, ()> for State {
                     }
                 }
                 state.layout = None;
+                state.keymap = None;
             }
             _ => {}
         }
@@ -435,16 +466,18 @@ impl Dispatch<WlKeyboard, ()> for State {
             size,
         } = event
         {
-            state.layout = read_layout(fd, size);
+            let text = read_keymap(fd, size);
+            state.layout = text.as_deref().and_then(layout_of_keymap);
+            state.keymap = text.map(Keymap::parse);
         }
     }
 }
 
-fn read_layout(fd: OwnedFd, size: u32) -> Option<String> {
+fn read_keymap(fd: OwnedFd, size: u32) -> Option<String> {
     let file = File::from(fd);
     let mut bytes = vec![0; (size as usize).min(MAX_KEYMAP_BYTES)];
     let read = file.read_at(&mut bytes, 0).ok()?;
-    layout_of_keymap(&String::from_utf8_lossy(&bytes[..read]))
+    Some(String::from_utf8_lossy(&bytes[..read]).into_owned())
 }
 
 #[cfg(test)]

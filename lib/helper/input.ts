@@ -15,7 +15,7 @@ const KEY_END = 107;
 /** Characters per `input.type`: a long text must not exceed the request size or time limits of the helper */
 const TYPE_CHUNK_CHARS = 2000;
 
-/** A key of a chord: an evdev code, or a character that is checked against the layout */
+/** A key of a chord: an evdev code, or a character that the helper resolves with the layout */
 type KeyRef = {code: number} | {char: string};
 
 /** Keyboard input through the native helper. The helper's errors are reported as W3C driver errors */
@@ -25,11 +25,11 @@ export class HelperInput {
   /**
    * Presses or releases one key of a W3C key action.
    *
-   * @param value - A single character of the US layout, or a W3C special key such as `\uE007` (Enter)
+   * @param value - A single character, or a W3C special key such as `\uE007` (Enter)
    * @param down - Press when true, release when false
    * @returns Whether the key changed its state: a key that is already pressed, or a release of one that is not,
    *   does nothing
-   * @throws {errors.InvalidArgumentError} If the key does not exist on the US layout
+   * @throws {errors.InvalidArgumentError} If the compositor cannot type the character
    * @throws {errors.UnsupportedOperationError} If the session offers no input injection
    */
   async pressKey(value: string, down: boolean): Promise<boolean> {
@@ -105,7 +105,7 @@ export class HelperInput {
 
   /** Selects the content of the focused field and deletes it */
   async clearFocused(): Promise<void> {
-    // The letter goes through the layout check: on another layout the same key code is another letter
+    // The letter is a character, so that it is the right key on another layout too
     await this.pressChord({code: KEY_CTRL}, {char: 'a'});
     await this.send('input.key', {code: KEY_BACKSPACE, down: true});
     await this.send('input.key', {code: KEY_BACKSPACE, down: false});

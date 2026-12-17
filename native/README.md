@@ -11,12 +11,12 @@ The driver starts it on demand and talks to it with newline-delimited JSON-RPC o
 |Method|Parameters|Notes|
 |---|---|---|
 |`ping`, `version`||`version` returns the helper and protocol versions|
-|`input.info`||`{backend, region, layout}`: the backend in use (`libei` or `kwin`), the logical screen area that pointer coordinates refer to (a position outside it is rejected), and the keyboard layout of the session (`null` if unknown)|
+|`input.info`||`{backend, region, layout, unicode}`: the backend in use (`libei` or `kwin`), the logical screen area that pointer coordinates refer to (a position outside it is rejected), the keyboard layout of the session (`null` if unknown), and which characters beyond the US layout it types by keysym: `any`, `layout` (only those on the layout) or `none`|
 |`input.pointerMove`|`x`, `y`|Moves the pointer to absolute logical coordinates|
 |`input.button`|`button`, `down`|`button` is 0 left, 1 middle, 2 right, 3 back, 4 forward|
-|`input.key`|`code` or `char`, `down`|`code` is a Linux evdev key code; `char` is one character of the US layout, pressed with Shift when it needs it. Held keys are remembered: a release of a key that is not held, and a repeated press, do nothing. Answers `{changed}`, whether the key changed its state|
+|`input.key`|`code` or `char`, `down`|`code` is a Linux evdev key code; `char` is one character, pressed with Shift when it needs it; one beyond the US layout is typed at the press by its keysym, and its release only ends it. Held keys are remembered: a release of a key that is not held, and a repeated press, do nothing. Answers `{changed}`, whether the key changed its state|
 |`input.release`||Releases the keys that `input.key` holds; does not connect to the compositor if there are none|
-|`input.type`|`text`|Types characters of the US keyboard layout (a Shift that `input.key` holds is left alone), and nothing if one of them is not on it or the session has another layout; at most 10,000 characters. Use `input.key` with key codes for other layouts|
+|`input.type`|`text`|Types the text: characters of the US layout by key codes (a Shift that `input.key` holds is left alone), the others by keysym as `unicode` of `input.info` allows. Nothing is typed if a character cannot be typed, or a key is held while a character beyond the layout would drop it; at most 10,000 characters|
 
 Input goes through the first backend that the session offers:
 

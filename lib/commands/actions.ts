@@ -17,7 +17,7 @@ declare module '../driver.js' {
  *
  * @param actions - The action sequences; the actions of one tick of all sequences run together
  * @throws {errors.UnsupportedOperationError} If a sequence uses a pointer or the wheel, or the session offers no input injection
- * @throws {errors.InvalidArgumentError} If an action is malformed or presses a key that the US layout does not have
+ * @throws {errors.InvalidArgumentError} If an action is malformed or presses a key that the compositor cannot type
  */
 export async function performActions(this: LinuxDriver, actions: ActionSequence[]): Promise<void> {
   const sequences = validate(actions);

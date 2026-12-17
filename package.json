@@ -29,6 +29,7 @@
     "native/Cargo.toml",
     "native/Cargo.lock",
     "native/src",
+    "native/protocols",
     "CHANGELOG.md",
     "LICENSE"
   ],

@@ -33,10 +33,21 @@ an element, the driver checks that the element took the focus, and it fails with
 
 ## Limits
 
-- Text set through AT-SPI can hold any Unicode character. Typing through the helper is limited to characters of the US
-  keyboard layout, because it sends key codes and the compositor turns them into characters with the keymap of the
-  session. A character that is not on that layout, or a session with another keyboard layout, is refused instead of
-  typing the wrong characters. Clear, which presses Ctrl+A, is refused on another layout for the same reason.
+- Text set through AT-SPI can hold any Unicode character. Typing through the helper reaches the characters of the US
+  keyboard layout with key codes, and any other character by its keysym, if the compositor allows it:
+
+  | Compositor                 | Characters beyond the US layout                                                        |
+  | -------------------------- | -------------------------------------------------------------------------------------- |
+  | KWin 6.5 or newer          | any character                                                                          |
+  | GNOME (Mutter) 50 or newer | any character: the helper gives the characters scratch keys for the time of the text   |
+  | GNOME (Mutter) 45 to 49    | only the characters on the keyboard layout of the session, e.g. `é` on a French layout |
+  | KWin before 6.5            | none; the session needs the US layout                                                  |
+
+  A character that cannot be typed makes the whole text fail before anything is typed. A session with another keyboard
+  layout types its characters by keysym where that works, and is refused where it does not.
+
+- A character beyond the keyboard layout drops the keys that are held, so it cannot follow a held Ctrl or Shift
+  (`invalid argument`); characters of the layout can.
 - The helper needs a compositor that it can inject input into: GNOME (Mutter) 45 or newer, or KWin. Without one
   `performActions`, `setValue` and `clear` fail with `unsupported operation` and the reason.
 - Keys go to the window that has the keyboard focus, which is not necessarily the window of the application.

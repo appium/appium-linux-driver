@@ -21,6 +21,7 @@ interface InputInfo {
   backend: string;
   region: {x: number; y: number; width: number; height: number};
   layout: string | null;
+  unicode: string;
 }
 
 // KCalc in a KWin session (scripts/ci/headless-kwin.sh): the helper reaches the compositor through KWin's fake input

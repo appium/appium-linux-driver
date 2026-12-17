@@ -3,6 +3,7 @@
 
 use std::collections::HashMap;
 use std::fs::File;
+use std::io::Write;
 use std::os::fd::{AsFd, OwnedFd};
 use std::os::unix::fs::FileExt;
 use std::os::unix::net::UnixStream;
@@ -16,8 +17,9 @@ use zbus::blocking::connection::Builder as BusBuilder;
 use zbus::blocking::{Connection as Bus, Proxy};
 use zbus::zvariant::{OwnedFd as DbusFd, OwnedObjectPath, Value};
 
+use super::keymap::{keysym_of, scratch_keysym, Keymap};
 use super::keys::layout_of_keymap;
-use super::{ensure_inside, Backend, BackendError};
+use super::{ensure_inside, Backend, BackendError, Unicode};
 
 const DESTINATION: &str = "org.gnome.Mutter.RemoteDesktop";
 /// Bounds the handshake and the arrival of the devices
@@ -31,6 +33,8 @@ const SETTLE_ROUNDS: u32 = 10;
 const FLUSH_TIMEOUT: Duration = Duration::from_secs(5);
 const CLIENT_NAME: &str = "appium-linux-helper";
 const MAX_KEYMAP_BYTES: usize = 1 << 20;
+/// How long the keyboard device may be missing after the keymap is reset: Mutter creates it again
+const KEYBOARD_TIMEOUT: Duration = Duration::from_secs(3);
 
 struct Tracked {
     device: Device,
@@ -53,7 +57,12 @@ enum Held {
 pub struct Libei {
     // The session is closed when the bus connection goes away, so both stay alive
     _bus: Bus,
-    _session: Proxy<'static>,
+    session: Proxy<'static>,
+    /// Whether the session has `SetKeymap`, which GNOME 50 added
+    can_set_keymap: bool,
+    /// Set while the keymap of the session is not the compositor's own
+    keymap_changed: bool,
+    keymap: Option<Keymap>,
     ctx: ei::Context,
     converter: EiEventConverter,
     connection: Connection,
@@ -93,13 +102,17 @@ pub fn connect() -> Result<Box<dyn Backend>, String> {
     session
         .call_method("Start", &())
         .map_err(|e| format!("cannot start the remote desktop session: {e}"))?;
+    let can_set_keymap = has_set_keymap(&bus, &path);
     let ctx = ei::Context::new(UnixStream::from(OwnedFd::from(fd))).map_err(|e| e.to_string())?;
     let resp = handshake(&ctx, deadline)?;
     let converter = EiEventConverter::new(&ctx, resp);
     let connection = converter.connection().clone();
     let mut libei = Libei {
         _bus: bus,
-        _session: session,
+        session,
+        can_set_keymap,
+        keymap_changed: false,
+        keymap: None,
         ctx,
         converter,
         connection,
@@ -110,8 +123,36 @@ pub fn connect() -> Result<Box<dyn Backend>, String> {
     };
     libei.wait_for_devices(deadline)?;
     libei.settle()?;
-    libei.layout = libei.read_layout();
+    let keymap = libei.read_keymap();
+    libei.layout = keymap.as_deref().and_then(layout_of_keymap);
+    libei.keymap = keymap.map(Keymap::parse);
     Ok(Box::new(libei))
+}
+
+/// A sealable memory file with the keymap, which `SetKeymap` reads as a C string
+fn keymap_file(text: &str) -> std::io::Result<File> {
+    let memfd = rustix::fs::memfd_create(
+        "keymap",
+        rustix::fs::MemfdFlags::ALLOW_SEALING | rustix::fs::MemfdFlags::CLOEXEC,
+    )?;
+    let mut file = File::from(memfd);
+    file.write_all(text.as_bytes())?;
+    file.write_all(&[0])?;
+    Ok(file)
+}
+
+/// Whether the session offers `SetKeymap`; Mutter before 50 does not
+fn has_set_keymap(bus: &Bus, path: &OwnedObjectPath) -> bool {
+    let introspect = || -> zbus::Result<String> {
+        Proxy::new(
+            bus,
+            DESTINATION,
+            path.to_owned(),
+            "org.freedesktop.DBus.Introspectable",
+        )?
+        .call("Introspect", &())
+    };
+    introspect().is_ok_and(|xml| xml.contains("\"SetKeymap\""))
 }
 
 /// The client side of the EI handshake, which gives up at the deadline
@@ -245,14 +286,57 @@ impl Libei {
             .map(|t| &t.device)
     }
 
-    /// The layout in the XKB keymap that the compositor gave to its virtual keyboard
-    fn read_layout(&self) -> Option<String> {
+    /// The text of the XKB keymap that the compositor gave to its virtual keyboard
+    fn read_keymap(&self) -> Option<String> {
         let keymap = self.find(DeviceCapability::Keyboard)?.keymap()?;
         let file = File::from(keymap.fd.try_clone().ok()?);
         let mut bytes = vec![0; (keymap.size as usize).min(MAX_KEYMAP_BYTES)];
         // read_at does not move the offset that the duplicate shares with the original descriptor
         let read = file.read_at(&mut bytes, 0).ok()?;
-        layout_of_keymap(&String::from_utf8_lossy(&bytes[..read]))
+        Some(String::from_utf8_lossy(&bytes[..read]).into_owned())
+    }
+
+    /// Sets the keymap of the session, or resets it to the compositor's own with None
+    fn set_keymap(&mut self, text: Option<&str>) -> Result<(), BackendError> {
+        let failed = |e: &dyn std::fmt::Display| BackendError::Failed(format!("SetKeymap: {e}"));
+        let file = text.map(keymap_file).transpose().map_err(|e| failed(&e))?;
+        let mut options: HashMap<&str, Value> = HashMap::new();
+        if let Some(file) = &file {
+            options.insert("keymap-type", Value::U32(0));
+            options.insert("xkb-keymap-format", Value::U32(1));
+            options.insert(
+                "xkb-keymap",
+                Value::Fd(zbus::zvariant::Fd::from(file.as_fd())),
+            );
+            options.insert("lock-keymap", Value::Bool(false));
+        }
+        self.session
+            .call_method("SetKeymap", &(options,))
+            .map(|_| ())
+            .map_err(|e| failed(&e))
+    }
+
+    /// Waits until Mutter has created the keyboard device again after a keymap change
+    fn await_keyboard(&mut self) -> Result<(), BackendError> {
+        let lost = |e: String| BackendError::Lost(e);
+        self.settle().map_err(lost)?;
+        let deadline = Instant::now() + KEYBOARD_TIMEOUT;
+        while self.find(DeviceCapability::Keyboard).is_none() {
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return Err(BackendError::Lost(
+                    "the compositor offered no keyboard after the keymap change".into(),
+                ));
+            }
+            self.pump(left).map_err(lost)?;
+        }
+        Ok(())
+    }
+
+    fn reset_keymap(&mut self) -> Result<(), BackendError> {
+        self.keymap_changed = false;
+        self.set_keymap(None)?;
+        self.await_keyboard()
     }
 
     /// Sends the events of `send` to the device with the capability. A device that has keys or buttons held keeps
@@ -394,6 +478,90 @@ impl Backend for Libei {
                 keyboard.key(code, state);
             }
         })
+    }
+
+    fn unicode(&self) -> Unicode {
+        match (&self.keymap, self.can_set_keymap) {
+            (Some(_), true) => Unicode::Any,
+            (Some(_), false) => Unicode::Layout,
+            (None, _) => Unicode::None,
+        }
+    }
+
+    fn can_keysym(&self, c: char) -> bool {
+        let Some(keymap) = &self.keymap else {
+            return false;
+        };
+        let Some(keysym) = keysym_of(c) else {
+            return false;
+        };
+        keymap.has(keysym) || (self.can_set_keymap && keymap.capacity() > 0)
+    }
+
+    fn keysym_keeps_held(&self, c: char) -> bool {
+        let has = |k| self.keymap.as_ref().is_some_and(|m| m.has(k));
+        keysym_of(c).is_some_and(has)
+    }
+
+    fn keysym_batch(&self) -> usize {
+        match (&self.keymap, self.can_set_keymap) {
+            (Some(keymap), true) => keymap.capacity(),
+            _ => usize::MAX,
+        }
+    }
+
+    /// The key events go through EIS, which does not keep their order with the keysyms of the session
+    fn mixes_codes_and_keysyms(&self) -> bool {
+        false
+    }
+
+    fn prepare_keysyms(&mut self, chars: &[char]) -> Result<(), BackendError> {
+        let Some(keymap) = &self.keymap else {
+            return Ok(());
+        };
+        let missing: Vec<char> = chars
+            .iter()
+            .copied()
+            .filter(|&c| !keysym_of(c).is_some_and(|k| keymap.has(k)))
+            .collect();
+        if missing.is_empty() {
+            return Ok(());
+        }
+        let text = keymap.with_scratch(&missing).ok_or_else(|| {
+            BackendError::Invalid("the text has more new characters than one keymap holds".into())
+        })?;
+        // Set the flag first: a failure may have changed the keymap
+        self.keymap_changed = true;
+        self.set_keymap(Some(&text))
+    }
+
+    fn keysym(&mut self, c: char) -> Result<(), BackendError> {
+        let keymap = self.keymap.as_ref();
+        let layout_keysym = keysym_of(c).filter(|&k| keymap.is_some_and(|m| m.has(k)));
+        // A character that no key has is on a scratch key, set by `prepare_keysyms`
+        let keysym = layout_keysym.unwrap_or_else(|| scratch_keysym(c));
+        for down in [true, false] {
+            self.session
+                .call_method("NotifyKeyboardKeysym", &(keysym, down))
+                .map_err(|e| BackendError::Failed(format!("NotifyKeyboardKeysym: {e}")))?;
+        }
+        Ok(())
+    }
+
+    fn finish_keysyms(&mut self) -> Result<(), BackendError> {
+        if self.keymap_changed {
+            self.reset_keymap()?;
+        }
+        Ok(())
+    }
+}
+
+impl Drop for Libei {
+    /// The keymap outlives the session that set it
+    fn drop(&mut self) {
+        if self.keymap_changed {
+            let _ = self.set_keymap(None);
+        }
     }
 }
 

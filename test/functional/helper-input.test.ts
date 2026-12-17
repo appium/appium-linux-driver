@@ -22,6 +22,7 @@ const KEY_8 = 9;
 interface InputInfo {
   backend: string;
   layout: string | null;
+  unicode: string;
   region: {x: number; y: number; width: number; height: number};
 }
 
@@ -109,7 +110,34 @@ describe('native helper - input', {timeout: TEST_TIMEOUT}, () => {
     );
   });
 
-  it('should reject characters that the layout does not have', async () => {
-    await assert.rejects(async () => await helper.request('input.type', {text: 'é'}), /US keyboard layout/);
+  it('should type characters that the layout does not have', async () => {
+    const {unicode} = await helper.request<InputInfo>('input.info');
+    assert.equal(unicode, 'any');
+    // Mixed with the keys of the US layout, in the order that they are given
+    await helper.request('input.type', {text: '7é日😀ß€+Ж'});
+    await expectExpression('7é日😀ß€+Ж');
+    // The keymap is back to the compositor's own: the next text needs no change of it
+    await helper.request('input.type', {text: '3'});
+    await expectExpression('7é日😀ß€+Ж3');
+  });
+
+  it('should type more new characters than one keymap holds', async () => {
+    const text = Array.from({length: 300}, (_, i) => String.fromCodePoint(0x4e00 + i)).join('');
+    await helper.request('input.type', {text});
+    await expectExpression(text);
+  });
+
+  it('should reject a character that has no keysym before typing anything', async () => {
+    await assert.rejects(
+      async () => await helper.request('input.type', {text: 'a\u0001'}),
+      (e: unknown) => e instanceof HelperRequestError && e.code === ERROR_INVALID_PARAMS,
+    );
+    assert.equal(await expression(), '');
+  });
+
+  it('should press a character beyond the layout as a key', async () => {
+    await helper.request('input.key', {char: 'é', down: true});
+    await helper.request('input.key', {char: 'é', down: false});
+    await expectExpression('é');
   });
 });
