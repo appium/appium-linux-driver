@@ -7,6 +7,8 @@ title: Locator Strategies
 tree is read: they only read the properties they look at, skip the branches that cannot match, and `findElement` stops
 at the first match. Every lookup reads a fresh snapshot of the tree, and honours the implicit wait timeout.
 
+See [Locator Performance](../guides/locator-performance.md) for how the strategies compare in speed.
+
 | Strategy | Matches | Example |
 |--|--|--|
 | `id` | `accessibility-id` attribute | `calc_7_button` |
