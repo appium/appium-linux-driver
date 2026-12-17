@@ -21,11 +21,12 @@ Input goes through the first backend that the session offers:
 
 1. **libei** on the EIS socket of a Mutter RemoteDesktop session, opened on the first `input.*` call. That needs GNOME
    (Mutter) 45 or newer, where `ConnectToEIS` was added to the RemoteDesktop service.
-2. **KWin's `org_kde_kwin_fake_input`** Wayland protocol, on the display of `WAYLAND_DISPLAY`. KWin drops the input of a
-   client that it does not trust without an error, so this works in the sessions that the tests start
-   (`KWIN_WAYLAND_NO_PERMISSION_CHECKS=1`, see `scripts/ci/headless-kwin.sh`), not in the desktop session of a user. The
+2. **KWin's `org_kde_kwin_fake_input`** Wayland protocol, on the display of `WAYLAND_DISPLAY`. KWin 6.0 to 6.7
+   offers that interface only to a trusted client, so the bind fails elsewhere; the sessions that the tests start set
+   `KWIN_WAYLAND_NO_PERMISSION_CHECKS=1` (see `scripts/ci/headless-kwin.sh`), and a desktop session needs a desktop file
+   that lists the interface (`X-KDE-Wayland-Interfaces`). Later KWin versions restrict only sandboxed clients. The
    screen area comes from `xdg_output` and the keyboard layout from the keymap that `wl_keyboard` sends. A press waits
-   until the pointer has rested for 150 ms, because a client misses a press that follows a move too closely.
+   until the pointer has rested for 150 ms, an empirical delay after which Qt clients do not miss it.
 
 Without either, the helper answers with the error code `-32001` that names what was tried, and tries again after
 5 seconds; a lost connection is opened again on the next call. A key or button that is held keeps its libei device

@@ -3,7 +3,7 @@ name = "appium-linux-helper"
 version = "0.0.0"
 edition = "2021"
 rust-version = "1.89"
-description = "Native helper of appium-linux-driver: input injection (libei), screen capture (PipeWire) and compositor-specific channels"
+description = "Native helper of appium-linux-driver: input injection (libei, KWin) and, planned, screen capture (PipeWire)"
 license = "Apache-2.0"
 publish = false
 

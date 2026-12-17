@@ -1,7 +1,7 @@
 //! Native helper of appium-linux-driver.
 //!
 //! Speaks newline-delimited JSON-RPC on stdin/stdout (see `lib/helper/protocol.ts`); logs go to stderr.
-//! Input injection (libei) lives in `input`; screen capture (PipeWire) and KWin's `fake_input` are planned.
+//! Input injection (libei, KWin's `fake_input`) lives in `input`; screen capture (PipeWire) is planned.
 //! They hand out file descriptors, which Node.js cannot receive.
 
 mod input;

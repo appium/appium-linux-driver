@@ -38,6 +38,10 @@ pub trait Backend {
     fn button(&mut self, code: u32, down: bool) -> Result<(), BackendError>;
     /// `code` is a Linux evdev key code
     fn key(&mut self, code: u32, down: bool) -> Result<(), BackendError>;
+    /// Called after every operation; a backend that queues requests sends and confirms them here
+    fn flush(&mut self) -> Result<(), BackendError> {
+        Ok(())
+    }
 }
 
 /// Why an `input.*` call failed
@@ -147,12 +151,17 @@ impl Input {
         op: impl FnOnce(&mut dyn Backend) -> Result<T, BackendError>,
     ) -> Result<T, InputError> {
         let backend = self.backend()?;
-        op(backend.as_mut()).map_err(|e| {
-            if matches!(e, BackendError::Lost(_)) {
-                self.backend = None;
-            }
-            e.into()
-        })
+        let result = op(backend.as_mut());
+        // Flush after a failure too, so that the releases queued by the cleanup are sent
+        let flushed = backend.flush();
+        result
+            .and_then(|value| flushed.map(|()| value))
+            .map_err(|e| {
+                if matches!(e, BackendError::Lost(_)) {
+                    self.backend = None;
+                }
+                e.into()
+            })
     }
 
     fn backend(&mut self) -> Result<&mut Box<dyn Backend>, InputError> {
@@ -274,20 +283,48 @@ fn tap(
     Ok(())
 }
 
-/// Mutter's RemoteDesktop service answers fast when it is missing, so it goes first; then KWin
+/// The compositor-specific backends in the order they are tried: Mutter's RemoteDesktop service answers fast when it
+/// is missing, so it goes first
+#[cfg(target_os = "linux")]
+type ConnectFn = fn() -> Result<Box<dyn Backend>, String>;
+
+#[cfg(target_os = "linux")]
+const BACKENDS: [(&str, ConnectFn); 2] = [
+    ("GNOME (Mutter)", libei::connect),
+    ("KDE (KWin)", kwin::connect),
+];
+
 #[cfg(target_os = "linux")]
 fn connect_to_compositor() -> Result<Box<dyn Backend>, String> {
-    let mutter = match libei::connect() {
-        Ok(backend) => return Ok(backend),
-        Err(e) => e,
-    };
-    let kwin = match kwin::connect() {
-        Ok(backend) => return Ok(backend),
-        Err(e) => e,
-    };
+    let mut failures = Vec::new();
+    for (label, connect) in BACKENDS {
+        match connect() {
+            Ok(backend) => return Ok(backend),
+            Err(e) => failures.push(format!("{label}: {e}")),
+        }
+    }
     Err(format!(
-        "no way to inject input was found. GNOME (Mutter): {mutter}. KDE (KWin): {kwin}"
+        "no way to inject input was found. {}",
+        failures.join(". ")
     ))
+}
+
+/// Waits until the socket has data; false if the time is up
+#[cfg(target_os = "linux")]
+fn wait_readable(fd: std::os::fd::BorrowedFd<'_>, timeout: Duration) -> Result<bool, String> {
+    use rustix::event::{poll, PollFd, PollFlags, Timespec};
+    let mut fds = [PollFd::new(&fd, PollFlags::IN)];
+    let timeout = Timespec {
+        tv_sec: timeout.as_secs() as _,
+        tv_nsec: timeout.subsec_nanos() as _,
+    };
+    loop {
+        match poll(&mut fds, Some(&timeout)) {
+            Ok(ready) => return Ok(ready > 0),
+            Err(rustix::io::Errno::INTR) => continue,
+            Err(e) => return Err(e.to_string()),
+        }
+    }
 }
 
 #[cfg(not(target_os = "linux"))]
@@ -319,6 +356,8 @@ mod tests {
         fail_key_call: Option<usize>,
         lose_connection: bool,
         layout: Option<String>,
+        /// Counts the `flush` calls of all backends made from this behaviour
+        flushes: Rc<Cell<usize>>,
     }
 
     struct Recorder {
@@ -357,6 +396,10 @@ mod tests {
                 });
             }
             self.log.borrow_mut().push(format!("key {code} {down}"));
+            Ok(())
+        }
+        fn flush(&mut self) -> Result<(), BackendError> {
+            self.behaviour.flushes.set(self.behaviour.flushes.get() + 1);
             Ok(())
         }
     }
@@ -581,5 +624,21 @@ mod tests {
             ensure_inside((0, 0, 0, 0), 0.0, 0.0),
             Err(BackendError::Failed(_))
         ));
+    }
+
+    #[test]
+    fn flushes_the_backend_after_every_operation_even_a_failed_one() {
+        let flushes = Rc::new(Cell::new(0));
+        let (mut input, _, _) = input_with(Behaviour {
+            fail_key_call: Some(2),
+            flushes: flushes.clone(),
+            ..Behaviour::default()
+        });
+        assert!(input
+            .call("input.button", &json!({"button": 0, "down": true}))
+            .is_ok());
+        assert_eq!(flushes.get(), 1);
+        assert!(input.call("input.type", &json!({"text": "ab"})).is_err());
+        assert_eq!(flushes.get(), 2);
     }
 }

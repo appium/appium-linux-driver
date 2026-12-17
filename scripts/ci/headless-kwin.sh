@@ -7,8 +7,11 @@ set -euo pipefail
 export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-$(mktemp -d)}"
 chmod 700 "$XDG_RUNTIME_DIR"
 export XDG_SESSION_TYPE=wayland WAYLAND_DISPLAY=wayland-0 QT_QPA_PLATFORM=wayland
-# KWin ignores the fake input of a client that it does not trust; this session is private to the tests
+# KWin 6.0 to 6.7 offers the fake input interface only to a trusted client; this session is private to the tests
 export KWIN_WAYLAND_NO_PERMISSION_CHECKS=1
+
+# A socket that exists before KWin starts belongs to another compositor, and the wait below would accept it
+[ ! -e "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY" ] || { echo "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY exists already; use another XDG_RUNTIME_DIR" >&2; exit 1; }
 
 KWIN_LOG="${KWIN_LOG:-/tmp/kwin.log}"
 kwin_wayland --virtual --no-lockscreen --width "${VIRTUAL_WIDTH:-1280}" --height "${VIRTUAL_HEIGHT:-800}" \

@@ -18,7 +18,7 @@ npm run build
 - `lib/atspi/`: AT-SPI client over D-Bus (transport, tree walker, XML tree, element operations).
 - `lib/commands/`: Appium commands, attached to `LinuxDriver`.
 - `lib/helper/`: client of the native helper process.
-- `native/`: the Rust helper (input injection through libei; capture is planned).
+- `native/`: the Rust helper (input injection through libei and KWin; capture is planned).
 - `prebuilds/`: the helper binaries per `<platform>-<arch>`. Not in git: CI builds them and the release ships them.
 - `docker/`, `scripts/ci/`: headless test environment and the development container.
 

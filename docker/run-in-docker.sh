@@ -13,8 +13,11 @@ set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 target="${IMAGE_TARGET:-gnome}"
 image="appium-linux-driver-$target"
+# KWin needs SYS_NICE; GNOME does not
+caps=()
+[ "$target" != kde ] || caps=(--cap-add=SYS_NICE)
 [ -n "${SKIP_IMAGE_BUILD:-}" ] || docker build --target "$target" -t "$image" "$root/docker"
-docker run --rm --cap-add=SYS_NICE -v "$root":/src:ro -v "${NPM_CACHE_DIR:-appium-linux-driver-npm-cache}":/home/tester/.npm \
+docker run --rm "${caps[@]}" -v "$root":/src:ro -v "${NPM_CACHE_DIR:-appium-linux-driver-npm-cache}":/home/tester/.npm \
   -v "${CARGO_CACHE_DIR:-appium-linux-driver-cargo-cache}":/home/tester/.cargo-cache \
   -e CARGO_HOME=/home/tester/.cargo-cache -e CARGO_TARGET_DIR=/home/tester/.cargo-cache/target \
   "$image" bash -c '

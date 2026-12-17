@@ -52,14 +52,14 @@ jobs:
     - uses: actions/cache@v6
       with:
         path: ~/.npm-docker
-        key: npm-${{ runner.os }}-${{ matrix.target }}-${{ hashFiles('package.json') }}
-        restore-keys: npm-${{ runner.os }}-${{ matrix.target }}-
+        key: npm-${{ runner.os }}-${{ hashFiles('package.json') }}
+        restore-keys: npm-${{ runner.os }}-
     # The registry and the build output of the helper, so that only its own code is compiled
     - uses: actions/cache@v6
       with:
         path: ~/.cargo-docker
-        key: cargo-${{ runner.os }}-${{ matrix.target }}-${{ hashFiles('native/Cargo.lock') }}
-        restore-keys: cargo-${{ runner.os }}-${{ matrix.target }}-
+        key: cargo-${{ runner.os }}-${{ hashFiles('native/Cargo.lock') }}
+        restore-keys: cargo-${{ runner.os }}-
     - name: Run the functional tests in the test image
       env:
         SKIP_IMAGE_BUILD: 1
