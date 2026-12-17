@@ -1,5 +1,4 @@
-import {buildDocument, serializePretty} from '../atspi/tree.js';
-import {walkTree} from '../atspi/walker.js';
+import {buildDocument, serializePretty, walkTree} from '../atspi/index.js';
 import type {LinuxDriver} from '../driver.js';
 
 declare module '../driver.js' {

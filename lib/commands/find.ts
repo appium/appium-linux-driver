@@ -2,11 +2,8 @@ import {errors} from 'appium/driver.js';
 import {util} from 'appium/support.js';
 import {waitForCondition} from 'asyncbox';
 
-import {isGoneError} from '../atspi/element-ops.js';
-import {selectNodes, toXPath} from '../atspi/locator.js';
-import {buildDocument} from '../atspi/tree.js';
-import {walkTree} from '../atspi/walker.js';
-import type {NodeInfo} from '../atspi/walker.js';
+import {isGoneError, selectNodes, toXPath, buildDocument, walkTree} from '../atspi/index.js';
+import type {NodeInfo} from '../atspi/index.js';
 import type {LinuxDriver} from '../driver.js';
 
 declare module '../driver.js' {

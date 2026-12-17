@@ -10,11 +10,10 @@ import {
   isGoneError,
   readNode,
   setTextContents,
-} from '../atspi/element-ops.js';
-import type {Rect} from '../atspi/element-ops.js';
-import type {ObjectRef} from '../atspi/transport.js';
-import {isEnabled, roleToTag} from '../atspi/tree.js';
-import type {NodeInfo} from '../atspi/walker.js';
+  isEnabled,
+  roleToTag,
+} from '../atspi/index.js';
+import type {Rect, ObjectRef, NodeInfo} from '../atspi/index.js';
 import type {LinuxDriver} from '../driver.js';
 
 declare module '../driver.js' {

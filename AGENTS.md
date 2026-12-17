@@ -17,4 +17,6 @@
   mixin cycles with `lib/driver.ts` (a command module types `this` as the driver class that attaches it); each
   carries a `reason`. A new command module adds such an entry: run `npm run arch:baseline` and give it that
   `reason`. A longer cycle is a bug: a helper that other modules import must not import the driver.
+- Other components import `lib/atspi` and `lib/utils` through their `index.ts` barrel only; files inside a
+  component import their siblings directly, never the barrel (that would create a cycle).
 - Preview the diagrams with `npx likec4 start architecture`.

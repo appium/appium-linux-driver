@@ -11,10 +11,16 @@ import type {
 } from '@appium/types';
 import {BaseDriver, errors} from 'appium/driver.js';
 
-import {launchApp, listApplications, terminateApp, waitForApplication, waitForStableTree} from './atspi/app.js';
-import type {AppInfo} from './atspi/app.js';
-import {connectAtspi, enableAccessibility} from './atspi/transport.js';
-import type {AtspiConnection, ObjectRef} from './atspi/transport.js';
+import {
+  launchApp,
+  listApplications,
+  terminateApp,
+  waitForApplication,
+  waitForStableTree,
+  connectAtspi,
+  enableAccessibility,
+} from './atspi/index.js';
+import type {AppInfo, AtspiConnection, ObjectRef} from './atspi/index.js';
 import {linuxListApplications} from './commands/applications.js';
 import {
   clear,

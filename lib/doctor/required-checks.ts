@@ -1,7 +1,7 @@
 import type {AppiumLogger, DoctorCheckResult, IDoctorCheck} from '@appium/types';
 import {console as cliConsole, doctor} from 'appium/support.js';
 
-import {connectAtspi} from '../atspi/transport.js';
+import {connectAtspi} from '../atspi/index.js';
 
 /** Checks that the host runs Linux */
 export class LinuxPlatformCheck implements IDoctorCheck {

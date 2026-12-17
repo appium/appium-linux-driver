@@ -2,8 +2,8 @@ import {errors} from 'appium/driver.js';
 import {util} from 'appium/support.js';
 import {LRUCache} from 'lru-cache';
 
-import {refKey} from './atspi/transport.js';
-import type {ObjectRef} from './atspi/transport.js';
+import {refKey} from './atspi/index.js';
+import type {ObjectRef} from './atspi/index.js';
 
 /** Upper bound of remembered elements; the least recently used ones are forgotten first */
 export const MAX_REGISTERED_ELEMENTS = 10_000;

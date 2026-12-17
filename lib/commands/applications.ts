@@ -1,4 +1,4 @@
-import type {AppInfo} from '../atspi/app.js';
+import type {AppInfo} from '../atspi/index.js';
 import type {LinuxDriver} from '../driver.js';
 
 declare module '../driver.js' {
