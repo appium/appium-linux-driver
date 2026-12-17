@@ -4,7 +4,16 @@ import type {ChildProcess} from 'node:child_process';
 import {waitForCondition} from 'asyncbox';
 
 import {isSameOrDescendant} from '../utils/index.js';
-import {ATSPI, REGISTRY_ROOT, getBusPid, isNullRef, unwrapVariant} from './transport.js';
+import {
+  ATSPI,
+  REGISTRY_ROOT,
+  callObject,
+  createRef,
+  getBusPid,
+  getRefBus,
+  isNullRef,
+  unwrapVariant,
+} from './transport.js';
 import type {AtspiTransport, ObjectRef} from './transport.js';
 import {countNodes, walkTree} from './walker.js';
 
@@ -81,26 +90,19 @@ export async function terminateApp(proc: ChildProcess, graceMs = 3000): Promise<
 
 /** Applications that are registered with the AT-SPI registry */
 export async function listApplications(a11y: AtspiTransport): Promise<AppInfo[]> {
-  const children = await a11y.call<string[][]>(
-    REGISTRY_ROOT.bus,
-    REGISTRY_ROOT.path,
-    `${ATSPI}.Accessible`,
-    'GetChildren',
-  );
+  const children = await callObject<string[][]>(a11y, REGISTRY_ROOT, `${ATSPI}.Accessible`, 'GetChildren');
   const apps = await Promise.all(
     children
-      .map(([bus, path]): ObjectRef => ({bus, path}))
+      .map(([bus, path]) => createRef(bus, path))
       .filter((ref) => !isNullRef(ref))
       .map(async (ref): Promise<AppInfo | null> => {
         try {
           const [name, pid] = await Promise.all([
-            a11y
-              .call<unknown>(ref.bus, ref.path, 'org.freedesktop.DBus.Properties', 'Get', 'ss', [
-                `${ATSPI}.Accessible`,
-                'Name',
-              ])
-              .then((v) => String(unwrapVariant(v) ?? '')),
-            getBusPid(a11y, ref.bus).catch(() => null),
+            callObject<unknown>(a11y, ref, 'org.freedesktop.DBus.Properties', 'Get', 'ss', [
+              `${ATSPI}.Accessible`,
+              'Name',
+            ]).then((v) => String(unwrapVariant(v) ?? '')),
+            getBusPid(a11y, getRefBus(ref)).catch(() => null),
           ]);
           return {ref, name, pid};
         } catch {

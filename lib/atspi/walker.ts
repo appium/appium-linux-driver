@@ -1,6 +1,6 @@
 import {getRoleName} from './roles.js';
 import {decodeStates} from './states.js';
-import {ATSPI, isNullRef, getRefKey, unwrapVariant} from './transport.js';
+import {ATSPI, callObject, createRef, isNullRef, getRefKey, unwrapVariant} from './transport.js';
 import type {AtspiTransport, ObjectRef} from './transport.js';
 
 const ACCESSIBLE = `${ATSPI}.Accessible`;
@@ -124,7 +124,7 @@ export async function readRole(
   ref: ObjectRef,
   limit: Limiter = runDirectly,
 ): Promise<number> {
-  return await limit(async () => await transport.call<number>(ref.bus, ref.path, ACCESSIBLE, 'GetRole'));
+  return await limit(async () => await callObject<number>(transport, ref, ACCESSIBLE, 'GetRole'));
 }
 
 /**
@@ -138,7 +138,7 @@ export async function readDetails(
   limit: Limiter = runDirectly,
 ): Promise<NodeDetails> {
   const call = <T>(member: string, iface = ACCESSIBLE, sig?: string, body?: unknown[]) =>
-    limit(async () => await transport.call<T>(ref.bus, ref.path, iface, member, sig, body));
+    limit(async () => await callObject<T>(transport, ref, iface, member, sig, body));
   const [states, interfaces, props] = await Promise.all([
     fields.states ? call<number[]>('GetState') : Promise.resolve([] as number[]),
     fields.interfaces ? call<string[]>('GetInterfaces') : Promise.resolve([] as string[]),
@@ -157,8 +157,8 @@ export async function readChildRefs(
   ref: ObjectRef,
   limit: Limiter = runDirectly,
 ): Promise<ObjectRef[]> {
-  const raw = await limit(async () => await transport.call<string[][]>(ref.bus, ref.path, ACCESSIBLE, 'GetChildren'));
-  return raw.map(([bus, path]): ObjectRef => ({bus, path})).filter((c) => !isNullRef(c));
+  const raw = await limit(async () => await callObject<string[][]>(transport, ref, ACCESSIBLE, 'GetChildren'));
+  return raw.map(([bus, path]) => createRef(bus, path)).filter((c) => !isNullRef(c));
 }
 
 /** Limits how many of the wrapped async operations run at the same time */

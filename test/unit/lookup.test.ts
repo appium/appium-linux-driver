@@ -2,12 +2,13 @@ import assert from 'node:assert/strict';
 import {describe, it} from 'node:test';
 
 import {ElementGoneError, prepareLookup, readPageSource} from '../../lib/atspi/lookup.js';
+import {getRefPath} from '../../lib/atspi/transport.js';
 import {InvalidLocatorError} from '../../lib/locators/index.js';
 import {FakeTransport, createCalculatorApp, createRef} from '../helpers/fake-transport.js';
 
 const scope = {appRef: createRef('/root'), window: null};
 const paths = async (t: FakeTransport, strategy: string, selector: string, first = false) =>
-  (await prepareLookup(t, strategy, selector, {first})(scope)).map((r) => r.path);
+  (await prepareLookup(t, strategy, selector, {first})(scope)).map((r) => getRefPath(r));
 
 describe('prepareLookup', () => {
   it('gives the same matches for the XPath and the lazy form of a locator', async () => {
@@ -44,7 +45,7 @@ describe('prepareLookup', () => {
     ] as const) {
       const found = await prepareLookup(t, strategy, selector)({...scope, context});
       assert.deepEqual(
-        found.map((r) => r.path),
+        found.map((r) => getRefPath(r)),
         ['/b7', '/bplus'],
       );
     }

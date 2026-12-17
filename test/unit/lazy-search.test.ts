@@ -3,6 +3,7 @@ import {describe, it} from 'node:test';
 
 import {searchTree} from '../../lib/atspi/lazy-search.js';
 import {buildLazyQuery} from '../../lib/atspi/strategies.js';
+import {getRefPath} from '../../lib/atspi/transport.js';
 import {FakeTransport, ROLE, STATE, createCalculatorApp, createRef} from '../helpers/fake-transport.js';
 import type {FakeNode} from '../helpers/fake-transport.js';
 
@@ -18,7 +19,7 @@ async function search(
   const query = buildLazyQuery(strategy, selector);
   assert.ok(query);
   const found = await searchTree(t, options.scope ?? root, query, {limit: options.limit});
-  return found.map((r) => r.path);
+  return found.map((r) => getRefPath(r));
 }
 
 /** frame > panel > [b1, panel2 > [b2], b3], plus a second frame > b4 */
@@ -119,7 +120,7 @@ describe('searchTree with a predicate string', () => {
     const query = buildLazyQuery('-linux predicate string', "role == 'button'")!;
     const found = await searchTree(new FakeTransport(nodes), root, query, {onWarning: (m) => warnings.push(m)});
     assert.deepEqual(
-      found.map((r) => r.path),
+      found.map((r) => getRefPath(r)),
       ['/b1', '/b3', '/b4'],
     );
     assert.equal(warnings.length, 1);

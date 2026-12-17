@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import {describe, it} from 'node:test';
 
+import {getRefPath} from '../../lib/atspi/transport.js';
 import {countNodes} from '../../lib/atspi/walker.js';
 import {WindowGoneError, listWindows, walkWindowScope, buildWindowHandle} from '../../lib/atspi/windows.js';
 import {FakeTransport, ROLE, STATE, createRef} from '../helpers/fake-transport.js';
@@ -99,7 +100,7 @@ describe('walkWindowScope errors', () => {
     const fake = failChildrenOf('/menu', 'org.freedesktop.DBus.Error.UnknownObject');
     const tree = await walkWindowScope(fake, createRef('/root'), createRef('/main'));
     assert.deepEqual(
-      tree.children.map((c) => c.ref.path),
+      tree.children.map((c) => getRefPath(c.ref)),
       ['/main'],
     );
   });
@@ -117,7 +118,7 @@ describe('walkWindowScope errors', () => {
     const fake = new FakeTransport(createMultiWindowApp());
     const tree = await walkWindowScope(fake, createRef('/root'), createRef('/second'), {fields});
     assert.deepEqual(
-      tree.children.map((c) => c.ref.path),
+      tree.children.map((c) => getRefPath(c.ref)),
       ['/second', '/menu'],
     );
   });

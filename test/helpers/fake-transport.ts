@@ -1,3 +1,4 @@
+import {createRef as createObjectRef} from '../../lib/atspi/transport.js';
 import type {AtspiTransport, ObjectRef} from '../../lib/atspi/transport.js';
 
 export interface FakeNode {
@@ -19,7 +20,7 @@ export interface FakeNode {
 }
 
 export const BUS = ':1.42';
-export const createRef = (path: string): ObjectRef => ({bus: BUS, path});
+export const createRef = (path: string): ObjectRef => createObjectRef(BUS, path);
 
 const createVariant = (type: string, value: unknown) => [[{type, child: []}], [value]];
 

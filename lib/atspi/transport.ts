@@ -9,24 +9,52 @@ export const ATSPI = 'org.a11y.atspi';
 const A11Y_BUS_NAME = 'org.a11y.Bus';
 const DEFAULT_CALL_TIMEOUT_MS = 10_000;
 
-/** An accessible object: unique bus name plus object path */
+const REF_DATA: unique symbol = Symbol('ObjectRef');
+
+/**
+ * An accessible object. Nothing but this module looks inside (bus name plus object path): everyone else stores it,
+ * compares it by `getRefKey` and hands it back.
+ */
 export interface ObjectRef {
-  bus: string;
-  path: string;
+  readonly [REF_DATA]: {readonly bus: string; readonly path: string};
 }
 
 /** Object path that AT-SPI uses for a missing object */
 export const NULL_PATH = '/org/a11y/atspi/null';
-/** Root of the AT-SPI registry; its children are the running applications */
-export const REGISTRY_ROOT: ObjectRef = {
-  bus: 'org.a11y.atspi.Registry',
-  path: '/org/a11y/atspi/accessible/root',
-};
 
+/** @returns The reference to the object with the given bus name and path */
+export const createRef = (bus: string, path: string): ObjectRef => ({[REF_DATA]: {bus, path}});
+
+/** Root of the AT-SPI registry; its children are the running applications */
+export const REGISTRY_ROOT: ObjectRef = createRef('org.a11y.atspi.Registry', '/org/a11y/atspi/accessible/root');
+
+/** @returns The unique bus name that owns the object */
+export const getRefBus = (ref: ObjectRef): string => ref[REF_DATA].bus;
+/** @returns The object path */
+export const getRefPath = (ref: ObjectRef): string => ref[REF_DATA].path;
 /** Stable string key of an accessible object */
-export const getRefKey = (ref: ObjectRef): string => `${ref.bus}${ref.path}`;
+export const getRefKey = (ref: ObjectRef): string => `${getRefBus(ref)}${getRefPath(ref)}`;
 /** Whether the reference points to no object */
-export const isNullRef = (ref: ObjectRef): boolean => !ref.bus || ref.path === NULL_PATH;
+export const isNullRef = (ref: ObjectRef): boolean => !getRefBus(ref) || getRefPath(ref) === NULL_PATH;
+
+/**
+ * Calls a method of an AT-SPI interface of the object.
+ *
+ * @param t - The AT-SPI bus transport
+ * @param ref - The accessible object
+ * @param iface - Full interface name
+ * @param member - Method name (or `Get`/`GetAll` of the properties interface)
+ * @param signature - D-Bus signature of `body`
+ * @param body - Method arguments
+ */
+export const callObject = <T>(
+  t: AtspiTransport,
+  ref: ObjectRef,
+  iface: string,
+  member: string,
+  signature?: string,
+  body?: unknown[],
+): Promise<T> => t.call<T>(getRefBus(ref), getRefPath(ref), iface, member, signature, body);
 
 /** Minimal D-Bus call surface; lets the tree logic run against a fake in unit tests */
 export interface AtspiTransport {

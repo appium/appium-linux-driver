@@ -1,4 +1,4 @@
-import {ATSPI, unwrapVariant} from './transport.js';
+import {ATSPI, callObject, unwrapVariant} from './transport.js';
 import type {AtspiTransport, ObjectRef} from './transport.js';
 import {walkTree} from './walker.js';
 import type {NodeInfo} from './walker.js';
@@ -91,7 +91,7 @@ export async function grabFocus(t: AtspiTransport, ref: ObjectRef): Promise<bool
 
 /** @returns The current value of an element that implements the `Value` interface */
 export async function getCurrentValue(t: AtspiTransport, ref: ObjectRef): Promise<number> {
-  const v = await t.call<unknown>(ref.bus, ref.path, 'org.freedesktop.DBus.Properties', 'Get', 'ss', [
+  const v = await callObject<unknown>(t, ref, 'org.freedesktop.DBus.Properties', 'Get', 'ss', [
     `${ATSPI}.Value`,
     'CurrentValue',
   ]);
@@ -107,4 +107,4 @@ export function isGoneError(e: unknown): boolean {
 }
 
 const call = <T>(t: AtspiTransport, ref: ObjectRef, iface: string, member: string, sig?: string, body?: unknown[]) =>
-  t.call<T>(ref.bus, ref.path, `${ATSPI}.${iface}`, member, sig, body);
+  callObject<T>(t, ref, `${ATSPI}.${iface}`, member, sig, body);
