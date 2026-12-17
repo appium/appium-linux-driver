@@ -2,4 +2,4 @@
 //   appium driver run linux install-gnome-extension [-- --files-only] [--dir <extensions directory>]
 import {run} from './lib/gnome-extension.mjs';
 
-run('install', process.argv.slice(2));
+await run('install', process.argv.slice(2));

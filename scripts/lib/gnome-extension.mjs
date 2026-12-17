@@ -1,52 +1,50 @@
 // Installs or removes the GNOME Shell extension that lets the driver read and move windows under GNOME (Mutter); the
 // driver scripts install-gnome-extension and uninstall-gnome-extension call it.
 // GNOME Shell finds extensions when it starts, so the session has to be restarted (log out and in) afterwards.
-import {spawnSync} from 'node:child_process';
-import {cpSync, mkdirSync, readFileSync, rmSync} from 'node:fs';
+import {execFile} from 'node:child_process';
+import {cp, mkdir, readFile, rm} from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {parseArgs} from 'node:util';
+import {parseArgs, promisify} from 'node:util';
 
+const exec = promisify(execFile);
 const source = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'native', 'shell-extension');
-const {uuid, 'shell-version': shellVersions} = JSON.parse(readFileSync(path.join(source, 'metadata.json'), 'utf8'));
+const {uuid, 'shell-version': shellVersions} = JSON.parse(await readFile(path.join(source, 'metadata.json'), 'utf8'));
 
 /**
  * @param mode - `install` or `uninstall`
  * @param args - The options of the script: `--files-only` and `--dir <extensions directory>`
  */
-export function run(mode, args) {
+export async function run(mode, args) {
   try {
-    if (mode === 'uninstall') {
-      uninstall(parseOptions(args));
-    } else {
-      install(parseOptions(args));
-    }
+    const options = parseOptions(args);
+    await (mode === 'uninstall' ? uninstall(options) : install(options));
   } catch (e) {
     process.stderr.write(`${mode}-gnome-extension: ${e.message}\n`);
-    process.exit(1);
+    process.exitCode = 1;
   }
 }
 
-function install(options) {
+async function install(options) {
   const target = path.join(getExtensionsDir(options), uuid);
-  mkdirSync(path.dirname(target), {recursive: true});
-  rmSync(target, {recursive: true, force: true});
-  cpSync(source, target, {recursive: true});
+  await mkdir(path.dirname(target), {recursive: true});
+  await rm(target, {recursive: true, force: true});
+  await cp(source, target, {recursive: true});
   log(`Installed the extension into ${target}`);
-  warnAboutVersion();
+  await warnAboutVersion();
   if (!options['files-only']) {
-    setEnabled(true);
+    await setEnabled(true);
   }
   log('Log out and in again (GNOME Shell loads extensions when it starts) for the driver to see it.');
 }
 
-function uninstall(options) {
+async function uninstall(options) {
   const target = path.join(getExtensionsDir(options), uuid);
-  rmSync(target, {recursive: true, force: true});
+  await rm(target, {recursive: true, force: true});
   log(`Removed ${target}`);
   if (!options['files-only']) {
-    setEnabled(false);
+    await setEnabled(false);
   }
 }
 
@@ -71,9 +69,9 @@ function log(message) {
 }
 
 /** The shell loads an extension only for the versions that its metadata lists, and says nothing otherwise */
-function warnAboutVersion() {
-  const result = spawnSync('gnome-shell', ['--version'], {encoding: 'utf8'});
-  const major = /(\d+)(?:\.\d+)*\s*$/.exec(result.stdout?.trim() ?? '')?.[1];
+async function warnAboutVersion() {
+  const {stdout} = await exec('gnome-shell', ['--version']).catch(() => ({stdout: ''}));
+  const major = /(\d+)(?:\.\d+)*\s*$/.exec(stdout.trim())?.[1];
   if (major && !shellVersions.includes(major)) {
     process.stderr.write(
       `Warning: this is GNOME Shell ${major}, and the extension supports ${shellVersions.join(', ')} only, ` +
@@ -83,20 +81,23 @@ function warnAboutVersion() {
 }
 
 /** Changes the list of enabled extensions of GNOME Shell; that is what `gnome-extensions enable` does too, but it needs a shell that already knows the extension */
-function setEnabled(enable) {
-  const get = spawnSync('gsettings', ['get', 'org.gnome.shell', 'enabled-extensions'], {encoding: 'utf8'});
-  if (get.error || get.status !== 0) {
+async function setEnabled(enable) {
+  let current;
+  try {
+    ({stdout: current} = await exec('gsettings', ['get', 'org.gnome.shell', 'enabled-extensions']));
+  } catch {
     log('gsettings is not available, so the extension is not enabled. Enable it with `gnome-extensions enable`.');
     return;
   }
-  const list = [...get.stdout.matchAll(/'([^']*)'/g)].map((m) => m[1]).filter((id) => id !== uuid);
+  const list = [...current.matchAll(/'([^']*)'/g)].map((m) => m[1]).filter((id) => id !== uuid);
   if (enable) {
     list.push(uuid);
   }
   const value = `[${list.map((id) => `'${id}'`).join(', ')}]`;
-  const set = spawnSync('gsettings', ['set', 'org.gnome.shell', 'enabled-extensions', value], {encoding: 'utf8'});
-  if (set.status !== 0) {
-    throw new Error(`could not change the enabled extensions: ${set.stderr.trim()}`);
+  try {
+    await exec('gsettings', ['set', 'org.gnome.shell', 'enabled-extensions', value]);
+  } catch (e) {
+    throw new Error(`could not change the enabled extensions: ${e.stderr?.trim() ?? e.message}`, {cause: e});
   }
   log(enable ? 'Enabled the extension.' : 'Disabled the extension.');
 }

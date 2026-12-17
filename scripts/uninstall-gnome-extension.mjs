@@ -2,4 +2,4 @@
 //   appium driver run linux uninstall-gnome-extension [-- --files-only] [--dir <extensions directory>]
 import {run} from './lib/gnome-extension.mjs';
 
-run('uninstall', process.argv.slice(2));
+await run('uninstall', process.argv.slice(2));

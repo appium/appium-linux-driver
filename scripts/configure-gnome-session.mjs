@@ -3,45 +3,42 @@
 // A pointer that passes the top-left corner opens the overview through the hot corner, which swallows the click that
 // follows, and a window that is still animating is hit at the wrong place. `--restore` gives the settings back
 // their defaults. The settings are those of the user, so run it in the session that is meant for automation.
-import {spawnSync} from 'node:child_process';
-import {parseArgs} from 'node:util';
+import {execFile} from 'node:child_process';
+import {parseArgs, promisify} from 'node:util';
 
+const exec = promisify(execFile);
 const SCHEMA = 'org.gnome.desktop.interface';
 const SETTINGS = {'enable-hot-corners': 'false', 'enable-animations': 'false'};
 
-function fail(message) {
-  process.stderr.write(`configure-gnome-session: ${message}\n`);
-  process.exit(1);
-}
-
-function gsettings(...args) {
-  const result = spawnSync('gsettings', args, {encoding: 'utf8'});
-  if (result.error) {
-    fail(`gsettings is not available: ${result.error.message}`);
-  }
-  if (result.status !== 0) {
-    fail(`gsettings ${args.join(' ')} failed: ${result.stderr.trim()}`);
-  }
-  return result.stdout.trim();
-}
-
-function main() {
-  let restore;
+async function gsettings(...args) {
   try {
-    ({restore} = parseArgs({options: {restore: {type: 'boolean'}}, allowPositionals: false}).values);
+    return (await exec('gsettings', args)).stdout.trim();
   } catch (e) {
-    fail(e.message);
+    const reason =
+      e.code === 'ENOENT'
+        ? `gsettings is not available: ${e.message}`
+        : `gsettings ${args.join(' ')} failed: ${e.stderr?.trim()}`;
+    throw new Error(reason, {cause: e});
   }
+}
+
+async function main() {
+  const {restore} = parseArgs({options: {restore: {type: 'boolean'}}, allowPositionals: false}).values;
   for (const [key, value] of Object.entries(SETTINGS)) {
     if (restore) {
-      gsettings('reset', SCHEMA, key);
-      process.stdout.write(`Reset ${SCHEMA} ${key} to its default (${gsettings('get', SCHEMA, key)})\n`);
+      await gsettings('reset', SCHEMA, key);
+      process.stdout.write(`Reset ${SCHEMA} ${key} to its default (${await gsettings('get', SCHEMA, key)})\n`);
     } else {
-      const before = gsettings('get', SCHEMA, key);
-      gsettings('set', SCHEMA, key, value);
+      const before = await gsettings('get', SCHEMA, key);
+      await gsettings('set', SCHEMA, key, value);
       process.stdout.write(`Set ${SCHEMA} ${key} to ${value} (was ${before})\n`);
     }
   }
 }
 
-main();
+try {
+  await main();
+} catch (e) {
+  process.stderr.write(`configure-gnome-session: ${e.message}\n`);
+  process.exitCode = 1;
+}
