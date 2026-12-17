@@ -21,7 +21,8 @@ switch to it: call `getWindowHandles`, pick the new handle and `switchToWindow` 
 ## Window size and position
 
 Where the compositor lets another client read and move windows, the driver can too. That is **KDE (KWin)** today,
-through a script that the native helper runs in KWin; that needs Plasma 6. **GNOME's Mutter has no such interface**, so there only the
+through a script that the native helper runs in KWin; that needs Plasma 6 and `XDG_RUNTIME_DIR`, where the helper puts
+the script files. **GNOME's Mutter has no such interface**, so there only the
 reading falls back to the toolkit.
 
 | Command | KDE (KWin) | GNOME (Mutter), X11 |
@@ -38,7 +39,9 @@ followed, so a size below the application's minimum comes back larger than asked
 
 The driver tells the window of the compositor from the others of the application by its title, and by its size when
 several windows have one title. If it cannot, `setWindowRect` and the state commands fail with
-`unsupported operation` and `getWindowRect` falls back to the toolkit.
+`unsupported operation` and `getWindowRect` falls back to the toolkit. It does the same when the compositor channel
+fails (the failure is logged once as a warning), so that the rect then lacks the decorations and the position. A
+channel that failed is not tried again for a few seconds.
 
 Element rects stay relative to the window that contains them.
 

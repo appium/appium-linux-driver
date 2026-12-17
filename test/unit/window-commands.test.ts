@@ -4,7 +4,7 @@ import {describe, it} from 'node:test';
 import {errors} from 'appium/driver.js';
 
 import {AtspiSession} from '../../lib/atspi/session.js';
-import {matchWindow} from '../../lib/commands/window.js';
+import {matchWindow} from '../../lib/commands/window-match.js';
 import {LinuxDriver} from '../../lib/driver.js';
 import {HelperRequestError} from '../../lib/helper/client.js';
 import {ERROR_INTERNAL, ERROR_INVALID_PARAMS, ERROR_UNAVAILABLE} from '../../lib/helper/protocol.js';
@@ -75,9 +75,16 @@ describe('window geometry', () => {
     const helper = new FakeHelper(new HelperRequestError('script error', ERROR_INTERNAL));
     const driver = createDriver(helper);
     const warnings: string[] = [];
+    const debugs: string[] = [];
     driver.log.warn = (message: unknown) => void warnings.push(String(message));
-    assert.deepEqual(await driver.getWindowRect(), {x: 0, y: 0, width: 400, height: 300});
-    assert.match(warnings.join(), /script error/);
+    driver.log.debug = (message: unknown) => void debugs.push(String(message));
+    for (let i = 0; i < 3; i++) {
+      assert.deepEqual(await driver.getWindowRect(), {x: 0, y: 0, width: 400, height: 300});
+    }
+    // The first failure is a warning, the repeats are not
+    assert.equal(warnings.length, 1);
+    assert.match(warnings[0], /script error/);
+    assert.equal(debugs.filter((m) => /script error/.test(m)).length, 2);
   });
 
   it('asks AT-SPI for the size only when the title does not tell the windows apart', async () => {

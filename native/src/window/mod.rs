@@ -185,14 +185,16 @@ impl Windows {
     }
 
     /// Runs an operation on the backend. A failure drops the connection, which may be the cause (KWin restarted, the
-    /// bus went away), so that the next call connects again.
+    /// bus went away), so that a call after the pause connects again.
     fn run<T>(
         &mut self,
         op: impl FnOnce(&mut dyn Backend) -> Result<T, WindowError>,
     ) -> Result<T, WindowError> {
         let backend = self.backend()?;
         let result = op(backend.as_mut());
-        if matches!(result, Err(WindowError::Failed(_))) {
+        // A channel that is broken stays so for a while, and is not worth a script (and a scan) per request
+        if let Err(WindowError::Failed(message) | WindowError::Unavailable(message)) = &result {
+            self.failure = Some((Instant::now(), message.clone()));
             self.backend = None;
         }
         result
@@ -558,6 +560,39 @@ mod tests {
         assert_eq!(code(w.call("window.update", &params)), "gone");
         assert_eq!(code(w.call("window.update", &params)), "gone");
         assert_eq!(*connects.borrow(), 3);
+    }
+
+    #[test]
+    fn answers_for_a_while_without_trying_a_channel_that_just_failed() {
+        struct Failing;
+        impl Backend for Failing {
+            fn name(&self) -> &'static str {
+                "failing"
+            }
+            fn list(&mut self, _: Option<u32>) -> Result<Vec<Window>, WindowError> {
+                Err(WindowError::Failed("script error".into()))
+            }
+            fn update(&mut self, change: &Change) -> Result<Window, WindowError> {
+                Err(WindowError::NotFound(change.id.clone()))
+            }
+        }
+        let connects = Rc::new(RefCell::new(0));
+        let counter = connects.clone();
+        let mut w = Windows::with_connector(
+            Box::new(move || {
+                *counter.borrow_mut() += 1;
+                Ok(Box::new(Failing) as Box<dyn Backend>)
+            }),
+            Duration::from_secs(60),
+        );
+        assert_eq!(code(w.call("window.list", &Value::Null)), "failed");
+        for _ in 0..3 {
+            assert!(matches!(
+                w.call("window.list", &Value::Null),
+                Err(WindowError::Unavailable(m)) if m == "script error"
+            ));
+        }
+        assert_eq!(*connects.borrow(), 1);
     }
 
     #[test]

@@ -170,9 +170,13 @@ describe('the scripts that the helper loads into KWin', {timeout: 120_000}, () =
     }
     assert.equal(isLoaded(stale), false);
     assert.equal(existsSync(file), false);
-    assert.deepEqual(
-      readdirSync(runtime).filter((f) => f.startsWith('appium-linux-window-')),
-      [],
+    // A helper that lives keeps its script working, and no script files stay
+    assert.equal(await countWindows(), 1);
+    assert.equal(
+      readdirSync(runtime).filter((f) => f.startsWith('appium-linux-window-') && !f.endsWith('.lock')).length,
+      0,
     );
+    // A helper that is stopped by a signal leaves its lock file, which the next sweep removes
+    assert.ok(readdirSync(runtime).some((f) => f.endsWith('.lock')));
   });
 });

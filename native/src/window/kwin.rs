@@ -19,15 +19,13 @@ use super::{wait_until_applied, Backend, Change, Settling, Window, WindowError};
 const KWIN: &str = "org.kde.KWin";
 const SCRIPTING_PATH: &str = "/Scripting";
 const SCRIPTING: &str = "org.kde.kwin.Scripting";
-const SCRIPT: &str = "org.kde.kwin.Script";
 /// The interface that the scripts call back
 const REPLY_INTERFACE: &str = "org.appium.LinuxHelper.Windows";
-/// How long a call to the bus may take
-const TIMEOUT: Duration = Duration::from_secs(5);
+/// How long a call to the bus may take. A request makes three (load, start, unload) and may wait for the script
+/// and for the client, so that a request ends well within the 30 s that the driver allows.
+const TIMEOUT: Duration = Duration::from_secs(3);
 /// How long a script may take to answer for the first time; it only reads and sets a few properties
-const FIRST_REPLY: Duration = Duration::from_millis(1500);
-/// How often a script is loaded again when it does not answer, see `Kwin::start`
-const ATTEMPTS: usize = 3;
+const FIRST_REPLY: Duration = Duration::from_secs(3);
 /// The answers that wait for the helper; a peer that floods the helper is dropped beyond it
 const QUEUE: usize = 256;
 /// How long to wait for the clients to follow a change
@@ -36,8 +34,10 @@ const SETTLING: Settling = Settling {
     idle: Duration::from_millis(750),
     limit: Duration::from_secs(3),
 };
-/// The scripts and their files are named like this, followed by the process id and a random part
+/// The scripts and their files are named like this, followed by the id of the helper and a random part
 const SCRIPT_PREFIX: &str = "appium-linux-window-";
+/// A helper holds a lock on this file while it lives, which tells the sweep that its scripts are in use
+const LOCK_SUFFIX: &str = ".lock";
 
 /// The script; `__REQUEST__` is replaced by a string literal that holds the request as JSON
 const SCRIPT_SOURCE: &str = r#"
@@ -130,10 +130,16 @@ struct Kwin {
     bus: Connection,
     replies: Receiver<String>,
     expected: Arc<Mutex<Option<Expected>>>,
+    /// Where the script files go, and the id of this helper in their names
+    dir: PathBuf,
+    helper_id: String,
+    /// Held for as long as the helper uses KWin
+    _lock: HelperLock,
 }
 
 /// Connects to the scripting service of a running KWin
 pub fn connect() -> Result<Box<dyn Backend>, String> {
+    let dir = script_dir()?;
     let (queue, replies) = sync_channel(QUEUE);
     let expected = Arc::new(Mutex::new(None));
     let bus = BusBuilder::session()
@@ -159,11 +165,16 @@ pub fn connect() -> Result<Box<dyn Backend>, String> {
             },
         )
         .map_err(|e| format!("cannot serve the reply interface: {e}"))?;
-    sweep_stale(&bus);
+    let helper_id = random_hex().map_err(|e| format!("{e:?}"))?;
+    let lock = HelperLock::take(&dir, &helper_id)?;
+    sweep_stale(&bus, &dir);
     Ok(Box::new(Kwin {
         bus,
         replies,
         expected,
+        dir,
+        helper_id,
+        _lock: lock,
     }))
 }
 
@@ -173,14 +184,14 @@ impl Backend for Kwin {
     }
 
     fn list(&mut self, pid: Option<u32>) -> Result<Vec<Window>, WindowError> {
-        let (_scripts, answer) = self.start(json!({ "op": "list", "pid": pid }))?;
+        let (_script, answer) = self.start(json!({ "op": "list", "pid": pid }))?;
         answer
             .windows
             .ok_or_else(|| WindowError::Failed("KWin did not return the windows".into()))
     }
 
     fn update(&mut self, change: &Change) -> Result<Window, WindowError> {
-        let (scripts, answer) = self.start(json!({ "op": "update", "change": change }))?;
+        let (script, answer) = self.start(json!({ "op": "update", "change": change }))?;
         if answer.gone == Some(true) {
             return Err(WindowError::NotFound(format!(
                 "window {} no longer exists",
@@ -203,19 +214,19 @@ impl Backend for Kwin {
                 }
             }
         });
-        drop(scripts);
+        drop(script);
         settled
     }
 }
 
 impl Kwin {
-    /// Loads the script with the request, runs it and returns it with its first answer; the script stays loaded
+    /// Loads the script with the request, starts it and returns it with its first answer; the script stays loaded
     /// while the result is held, so that it can go on answering.
     ///
-    /// KWin numbers a script by the count of the scripts that are loaded. After another script was unloaded, a new
-    /// one can get the number of one that is still loaded, and `run` then lands on the old one and does nothing.
-    /// The next load has a free number, so a script that does not answer is loaded again.
-    fn start(&mut self, mut request: Value) -> Result<(Vec<LoadedScript>, Answer), WindowError> {
+    /// The script is started with `Scripting.start`, not with `run` on its object: KWin numbers a script by the count
+    /// of the scripts that are loaded, so after another script was unloaded a new one can get the number of one that
+    /// is still loaded, and `run` on that path then does nothing.
+    fn start(&mut self, mut request: Value) -> Result<(LoadedScript, Answer), WindowError> {
         let service = self
             .bus
             .unique_name()
@@ -240,26 +251,25 @@ impl Kwin {
         // Answers to an earlier request are of no use
         while self.replies.try_recv().is_ok() {}
 
-        let mut scripts = Vec::new();
-        for _ in 0..ATTEMPTS {
-            let script = LoadedScript::load(&self.bus, &request)?;
-            let ran = script.run();
-            scripts.push(script);
-            ran?;
-            if let Ok(body) = self.replies.recv_timeout(FIRST_REPLY) {
-                return Ok((scripts, read_answer(&body)?));
-            }
-        }
-        Err(WindowError::Failed(
-            "KWin did not answer; the script may have failed (see the KWin log)".into(),
-        ))
+        let script = LoadedScript::load(&self.bus, &self.dir, &self.helper_id, &request)?;
+        script.start()?;
+        let body = self.replies.recv_timeout(FIRST_REPLY).map_err(|_| {
+            WindowError::Failed(
+                "KWin did not answer; the script may have failed (see the KWin log)".into(),
+            )
+        })?;
+        Ok((script, read_answer(&body)?))
     }
 }
 
 /// Reads the answer of a script; a script that failed is an error
 fn read_answer(body: &str) -> Result<Answer, WindowError> {
-    let answer: Answer = serde_json::from_str(body)
-        .map_err(|e| WindowError::Failed(format!("KWin answered with {body}: {e}")))?;
+    let answer: Answer = serde_json::from_str(body).map_err(|e| {
+        // The body can hold the titles of all windows, which belong in a log at most
+        let shown: String = body.chars().take(200).collect();
+        eprintln!("cannot read the answer of KWin ({e}): {shown}");
+        WindowError::Failed("KWin answered with something that is not a window answer".into())
+    })?;
     if let Some(reason) = &answer.unsupported {
         return Err(WindowError::Unavailable(format!(
             "KWin cannot read windows: {reason}"
@@ -278,14 +288,18 @@ struct LoadedScript {
     bus: Connection,
     name: String,
     path: PathBuf,
-    id: i32,
 }
 
 impl LoadedScript {
-    fn load(bus: &Connection, request: &Value) -> Result<Self, WindowError> {
+    fn load(
+        bus: &Connection,
+        dir: &Path,
+        helper_id: &str,
+        request: &Value,
+    ) -> Result<Self, WindowError> {
         // The script can only be loaded from a file
-        let name = format!("{SCRIPT_PREFIX}{}-{}", std::process::id(), random_hex()?);
-        let path = script_dir().join(format!("{name}.js"));
+        let name = format!("{SCRIPT_PREFIX}{helper_id}-{}", random_hex()?);
+        let path = dir.join(format!("{name}.js"));
         let literal = serde_json::to_string(&request.to_string())
             .expect("a string is serializable")
             .replace('\u{2028}', "\\u2028")
@@ -304,7 +318,6 @@ impl LoadedScript {
                 bus: bus.clone(),
                 name,
                 path,
-                id,
             }),
             other => {
                 let _ = fs::remove_file(&path);
@@ -316,15 +329,11 @@ impl LoadedScript {
         }
     }
 
-    fn run(&self) -> Result<(), WindowError> {
-        BusProxy::new(
-            &self.bus,
-            KWIN,
-            format!("{SCRIPTING_PATH}/Script{}", self.id),
-            SCRIPT,
-        )
-        .and_then(|script| script.call::<_, _, ()>("run", &()))
-        .map_err(|e| WindowError::Failed(format!("KWin did not run the script: {e}")))
+    /// Starts the loaded scripts that are not running yet, which is this one
+    fn start(&self) -> Result<(), WindowError> {
+        BusProxy::new(&self.bus, KWIN, SCRIPTING_PATH, SCRIPTING)
+            .and_then(|scripting| scripting.call::<_, _, ()>("start", &()))
+            .map_err(|e| WindowError::Failed(format!("KWin did not start the script: {e}")))
     }
 }
 
@@ -341,36 +350,80 @@ fn unload(bus: &Connection, name: &str) {
 }
 
 /// The directory of the script files: the runtime directory of the user, which only the user can enter
-fn script_dir() -> PathBuf {
+fn script_dir() -> Result<PathBuf, String> {
     std::env::var_os("XDG_RUNTIME_DIR")
         .filter(|dir| !dir.is_empty())
         .map(PathBuf::from)
-        .unwrap_or_else(std::env::temp_dir)
+        .ok_or_else(|| {
+            "XDG_RUNTIME_DIR is not set, so there is no private directory for the scripts".into()
+        })
+}
+
+/// A lock on a file of the runtime directory that a helper holds while it lives. A lock belongs to the open file, so
+/// it tells a live helper from a dead one across process id namespaces, and a reused process id does not fool it.
+struct HelperLock {
+    _file: fs::File,
+    path: PathBuf,
+}
+
+impl HelperLock {
+    fn take(dir: &Path, helper_id: &str) -> Result<Self, String> {
+        let path = dir.join(format!("{SCRIPT_PREFIX}{helper_id}{LOCK_SUFFIX}"));
+        let file =
+            open_private(&path).map_err(|e| format!("cannot create {}: {e}", path.display()))?;
+        try_lock(&file).map_err(|e| format!("cannot lock {}: {e}", path.display()))?;
+        Ok(Self { _file: file, path })
+    }
+}
+
+impl Drop for HelperLock {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.path);
+    }
+}
+
+fn try_lock(file: &fs::File) -> std::io::Result<()> {
+    rustix::fs::flock(file, rustix::fs::FlockOperation::NonBlockingLockExclusive)
+        .map_err(std::io::Error::from)
+}
+
+/// Whether the helper with this id is gone: its lock file is missing or nobody holds the lock
+fn is_helper_gone(dir: &Path, helper_id: &str) -> bool {
+    let path = dir.join(format!("{SCRIPT_PREFIX}{helper_id}{LOCK_SUFFIX}"));
+    match fs::File::open(&path) {
+        Ok(file) => try_lock(&file).is_ok(),
+        Err(e) => e.kind() == std::io::ErrorKind::NotFound,
+    }
 }
 
 /// Unloads the scripts and deletes the files that a helper left behind when it was killed in the middle of a request
-fn sweep_stale(bus: &Connection) {
-    let Ok(entries) = fs::read_dir(script_dir()) else {
+fn sweep_stale(bus: &Connection, dir: &Path) {
+    let Ok(entries) = fs::read_dir(dir) else {
         return;
     };
     for entry in entries.flatten() {
         let file = entry.file_name();
-        let Some(name) = file
-            .to_str()
-            .and_then(|f| f.strip_suffix(".js"))
-            .filter(|f| f.starts_with(SCRIPT_PREFIX))
-        else {
+        let Some(file) = file.to_str() else { continue };
+        let Some(rest) = file.strip_prefix(SCRIPT_PREFIX) else {
             continue;
         };
-        let pid = name[SCRIPT_PREFIX.len()..]
-            .split('-')
-            .next()
-            .and_then(|p| p.parse::<u32>().ok());
-        if pid.is_some_and(|pid| !Path::new(&format!("/proc/{pid}")).exists()) {
-            unload(bus, name);
-            let _ = fs::remove_file(entry.path());
+        if let Some(helper_id) = rest.strip_suffix(LOCK_SUFFIX) {
+            if is_hex(helper_id) && is_helper_gone(dir, helper_id) {
+                let _ = fs::remove_file(entry.path());
+            }
+        } else if let Some((helper_id, random)) =
+            rest.strip_suffix(".js").and_then(|r| r.split_once('-'))
+        {
+            if is_hex(helper_id) && is_hex(random) && is_helper_gone(dir, helper_id) {
+                unload(bus, &file[..file.len() - ".js".len()]);
+                let _ = fs::remove_file(entry.path());
+            }
         }
     }
+}
+
+fn is_hex(text: &str) -> bool {
+    !text.is_empty() && text.chars().all(|c| c.is_ascii_hexdigit())
 }
 
 /// Random hex digits, for the names of scripts and the tokens of requests
@@ -382,15 +435,19 @@ fn random_hex() -> Result<String, WindowError> {
     Ok(bytes.iter().map(|b| format!("{b:02x}")).collect())
 }
 
-/// Writes the file for the owner only and refuses to follow or replace an existing one
-fn write_private(path: &Path, content: &str) -> Result<(), WindowError> {
-    use std::io::Write;
+/// Creates the file for the owner only and refuses to follow or replace an existing one
+fn open_private(path: &Path) -> std::io::Result<fs::File> {
     use std::os::unix::fs::OpenOptionsExt;
     fs::OpenOptions::new()
         .write(true)
         .create_new(true)
         .mode(0o600)
         .open(path)
+}
+
+fn write_private(path: &Path, content: &str) -> Result<(), WindowError> {
+    use std::io::Write;
+    open_private(path)
         .and_then(|mut file| file.write_all(content.as_bytes()))
         .map_err(|e| WindowError::Failed(format!("cannot write {}: {e}", path.display())))
 }
@@ -423,6 +480,27 @@ mod tests {
         let (a, b) = (random_hex().unwrap(), random_hex().unwrap());
         assert_eq!(a.len(), 24);
         assert_ne!(a, b);
+    }
+
+    #[test]
+    fn tells_a_live_helper_from_a_dead_one_by_its_lock() {
+        let dir = std::env::temp_dir().join(format!("kwin-lock-test-{}", random_hex().unwrap()));
+        fs::create_dir(&dir).unwrap();
+        assert!(is_helper_gone(&dir, "abc"), "no lock file");
+        let lock = HelperLock::take(&dir, "abc").unwrap();
+        assert!(!is_helper_gone(&dir, "abc"), "locked");
+        drop(lock);
+        assert!(is_helper_gone(&dir, "abc"), "released");
+        // A lock file that nobody holds is left by a killed helper
+        fs::write(dir.join(format!("{SCRIPT_PREFIX}def{LOCK_SUFFIX}")), "").unwrap();
+        assert!(is_helper_gone(&dir, "def"));
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn does_not_put_the_body_in_the_error_of_an_unreadable_answer() {
+        let error = read_answer("<window titles>").err().unwrap();
+        assert!(matches!(error, WindowError::Failed(m) if !m.contains("titles")));
     }
 
     #[test]

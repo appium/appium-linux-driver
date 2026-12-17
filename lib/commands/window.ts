@@ -5,6 +5,7 @@ import {CoordType, getRefKey} from '../atspi/index.js';
 import type {WindowInfo} from '../atspi/index.js';
 import type {LinuxDriver} from '../driver.js';
 import type {CompositorWindow, WindowChange} from '../helper/index.js';
+import {matchWindow} from './window-match.js';
 
 declare module '../driver.js' {
   interface LinuxDriver {
@@ -60,7 +61,7 @@ export async function getWindowRect(this: LinuxDriver): Promise<W3CRect> {
   // Reading worked without the compositor before, so whatever goes wrong with it falls back to the toolkit
   const located = await locateWindow(this, window).catch((e: Error) => {
     if (!(e instanceof errors.UnsupportedOperationError)) {
-      this.log.warn(`Cannot read the window from the compositor: ${e.message}`);
+      reportCompositorFailure(this, e);
     }
     return null;
   });
@@ -176,44 +177,6 @@ async function locateWindow(driver: LinuxDriver, window: WindowInfo): Promise<Co
   return match.window;
 }
 
-/** The result of `matchWindow`: the window, or why none could be told */
-export type WindowMatch = {window: CompositorWindow} | {problem: string; ambiguous: boolean};
-
-/**
- * Finds the window of the compositor that an AT-SPI window stands for: they share the process and the title, and
- * the size tells apart windows with one title.
- *
- * @param windows - The windows of the application's process
- * @param name - The name of the AT-SPI window, which is its title
- * @param size - The size that AT-SPI reports for it, which is the size of the content area; null if unknown
- */
-export function matchWindow(
-  windows: CompositorWindow[],
-  name: string,
-  size: {width: number; height: number} | null,
-): WindowMatch {
-  const own = windows.filter((w) => !w.popup);
-  const named = own.filter((w) => w.title === name);
-  if (named.length === 1) {
-    return {window: named[0]};
-  }
-  if (named.length === 0) {
-    return own.length === 1
-      ? {window: own[0]}
-      : {
-          problem: `The compositor has no window titled '${name}' among the ${own.length} of the application`,
-          ambiguous: false,
-        };
-  }
-  const sized = size ? named.filter((w) => w.client.width === size.width && w.client.height === size.height) : [];
-  return sized.length === 1
-    ? {window: sized[0]}
-    : {
-        problem: `${named.length} windows of the application are titled '${name}', which does not tell them apart`,
-        ambiguous: size === null,
-      };
-}
-
 const buildRect = ({frame: {x, y, width, height}}: CompositorWindow): W3CRect => ({x, y, width, height});
 
 async function resolveCurrentWindow(driver: LinuxDriver): Promise<WindowInfo> {
@@ -227,4 +190,17 @@ async function resolveCurrentWindow(driver: LinuxDriver): Promise<WindowInfo> {
     throw new errors.NoSuchWindowError(selected ? 'The current window was closed' : 'The application has no window');
   }
   return found;
+}
+
+/** Drivers that have logged a failure of the compositor channel; the next ones are only logged for debugging */
+const warned = new WeakSet<LinuxDriver>();
+
+function reportCompositorFailure(driver: LinuxDriver, error: Error): void {
+  const message = `Cannot read the window from the compositor, using what the toolkit reports: ${error.message}`;
+  if (warned.has(driver)) {
+    driver.log.debug(message);
+  } else {
+    warned.add(driver);
+    driver.log.warn(message);
+  }
 }
