@@ -34,24 +34,12 @@ declare module '../driver.js' {
 
 const BOOLEAN_ATTRIBUTES = ['showing', 'visible', 'focused', 'selected', 'checked', 'editable'];
 
-/** Runs the operation, turning "the object is gone" D-Bus failures into the W3C stale element error */
-async function guarded<T>(op: () => Promise<T>): Promise<T> {
-  try {
-    return await op();
-  } catch (e) {
-    if (isGoneError(e)) {
-      throw new errors.StaleElementReferenceError('The element no longer exists');
-    }
-    throw e;
-  }
-}
-
-async function load(driver: LinuxDriver, elementId: string): Promise<{ref: ObjectRef; info: NodeInfo}> {
-  const {atspi} = driver.requireApp();
-  const ref = driver.elements.resolve(elementId);
-  return await guarded(async () => ({ref, info: await readNode(atspi.a11y, ref)}));
-}
-
+/**
+ * Runs the click-like AT-SPI action of the element, then waits `clickSettleDelay` ms.
+ *
+ * @param elementId - The element to click
+ * @throws {errors.NotImplementedError} If the element exposes no action (needs the native input helper)
+ */
 export async function click(this: LinuxDriver, elementId: string): Promise<void> {
   const {atspi} = this.requireApp();
   const ref = this.elements.resolve(elementId);
@@ -67,6 +55,13 @@ export async function click(this: LinuxDriver, elementId: string): Promise<void>
   }
 }
 
+/**
+ * Replaces the text of an editable element.
+ *
+ * @param text - The new text
+ * @param elementId - The element to update
+ * @throws {errors.NotImplementedError} If the element refuses AT-SPI text updates (needs the native input helper)
+ */
 export async function setValue(this: LinuxDriver, text: string, elementId: string): Promise<void> {
   const {atspi} = this.requireApp();
   const ref = this.elements.resolve(elementId);
@@ -82,10 +77,19 @@ export async function setValue(this: LinuxDriver, text: string, elementId: strin
   }
 }
 
+/**
+ * Empties an editable element.
+ *
+ * @param elementId - The element to clear
+ */
 export async function clear(this: LinuxDriver, elementId: string): Promise<void> {
   await this.setValue('', elementId);
 }
 
+/**
+ * @param elementId - The element to read
+ * @returns Its text, or its accessible name if it has no `Text` interface
+ */
 export async function getText(this: LinuxDriver, elementId: string): Promise<string> {
   const {atspi} = this.requireApp();
   const {ref, info} = await load(this, elementId);
@@ -95,10 +99,21 @@ export async function getText(this: LinuxDriver, elementId: string): Promise<str
   return info.name;
 }
 
+/**
+ * @param elementId - The element to read
+ * @returns Its tag name: the role name as used in the page source
+ */
 export async function getName(this: LinuxDriver, elementId: string): Promise<string> {
   return roleToTag((await load(this, elementId)).info.roleName);
 }
 
+/**
+ * Reads an attribute of the page source, or any AT-SPI state name as `true`/`false`.
+ *
+ * @param name - Attribute name, see docs/reference/element-attributes.md
+ * @param elementId - The element to read
+ * @returns The value, or null if the attribute does not apply to the element
+ */
 export async function getAttribute(this: LinuxDriver, name: string, elementId: string): Promise<string | null> {
   const {atspi} = this.requireApp();
   const {ref, info} = await load(this, elementId);
@@ -130,24 +145,58 @@ export async function getAttribute(this: LinuxDriver, name: string, elementId: s
   }
 }
 
-/** Coordinates are relative to the window: AT-SPI has no usable global coordinates under Wayland */
+/**
+ * Coordinates are relative to the window: AT-SPI has no usable global coordinates under Wayland.
+ *
+ * @param elementId - The element to measure
+ */
 export async function getElementRect(this: LinuxDriver, elementId: string): Promise<Rect> {
   const {atspi} = this.requireApp();
   const ref = this.elements.resolve(elementId);
   return await guarded(async () => await getExtents(atspi.a11y, ref, CoordType.Window));
 }
 
+/**
+ * @param elementId - The element to check
+ * @returns Whether the element is both showing and visible
+ */
 export async function elementDisplayed(this: LinuxDriver, elementId: string): Promise<boolean> {
   const {states} = (await load(this, elementId)).info;
   return states.includes('showing') && states.includes('visible');
 }
 
+/**
+ * @param elementId - The element to check
+ * @returns Whether the element accepts input
+ */
 export async function elementEnabled(this: LinuxDriver, elementId: string): Promise<boolean> {
   const {states} = (await load(this, elementId)).info;
   return isEnabled(states);
 }
 
+/**
+ * @param elementId - The element to check
+ * @returns Whether the element is selected or checked
+ */
 export async function elementSelected(this: LinuxDriver, elementId: string): Promise<boolean> {
   const {states} = (await load(this, elementId)).info;
   return states.includes('selected') || states.includes('checked');
+}
+
+/** Runs the operation, turning "the object is gone" D-Bus failures into the W3C stale element error */
+async function guarded<T>(op: () => Promise<T>): Promise<T> {
+  try {
+    return await op();
+  } catch (e) {
+    if (isGoneError(e)) {
+      throw new errors.StaleElementReferenceError('The element no longer exists');
+    }
+    throw e;
+  }
+}
+
+async function load(driver: LinuxDriver, elementId: string): Promise<{ref: ObjectRef; info: NodeInfo}> {
+  const {atspi} = driver.requireApp();
+  const ref = driver.elements.resolve(elementId);
+  return await guarded(async () => ({ref, info: await readNode(atspi.a11y, ref)}));
 }

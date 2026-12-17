@@ -9,10 +9,16 @@ import type {AppiumLogger} from '@appium/types';
 import {getModuleRoot} from '../utils.js';
 import type {HelperInfo, HelperRequest, HelperResponse} from './protocol.js';
 
+/** File name of the helper executable */
 export const HELPER_BINARY = 'appium-linux-helper';
 const REQUEST_TIMEOUT_MS = 30_000;
 
-/** Where the helper is looked up: explicit path, `APPIUM_LINUX_HELPER`, then the in-tree cargo build */
+/**
+ * Looks the helper up: explicit path, `APPIUM_LINUX_HELPER`, then the in-tree cargo build.
+ *
+ * @param explicit - A path given by the user, e.g. through `appium:helperPath`
+ * @returns The first existing candidate, or null if the helper is not installed
+ */
 export function resolveHelperPath(explicit?: string): string | null {
   const candidates = [
     explicit,
@@ -47,10 +53,24 @@ export class HelperClient {
     });
   }
 
+  /**
+   * Spawns the helper.
+   *
+   * @param executable - Path of the helper binary
+   * @param log - Logger that receives the helper's stderr
+   * @param args - Extra command line arguments
+   */
   static start(executable: string, log: AppiumLogger, args: readonly string[] = []): HelperClient {
     return new HelperClient(spawn(executable, [...args], {stdio: ['pipe', 'pipe', 'pipe']}), log);
   }
 
+  /**
+   * Sends a request and waits for the matching response.
+   *
+   * @param method - Helper method name
+   * @param params - Method parameters
+   * @throws {Error} If the helper is not running, reports an error or does not answer within 30 s
+   */
   async request<T = unknown>(method: string, params?: Record<string, unknown>): Promise<T> {
     if (this.closed) {
       throw new Error('The helper is not running');
@@ -67,14 +87,17 @@ export class HelperClient {
     });
   }
 
+  /** @returns The helper version and the protocol version it speaks */
   async info(): Promise<HelperInfo> {
     return await this.request<HelperInfo>('version');
   }
 
+  /** Fails unless the helper answers */
   async ping(): Promise<void> {
     await this.request('ping');
   }
 
+  /** Closes stdin so the helper exits; kills it after 2 s */
   async stop(): Promise<void> {
     if (this.closed) {
       return;

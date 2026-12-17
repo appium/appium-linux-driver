@@ -5,6 +5,7 @@ import type {AtspiTransport, ObjectRef} from './transport.js';
 
 const ACCESSIBLE = `${ATSPI}.Accessible`;
 
+/** An accessible object with its children, as read from the bus */
 export interface NodeInfo {
   ref: ObjectRef;
   role: number;
@@ -17,6 +18,7 @@ export interface NodeInfo {
   children: NodeInfo[];
 }
 
+/** Limits and hooks of `walkTree` */
 export interface WalkOptions {
   /** Stop descending below this depth (root is 0) */
   maxDepth?: number;
@@ -28,42 +30,17 @@ export interface WalkOptions {
 
 const DEFAULT_MAX_NODES = 50_000;
 
-interface NodeProps {
-  name: string;
-  description: string;
-  accessibleId: string;
-}
-
-/**
- * `Properties.GetAll` comes back from dbus-native as a plain object with unwrapped values; an array of
- * `[key, variant]` pairs is accepted too, as older versions and other bus libraries produce it.
- */
-function parseProps(raw: unknown): NodeProps {
-  const map = new Map<string, unknown>();
-  if (Array.isArray(raw)) {
-    for (const entry of raw) {
-      if (Array.isArray(entry)) {
-        map.set(String(entry[0]), unwrapVariant(entry[1]));
-      }
-    }
-  } else if (raw && typeof raw === 'object') {
-    for (const [key, value] of Object.entries(raw)) {
-      map.set(key, unwrapVariant(value));
-    }
-  }
-  const str = (key: string): string => {
-    const v = map.get(key);
-    return typeof v === 'string' ? v : '';
-  };
-  return {name: str('Name'), description: str('Description'), accessibleId: str('AccessibleId')};
-}
-
 /**
  * Walks the accessibility tree below `root`.
  *
  * Cache.GetItems is deliberately not used: GTK4 fills it lazily (2 items for a fresh app), Qt returns none and
  * Chromium may never answer. A recursive GetChildren is the only portable read, and issuing all calls of a level
  * concurrently keeps it at roughly 10-20 ms for a few hundred nodes.
+ *
+ * @param transport - The AT-SPI bus transport
+ * @param root - Object to start from
+ * @param options - Depth and size limits, warning hook
+ * @throws {Error} If the root itself cannot be read
  */
 export async function walkTree(
   transport: AtspiTransport,
@@ -120,6 +97,37 @@ export async function walkTree(
   return tree;
 }
 
+/** @returns The number of nodes in the subtree, including `node` itself */
 export function countNodes(node: NodeInfo): number {
   return 1 + node.children.reduce((sum, c) => sum + countNodes(c), 0);
+}
+
+interface NodeProps {
+  name: string;
+  description: string;
+  accessibleId: string;
+}
+
+/**
+ * `Properties.GetAll` comes back from dbus-native as a plain object with unwrapped values; an array of
+ * `[key, variant]` pairs is accepted too, as older versions and other bus libraries produce it.
+ */
+function parseProps(raw: unknown): NodeProps {
+  const map = new Map<string, unknown>();
+  if (Array.isArray(raw)) {
+    for (const entry of raw) {
+      if (Array.isArray(entry)) {
+        map.set(String(entry[0]), unwrapVariant(entry[1]));
+      }
+    }
+  } else if (raw && typeof raw === 'object') {
+    for (const [key, value] of Object.entries(raw)) {
+      map.set(key, unwrapVariant(value));
+    }
+  }
+  const str = (key: string): string => {
+    const v = map.get(key);
+    return typeof v === 'string' ? v : '';
+  };
+  return {name: str('Name'), description: str('Description'), accessibleId: str('AccessibleId')};
 }

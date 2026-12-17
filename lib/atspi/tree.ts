@@ -15,6 +15,7 @@ export function roleToTag(role: string): string {
   return role.replace(/[^A-Za-z0-9_.-]+/g, '_').replace(/^([^A-Za-z_])/, '_$1');
 }
 
+/** The XML form of an accessibility tree plus the way back to the accessible objects */
 export interface TreeDocument {
   doc: Document;
   /** Maps each XML element back to the accessible object it was built from */

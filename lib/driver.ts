@@ -40,27 +40,39 @@ type LinuxDriverOpts = DriverOpts<LinuxConstraints>;
 type LinuxDriverCaps = DriverCaps<LinuxConstraints>;
 type W3CLinuxDriverCaps = W3CDriverCaps<LinuxConstraints>;
 
+/** Appium driver that automates Linux desktop apps through the AT-SPI accessibility bus */
 export class LinuxDriver
   extends BaseDriver<LinuxConstraints, StringRecord>
   implements ExternalDriver<LinuxConstraints, string, StringRecord>
 {
+  /** `linux:` execute methods, see `execute-method-map.ts` */
   static executeMethodMap = executeMethodMap;
 
-  /** Connection to the AT-SPI bus; set while a session is active */
+  /** @internal Connection to the AT-SPI bus; set while a session is active */
   atspi: AtspiConnection | null = null;
-  /** Root accessible of the automated application */
+  /** @internal Root accessible of the automated application */
   appRef: ObjectRef | null = null;
+  /** @internal */
   appInfo: AppInfo | null = null;
+  /** @internal */
   elements = new ElementRegistry();
 
   private launched: ChildProcess | null = null;
 
+  /** @param opts - Initial driver options, as passed by the Appium server */
   constructor(opts: InitialOpts = {} as InitialOpts) {
     super(opts);
     this.desiredCapConstraints = structuredClone(LINUX_CONSTRAINTS);
     this.locatorStrategies = ['xpath', 'id', 'accessibility id', 'name', 'class name'];
   }
 
+  /**
+   * Validates the capabilities, then launches (or attaches to) the app and waits for its accessibility tree.
+   *
+   * @param w3cCapabilities - The W3C capabilities of the new session
+   * @returns The session id and the processed capabilities
+   * @throws {errors.SessionNotCreatedError} If the AT-SPI bus is unreachable or the app does not show up
+   */
   override async createSession(
     w3cCapabilities: W3CLinuxDriverCaps,
   ): Promise<DefaultCreateSessionResult<LinuxConstraints>> {
@@ -77,6 +89,7 @@ export class LinuxDriver
     return [sessionId, caps];
   }
 
+  /** Terminates the launched app (unless `skipAppKill` is set), closes the AT-SPI connection and clears the state */
   override async deleteSession(): Promise<void> {
     const proc = this.launched;
     if (proc && !this.opts?.skipAppKill) {
@@ -89,6 +102,24 @@ export class LinuxDriver
     this.atspi?.close();
     this.resetState();
     await super.deleteSession();
+  }
+
+  /**
+   * Narrows the nullable session state for the commands.
+   *
+   * @returns The AT-SPI connection and the root accessible of the app
+   * @throws {errors.NoSuchDriverError} If there is no active session
+   */
+  requireApp(): {atspi: AtspiConnection; appRef: ObjectRef} {
+    if (!this.atspi || !this.appRef) {
+      throw new errors.NoSuchDriverError('There is no active session');
+    }
+    return {atspi: this.atspi, appRef: this.appRef};
+  }
+
+  /** @returns Applications that are registered with the AT-SPI registry */
+  async listApplications(): Promise<AppInfo[]> {
+    return await listApplications(this.requireApp().atspi.a11y);
   }
 
   private async startSession(): Promise<void> {
@@ -141,18 +172,6 @@ export class LinuxDriver
     this.appInfo = null;
     this.launched = null;
     this.elements.clear();
-  }
-
-  /** Throws unless a session is active; narrows the nullable state for the commands */
-  requireApp(): {atspi: AtspiConnection; appRef: ObjectRef} {
-    if (!this.atspi || !this.appRef) {
-      throw new errors.NoSuchDriverError('There is no active session');
-    }
-    return {atspi: this.atspi, appRef: this.appRef};
-  }
-
-  async listApplications(): Promise<AppInfo[]> {
-    return await listApplications(this.requireApp().atspi.a11y);
   }
 }
 

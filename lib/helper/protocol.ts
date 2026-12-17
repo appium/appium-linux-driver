@@ -4,28 +4,34 @@
  */
 export const PROTOCOL_VERSION = 1;
 
+/** A request from the driver to the helper */
 export interface HelperRequest {
   id: number;
   method: string;
   params?: Record<string, unknown>;
 }
 
+/** The error part of a failed response */
 export interface HelperError {
   code: number;
   message: string;
 }
 
+/** A response; carries either `result` or `error` */
 export interface HelperResponse {
   id: number;
   result?: unknown;
   error?: HelperError;
 }
 
-/** Error codes follow JSON-RPC 2.0 */
+/** JSON-RPC 2.0 error code: the method does not exist */
 export const ERROR_METHOD_NOT_FOUND = -32601;
+/** JSON-RPC 2.0 error code: the parameters are invalid */
 export const ERROR_INVALID_PARAMS = -32602;
+/** JSON-RPC 2.0 error code: the helper failed internally */
 export const ERROR_INTERNAL = -32603;
 
+/** Result of the `version` method */
 export interface HelperInfo {
   version: string;
   protocol: number;

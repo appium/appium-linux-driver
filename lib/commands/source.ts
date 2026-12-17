@@ -8,6 +8,7 @@ declare module '../driver.js' {
   }
 }
 
+/** @returns The accessibility tree of the app as indented XML */
 export async function getPageSource(this: LinuxDriver): Promise<string> {
   const {atspi, appRef} = this.requireApp();
   const tree = await walkTree(atspi.a11y, appRef, {onWarning: (m) => this.log.debug(m)});

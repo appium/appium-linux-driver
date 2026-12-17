@@ -1,5 +1,6 @@
 import type {Constraints} from '@appium/types';
 
+/** Capabilities of the driver (without the `appium:` prefix) */
 export const LINUX_CONSTRAINTS = {
   /** Executable of the app to launch, an absolute path or a name resolved through PATH */
   appPath: {
@@ -38,6 +39,8 @@ export const LINUX_CONSTRAINTS = {
   },
 } as const satisfies Constraints;
 
+/** Type of `LINUX_CONSTRAINTS` */
 export type LinuxConstraints = typeof LINUX_CONSTRAINTS;
 
+/** Default of the `launchTimeout` capability */
 export const DEFAULT_LAUNCH_TIMEOUT_MS = 20_000;

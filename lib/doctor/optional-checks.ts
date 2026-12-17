@@ -4,9 +4,11 @@ import {doctor} from 'appium/support.js';
 
 import {HelperClient, resolveHelperPath} from '../helper/client.js';
 
+/** Checks that the native helper binary works */
 export class OptionalHelperCheck implements IDoctorCheck {
   log!: AppiumLogger;
 
+  /** Runs the check */
   async diagnose(): Promise<DoctorCheckResult> {
     const helper = resolveHelperPath();
     if (!helper) {
@@ -23,6 +25,7 @@ export class OptionalHelperCheck implements IDoctorCheck {
     }
   }
 
+  /** @returns What the user should do to make the check pass */
   async fix(): Promise<string> {
     return (
       `Build the helper with ${colors.bold('npm run build:helper')} (needs a Rust toolchain), ` +
@@ -30,19 +33,24 @@ export class OptionalHelperCheck implements IDoctorCheck {
     );
   }
 
+  /** Nothing can be fixed automatically */
   hasAutofix(): boolean {
     return false;
   }
 
+  /** Whether a failure only degrades the driver */
   isOptional(): boolean {
     return true;
   }
 }
+/** Instance registered in the driver's doctor checks */
 export const optionalHelperCheck = new OptionalHelperCheck();
 
+/** Reports the display session type */
 export class OptionalSessionTypeCheck implements IDoctorCheck {
   log!: AppiumLogger;
 
+  /** Runs the check */
   async diagnose(): Promise<DoctorCheckResult> {
     const type = process.env.XDG_SESSION_TYPE;
     const display = process.env.WAYLAND_DISPLAY ?? process.env.DISPLAY;
@@ -54,16 +62,20 @@ export class OptionalSessionTypeCheck implements IDoctorCheck {
         );
   }
 
+  /** @returns What the user should do to make the check pass */
   async fix(): Promise<string> {
     return 'Start Appium from the desktop session, or export WAYLAND_DISPLAY of your headless compositor';
   }
 
+  /** Nothing can be fixed automatically */
   hasAutofix(): boolean {
     return false;
   }
 
+  /** Whether a failure only degrades the driver */
   isOptional(): boolean {
     return true;
   }
 }
+/** Instance registered in the driver's doctor checks */
 export const optionalSessionTypeCheck = new OptionalSessionTypeCheck();

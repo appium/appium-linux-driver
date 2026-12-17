@@ -8,6 +8,7 @@ import {ATSPI, REGISTRY_ROOT, getBusPid, isNullRef, unwrapVariant} from './trans
 import type {AtspiTransport, ObjectRef} from './transport.js';
 import {countNodes, walkTree} from './walker.js';
 
+/** An application registered on the AT-SPI bus */
 export interface AppInfo {
   ref: ObjectRef;
   name: string;
@@ -25,12 +26,14 @@ export const ACCESSIBILITY_ENV: Readonly<Record<string, string>> = {
   ACCESSIBILITY_ENABLED: '1',
 };
 
+/** How to start an app */
 export interface LaunchOptions {
   command: string;
   args?: readonly string[];
   env?: Readonly<Record<string, string>>;
 }
 
+/** Spawns the app with the toolkit accessibility environment. The caller owns the process */
 export function launchApp({command, args = [], env = {}}: LaunchOptions): ChildProcess {
   return spawn(command, [...args], {
     env: {...process.env, ...ACCESSIBILITY_ENV, ...env},

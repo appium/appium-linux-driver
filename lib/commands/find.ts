@@ -18,6 +18,12 @@ declare module '../driver.js' {
 /**
  * Every lookup reads a fresh snapshot of the tree (a few ms to ~20 ms), so there is nothing to keep in sync.
  * Retries until the implicit wait timeout, as no server-side component does it for this driver.
+ *
+ * @param strategy - Locator strategy
+ * @param selector - Locator value
+ * @param mult - Whether to return all matches
+ * @param context - Id of the element to search in; the whole app by default
+ * @throws {errors.NoSuchElementError} If a single element is requested and nothing matches
  */
 export async function findElOrEls(
   this: LinuxDriver,

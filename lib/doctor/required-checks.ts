@@ -4,32 +4,40 @@ import {doctor} from 'appium/support.js';
 
 import {connectAtspi} from '../atspi/transport.js';
 
+/** Checks that the host runs Linux */
 export class LinuxPlatformCheck implements IDoctorCheck {
   log!: AppiumLogger;
 
+  /** Runs the check */
   async diagnose(): Promise<DoctorCheckResult> {
     return process.platform === 'linux'
       ? doctor.ok('The host is running Linux')
       : doctor.nok(`The Linux driver can only run on Linux, but this host is '${process.platform}'`);
   }
 
+  /** @returns What the user should do to make the check pass */
   async fix(): Promise<string> {
     return 'Run Appium on a Linux machine, inside the desktop session that owns the apps to automate';
   }
 
+  /** Nothing can be fixed automatically */
   hasAutofix(): boolean {
     return false;
   }
 
+  /** Whether a failure only degrades the driver */
   isOptional(): boolean {
     return false;
   }
 }
+/** Instance registered in the driver's doctor checks */
 export const linuxPlatformCheck = new LinuxPlatformCheck();
 
+/** Checks that the AT-SPI accessibility bus is reachable */
 export class AtspiBusCheck implements IDoctorCheck {
   log!: AppiumLogger;
 
+  /** Runs the check */
   async diagnose(): Promise<DoctorCheckResult> {
     if (process.platform !== 'linux') {
       return doctor.nok('Skipped: not running on Linux');
@@ -43,6 +51,7 @@ export class AtspiBusCheck implements IDoctorCheck {
     }
   }
 
+  /** @returns What the user should do to make the check pass */
   async fix(): Promise<string> {
     return (
       `Install ${colors.bold('at-spi2-core')} and run Appium from within the user's desktop session, ` +
@@ -50,12 +59,15 @@ export class AtspiBusCheck implements IDoctorCheck {
     );
   }
 
+  /** Nothing can be fixed automatically */
   hasAutofix(): boolean {
     return false;
   }
 
+  /** Whether a failure only degrades the driver */
   isOptional(): boolean {
     return false;
   }
 }
+/** Instance registered in the driver's doctor checks */
 export const atspiBusCheck = new AtspiBusCheck();

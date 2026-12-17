@@ -134,6 +134,7 @@ export const ROLE_NAMES: Readonly<Record<number, string>> = {
   130: 'switch',
 };
 
+/** Name of the unknown role */
 export const ROLE_UNKNOWN = 'unknown';
 
 /** Role name for the given id; ids newer than this table (new libatspi releases) get a stable `role-<id>` name. */

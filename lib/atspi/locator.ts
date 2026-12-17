@@ -14,6 +14,7 @@ const LEGACY_ROLE_NAMES: Readonly<Record<string, string>> = {
   push_button: 'button',
 };
 
+/** Locator strategies that `toXPath` understands */
 export const SUPPORTED_STRATEGIES = ['xpath', 'id', 'accessibility id', 'name', 'class name'] as const;
 
 /** Quotes a string as an XPath 1.0 literal, handling values that contain both quote kinds */

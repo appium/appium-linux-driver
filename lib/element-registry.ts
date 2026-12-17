@@ -9,7 +9,11 @@ export class ElementRegistry {
   private readonly byId = new Map<string, ObjectRef>();
   private readonly byRef = new Map<string, string>();
 
-  /** The same accessible object always gets the same element id within a session */
+  /**
+   * The same accessible object always gets the same element id within a session.
+   *
+   * @returns The element id
+   */
   register(ref: ObjectRef): string {
     const key = refKey(ref);
     let id = this.byRef.get(key);
@@ -21,6 +25,10 @@ export class ElementRegistry {
     return id;
   }
 
+  /**
+   * @param id - An element id handed out by `register`
+   * @throws {errors.NoSuchElementError} If the id is unknown
+   */
   resolve(id: string): ObjectRef {
     const ref = this.byId.get(id);
     if (!ref) {
@@ -29,6 +37,7 @@ export class ElementRegistry {
     return ref;
   }
 
+  /** Forgets all ids; called when the session ends */
   clear(): void {
     this.byId.clear();
     this.byRef.clear();

@@ -1,8 +1,9 @@
-import {ATSPI} from './transport.js';
+import {ATSPI, unwrapVariant} from './transport.js';
 import type {AtspiTransport, ObjectRef} from './transport.js';
 import {walkTree} from './walker.js';
 import type {NodeInfo} from './walker.js';
 
+/** Element bounds in the coordinate space given by `CoordType` */
 export interface Rect {
   x: number;
   y: number;
@@ -16,20 +17,27 @@ export const CoordType = {Screen: 0, Window: 1, Parent: 2} as const;
 /** Action names that mean "click", in order of preference */
 const CLICK_ACTIONS = ['click', 'press', 'activate', 'jump', 'open'];
 
-const call = <T>(t: AtspiTransport, ref: ObjectRef, iface: string, member: string, sig?: string, body?: unknown[]) =>
-  t.call<T>(ref.bus, ref.path, `${ATSPI}.${iface}`, member, sig, body);
-
-/** Reads a single node without its children */
+/**
+ * Reads a single node without its children.
+ *
+ * @param t - The AT-SPI bus transport
+ * @param ref - The accessible object
+ */
 export async function readNode(t: AtspiTransport, ref: ObjectRef): Promise<NodeInfo> {
   return await walkTree(t, ref, {maxDepth: 0});
 }
 
+/** @returns The names of the AT-SPI actions the object supports */
 export async function listActions(t: AtspiTransport, ref: ObjectRef): Promise<string[]> {
   const actions = await call<string[][]>(t, ref, 'Action', 'GetActions');
   return actions.map((a) => a[0]);
 }
 
-/** Runs the click-like action of the element; returns the name of the action, or null if it has none */
+/**
+ * Runs the click-like action of the element.
+ *
+ * @returns The name of the action, or null if the element has none
+ */
 export async function clickViaAction(t: AtspiTransport, ref: ObjectRef): Promise<string | null> {
   const names = await listActions(t, ref);
   const lower = names.map((n) => n.toLowerCase());
@@ -42,6 +50,10 @@ export async function clickViaAction(t: AtspiTransport, ref: ObjectRef): Promise
   return names[index];
 }
 
+/**
+ * @param coordType - Coordinate space of the result; `CoordType.Window` by default
+ * @returns The bounds of the element
+ */
 export async function getExtents(
   t: AtspiTransport,
   ref: ObjectRef,
@@ -51,24 +63,28 @@ export async function getExtents(
   return {x, y, width, height};
 }
 
+/** @returns The whole text of an element that implements the `Text` interface */
 export async function getText(t: AtspiTransport, ref: ObjectRef): Promise<string> {
   return await call<string>(t, ref, 'Text', 'GetText', 'ii', [0, -1]);
 }
 
+/** @returns Whether the element accepted the new text (`EditableText` interface) */
 export async function setTextContents(t: AtspiTransport, ref: ObjectRef, text: string): Promise<boolean> {
   return await call<boolean>(t, ref, 'EditableText', 'SetTextContents', 's', [text]);
 }
 
+/** @returns Whether the element took the keyboard focus */
 export async function grabFocus(t: AtspiTransport, ref: ObjectRef): Promise<boolean> {
   return await call<boolean>(t, ref, 'Component', 'GrabFocus');
 }
 
+/** @returns The current value of an element that implements the `Value` interface */
 export async function getCurrentValue(t: AtspiTransport, ref: ObjectRef): Promise<number> {
   const v = await t.call<unknown>(ref.bus, ref.path, 'org.freedesktop.DBus.Properties', 'Get', 'ss', [
     `${ATSPI}.Value`,
     'CurrentValue',
   ]);
-  return Number(Array.isArray(v) && Array.isArray(v[1]) ? v[1][0] : v);
+  return Number(unwrapVariant(v));
 }
 
 /** Whether a D-Bus error means that the accessible object no longer exists */
@@ -76,3 +92,6 @@ export function isGoneError(e: unknown): boolean {
   const msg = (e as Error)?.message ?? '';
   return /UnknownObject|ServiceUnknown|NameHasNoOwner|NoReply|Disconnected|No such object/i.test(msg);
 }
+
+const call = <T>(t: AtspiTransport, ref: ObjectRef, iface: string, member: string, sig?: string, body?: unknown[]) =>
+  t.call<T>(ref.bus, ref.path, `${ATSPI}.${iface}`, member, sig, body);
