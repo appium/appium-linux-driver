@@ -45,7 +45,7 @@ development container below.
 The driver talks to the accessibility bus and the native helper to the compositor, so both need Linux. The TypeScript
 unit tests (`npm test`) and the helper's unit tests (`cargo test`) run on macOS as they are, but everything that
 needs a desktop session runs in a container: `docker/dev.sh` starts one with a headless GNOME session (Mutter, AT-SPI,
-GNOME Calculator, KCalc, the GTK 4 demos, Node.js, Rust with `rustfmt` and `clippy`).
+GNOME Calculator, KCalc, KWin, the GTK 4 demos, Node.js, Rust with `rustfmt` and `clippy`).
 
 ### Setup
 
@@ -75,6 +75,13 @@ the macOS one: `node_modules`, `native/target` and the cargo cache live in Docke
 session as on a desktop, for example `gnome-calculator &` or `kcalc &`, and `appium` and the helper
 (`native/target/debug/appium-linux-helper`) can talk to them. Format and lint on macOS as usual
 (`npm run format:check`, `npm run lint`, `cargo fmt --check` in `native/`), or run them in the container.
+
+To work in a KDE session instead (KWin and KCalc are installed), start it with `DEV_SESSION=kwin docker/dev.sh`. The
+tests that need KWin run with `docker/dev.sh` too, in a KDE session:
+
+```bash
+DEV_SESSION=kwin docker/dev.sh scripts/ci/run-kde-e2e.sh
+```
 
 The images are built on the first run only. After a change of `docker/Dockerfile` or `docker/Dockerfile.dev`, or to get
 newer packages, build them again with `docker/dev.sh --build`.

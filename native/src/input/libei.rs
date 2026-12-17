@@ -305,7 +305,7 @@ impl Backend for Libei {
         "libei"
     }
 
-    fn region(&self) -> (u32, u32, u32, u32) {
+    fn region(&self) -> (i32, i32, u32, u32) {
         let regions = self
             .find(DeviceCapability::PointerAbsolute)
             .map(|d| d.regions())
@@ -325,7 +325,13 @@ impl Backend for Libei {
                         y1.max(r.y.saturating_add(r.height)),
                     )
                 });
-        (x0, y0, x1.saturating_sub(x0), y1.saturating_sub(y0))
+        let signed = |v: u32| i32::try_from(v).unwrap_or(i32::MAX);
+        (
+            signed(x0),
+            signed(y0),
+            x1.saturating_sub(x0),
+            y1.saturating_sub(y0),
+        )
     }
 
     fn layout(&self) -> Option<String> {

@@ -62,6 +62,7 @@
     "prepare": "npm run build",
     "prepublishOnly": "echo 'appium-linux-driver is private and must not be published yet' >&2 && exit 1",
     "test": "node --enable-source-maps --test --test-timeout=60000 \"build/test/unit/**/*.test.js\"",
+    "kde-test": "npm run build && node --enable-source-maps --test --test-concurrency=1 --test-timeout=600000 \"build/test/kde/**/*.test.js\"",
     "e2e-test": "npm run build && node --enable-source-maps --test --test-concurrency=1 --test-timeout=600000 \"build/test/functional/**/*.test.js\""
   },
   "dependencies": {

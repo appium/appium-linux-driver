@@ -2,18 +2,22 @@
 # Runs a command from the repository root inside the test image, on a clean copy of the sources.
 #   docker/run-in-docker.sh 'npm install && npm test'
 #   docker/run-in-docker.sh 'npm install && dbus-run-session -- scripts/ci/headless-gnome.sh scripts/ci/run-e2e.sh'
+#   IMAGE_TARGET=kde docker/run-in-docker.sh 'npm install && dbus-run-session -- scripts/ci/headless-kwin.sh scripts/ci/run-kde-e2e.sh'
 # Works with Colima: export DOCKER_HOST=unix://$HOME/.colima/default/docker.sock
+# IMAGE_TARGET selects the stage of docker/Dockerfile, `gnome` (default) or `kde`;
 # SKIP_IMAGE_BUILD=1 uses the image that is already loaded (CI builds it with a layer cache);
 # NPM_CACHE_DIR and CARGO_CACHE_DIR=<directory> keep the npm cache and the cargo registry and build output there
 # instead of in named volumes (CI restores them between runs).
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
-[ -n "${SKIP_IMAGE_BUILD:-}" ] || docker build -t appium-linux-driver-test "$root/docker"
-docker run --rm -v "$root":/src:ro -v "${NPM_CACHE_DIR:-appium-linux-driver-npm-cache}":/home/tester/.npm \
+target="${IMAGE_TARGET:-gnome}"
+image="appium-linux-driver-$target"
+[ -n "${SKIP_IMAGE_BUILD:-}" ] || docker build --target "$target" -t "$image" "$root/docker"
+docker run --rm --cap-add=SYS_NICE -v "$root":/src:ro -v "${NPM_CACHE_DIR:-appium-linux-driver-npm-cache}":/home/tester/.npm \
   -v "${CARGO_CACHE_DIR:-appium-linux-driver-cargo-cache}":/home/tester/.cargo-cache \
   -e CARGO_HOME=/home/tester/.cargo-cache -e CARGO_TARGET_DIR=/home/tester/.cargo-cache/target \
-  appium-linux-driver-test bash -c '
+  "$image" bash -c '
   set -euo pipefail
   mkdir -p /home/tester/work && cd /home/tester/work
   # tar exits with 1 for files that changed while reading, which is harmless here

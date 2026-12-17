@@ -1,6 +1,8 @@
 # Test environment: headless GNOME (Mutter) + AT-SPI + GTK4/Qt demo apps + Node.js + Rust.
 # Runs the same on Apple Silicon (arm64) and CI (amd64).  See docs/guides/headless-sessions.md
-FROM ubuntu:26.04
+# Stages: `gnome` is the test image; `kde` adds KWin (Plasma's compositor) and KCalc, a Qt application.
+# Build one with `docker build --target gnome|kde`; without a target the last stage, `kde`, is built.
+FROM ubuntu:26.04 AS gnome
 ENV DEBIAN_FRONTEND=noninteractive
 # The e2e image runs against the sources; the install hook would only add a needless cargo build
 ENV APPIUM_LINUX_SKIP_HELPER_BUILD=1
@@ -23,3 +25,11 @@ RUN useradd -m -s /bin/bash tester && mkdir -p /home/tester/.npm /home/tester/.c
     && chown tester:tester /home/tester/.npm /home/tester/.cargo-cache
 USER tester
 WORKDIR /home/tester
+
+# KWin needs the SYS_NICE capability in a container (docker run --cap-add=SYS_NICE); its plugins are in kwin-common
+FROM gnome AS kde
+USER root
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      kwin-wayland kwin-common kwin-data kcalc qt6-wayland \
+    && rm -rf /var/lib/apt/lists/*
+USER tester

@@ -11,26 +11,27 @@ The driver starts it on demand and talks to it with newline-delimited JSON-RPC o
 |Method|Parameters|Notes|
 |---|---|---|
 |`ping`, `version`||`version` returns the helper and protocol versions|
-|`input.info`||`{backend, region, layout}`: the backend in use (`libei`), the logical screen area that pointer coordinates refer to (a position outside it is rejected), and the keyboard layout of the session (`null` if unknown)|
+|`input.info`||`{backend, region, layout}`: the backend in use (`libei` or `kwin`), the logical screen area that pointer coordinates refer to (a position outside it is rejected), and the keyboard layout of the session (`null` if unknown)|
 |`input.pointerMove`|`x`, `y`|Moves the pointer to absolute logical coordinates|
 |`input.button`|`button`, `down`|`button` is 0 left, 1 middle, 2 right, 3 back, 4 forward|
 |`input.key`|`code`, `down`|`code` is a Linux evdev key code|
 |`input.type`|`text`|Types characters of the US keyboard layout, and nothing if one of them is not on it or the session has another layout; at most 10,000 characters. Use `input.key` with key codes for other layouts|
 
-Input goes through libei, on the EIS socket of a Mutter RemoteDesktop session that is opened on the first `input.*`
-call. That needs GNOME (Mutter) 45 or newer, where `ConnectToEIS` was added to the RemoteDesktop service. Without a
-compositor that offers it, the helper answers with the error code `-32001` and tries again after 5 seconds; a lost
-connection is opened again on the next call. A key or button that is held keeps its device emulating until it is
-released, so that holding and dragging work across requests. A request line is limited to 1 MiB. Other platforms than
-Linux build the helper without the input backend. KWin's `fake_input` and `capture.*` (PipeWire) are planned.
+Input goes through the first backend that the session offers:
 
-```bash
-npm run build:helper     # cargo build --release
-cargo test --manifest-path native/Cargo.toml
-```
+1. **libei** on the EIS socket of a Mutter RemoteDesktop session, opened on the first `input.*` call. That needs GNOME
+   (Mutter) 45 or newer, where `ConnectToEIS` was added to the RemoteDesktop service.
+2. **KWin's `org_kde_kwin_fake_input`** Wayland protocol, on the display of `WAYLAND_DISPLAY`. KWin drops the input of a
+   client that it does not trust without an error, so this works in the sessions that the tests start
+   (`KWIN_WAYLAND_NO_PERMISSION_CHECKS=1`, see `scripts/ci/headless-kwin.sh`), not in the desktop session of a user. The
+   screen area comes from `xdg_output` and the keyboard layout from the keymap that `wl_keyboard` sends. A press waits
+   until the pointer has rested for 150 ms, because a client misses a press that follows a move too closely.
 
-The driver looks for the binary at `appium:helperPath`, `$APPIUM_LINUX_HELPER`, `native/target/{release,debug}/`,
-then `prebuilds/<platform>-<arch>/` (shipped in the npm package).
+Without either, the helper answers with the error code `-32001` that names what was tried, and tries again after
+5 seconds; a lost connection is opened again on the next call. A key or button that is held keeps its libei device
+emulating until it is released, so that holding and dragging work across requests. A request line is limited to
+1 MiB. Other platforms than Linux build the helper without the input backends. The RemoteDesktop portal (for a user's
+Plasma or GNOME session) and `capture.*` (PipeWire) are planned.
 
 ## Prebuilt binaries
 

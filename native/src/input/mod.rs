@@ -2,6 +2,8 @@
 
 mod keys;
 #[cfg(target_os = "linux")]
+mod kwin;
+#[cfg(target_os = "linux")]
 mod libei;
 
 use serde::Deserialize;
@@ -28,7 +30,7 @@ pub enum BackendError {
 pub trait Backend {
     fn name(&self) -> &'static str;
     /// The logical screen area that absolute pointer coordinates refer to: x, y, width, height
-    fn region(&self) -> (u32, u32, u32, u32);
+    fn region(&self) -> (i32, i32, u32, u32);
     /// The keyboard layout of the session, e.g. `us`, if the compositor tells it
     fn layout(&self) -> Option<String>;
     fn pointer_move(&mut self, x: f64, y: f64) -> Result<(), BackendError>;
@@ -194,7 +196,7 @@ pub fn handles(method: &str) -> bool {
 /// Checks that a pointer position is on the screen area that the pointer can reach
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub fn ensure_inside(
-    (x0, y0, width, height): (u32, u32, u32, u32),
+    (x0, y0, width, height): (i32, i32, u32, u32),
     x: f64,
     y: f64,
 ) -> Result<(), BackendError> {
@@ -272,9 +274,20 @@ fn tap(
     Ok(())
 }
 
+/// Mutter's RemoteDesktop service answers fast when it is missing, so it goes first; then KWin
 #[cfg(target_os = "linux")]
 fn connect_to_compositor() -> Result<Box<dyn Backend>, String> {
-    libei::connect()
+    let mutter = match libei::connect() {
+        Ok(backend) => return Ok(backend),
+        Err(e) => e,
+    };
+    let kwin = match kwin::connect() {
+        Ok(backend) => return Ok(backend),
+        Err(e) => e,
+    };
+    Err(format!(
+        "no way to inject input was found. GNOME (Mutter): {mutter}. KDE (KWin): {kwin}"
+    ))
 }
 
 #[cfg(not(target_os = "linux"))]
@@ -318,7 +331,7 @@ mod tests {
         fn name(&self) -> &'static str {
             "recorder"
         }
-        fn region(&self) -> (u32, u32, u32, u32) {
+        fn region(&self) -> (i32, i32, u32, u32) {
             (0, 0, 1280, 800)
         }
         fn layout(&self) -> Option<String> {
@@ -560,7 +573,9 @@ mod tests {
                 Err(BackendError::Invalid(_))
             ));
         }
-        // A second monitor to the left starts at a negative position in the compositor, but regions are unsigned
+        // A monitor to the left of the origin has a negative position
+        assert!(ensure_inside((-1920, 0, 1920, 1080), -100.0, 10.0).is_ok());
+        assert!(ensure_inside((-1920, 0, 1920, 1080), 0.0, 10.0).is_err());
         assert!(ensure_inside((1920, 0, 1280, 800), 2000.0, 10.0).is_ok());
         assert!(matches!(
             ensure_inside((0, 0, 0, 0), 0.0, 0.0),

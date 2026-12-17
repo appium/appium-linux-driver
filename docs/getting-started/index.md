@@ -26,8 +26,9 @@ Pointer and keyboard input and screen capture need the native helper, which is o
 prebuilt binaries for `linux-x64` and `linux-arm64`, so no toolchain is needed on those. The binaries are built
 on Ubuntu 22.04 and need **glibc 2.35 or newer**.
 
-Pointer and keyboard input through the helper needs GNOME (Mutter) 45 or newer; on older versions the helper
-reports that input is unavailable.
+Pointer and keyboard input through the helper works with GNOME (Mutter 45 or newer) and with KDE's KWin (in a session
+that trusts the helper, such as the ones that [headless sessions](../guides/headless-sessions.md) describes). With
+another compositor, or an older Mutter, the helper reports that input is unavailable.
 
 If the prebuilt binary does not run on the host (older or musl-based distributions such as RHEL 9, Debian 11 and
 Alpine, or another architecture), build the helper from source with `appium driver doctor linux`: it offers to
