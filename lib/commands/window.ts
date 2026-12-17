@@ -1,7 +1,7 @@
 import type {Rect as W3CRect} from '@appium/types';
 import {errors} from 'appium/driver.js';
 
-import {CoordType, getExtents, getRefKey, listWindows} from '../atspi/index.js';
+import {CoordType, getRefKey} from '../atspi/index.js';
 import type {WindowInfo} from '../atspi/index.js';
 import type {LinuxDriver} from '../driver.js';
 
@@ -26,7 +26,7 @@ export async function getWindowHandle(this: LinuxDriver): Promise<string> {
 /** @returns The handles of all windows of the application; menus and other transient objects are not windows */
 export async function getWindowHandles(this: LinuxDriver): Promise<string[]> {
   const {atspi, appRef} = this.requireApp();
-  return (await listWindows(atspi.a11y, appRef)).map((w) => w.handle);
+  return (await atspi.listWindows(appRef)).map((w) => w.handle);
 }
 
 /**
@@ -38,7 +38,7 @@ export async function getWindowHandles(this: LinuxDriver): Promise<string[]> {
  */
 export async function setWindow(this: LinuxDriver, handle: string): Promise<void> {
   const {atspi, appRef} = this.requireApp();
-  const found = (await listWindows(atspi.a11y, appRef)).find((w) => w.handle === handle);
+  const found = (await atspi.listWindows(appRef)).find((w) => w.handle === handle);
   if (!found) {
     throw new errors.NoSuchWindowError(`No window with handle '${handle}'`);
   }
@@ -53,7 +53,7 @@ export async function getWindowRect(this: LinuxDriver): Promise<W3CRect> {
   const {atspi} = this.requireApp();
   const window = await resolveCurrentWindow(this);
   try {
-    return await getExtents(atspi.a11y, window.ref, CoordType.Screen);
+    return await atspi.getExtents(window.ref, CoordType.Screen);
   } catch {
     throw new errors.NoSuchWindowError('The window no longer exists');
   }
@@ -61,7 +61,7 @@ export async function getWindowRect(this: LinuxDriver): Promise<W3CRect> {
 
 async function resolveCurrentWindow(driver: LinuxDriver): Promise<WindowInfo> {
   const {atspi, appRef} = driver.requireApp();
-  const windows = await listWindows(atspi.a11y, appRef);
+  const windows = await atspi.listWindows(appRef);
   const selected = driver.currentWindowRef;
   const found = selected
     ? windows.find((w) => getRefKey(w.ref) === getRefKey(selected))

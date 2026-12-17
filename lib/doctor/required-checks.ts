@@ -1,7 +1,7 @@
 import type {AppiumLogger, DoctorCheckResult, IDoctorCheck} from '@appium/types';
 import {console as cliConsole, doctor} from 'appium/support.js';
 
-import {connectAtspi, listApplications} from '../atspi/index.js';
+import {AtspiSession} from '../atspi/index.js';
 
 /** Checks that the host runs Linux */
 export class LinuxPlatformCheck implements IDoctorCheck {
@@ -42,9 +42,9 @@ export class AtspiBusCheck implements IDoctorCheck {
       return doctor.nok('Skipped: not running on Linux');
     }
     try {
-      const connection = await connectAtspi(5000);
+      const connection = await AtspiSession.connect(5000);
       try {
-        await listApplications(connection.a11y); // proves that the registry answers, not only the launcher
+        await connection.listApplications(); // proves that the registry answers, not only the launcher
       } finally {
         connection.close();
       }

@@ -2,7 +2,7 @@ import {errors} from 'appium/driver.js';
 import {util} from 'appium/support.js';
 import {sleep} from 'asyncbox';
 
-import {ElementGoneError, prepareLookup} from '../atspi/index.js';
+import {ElementGoneError} from '../atspi/index.js';
 import type {ObjectRef} from '../atspi/index.js';
 import type {LinuxDriver} from '../driver.js';
 import {InvalidLocatorError} from '../locators/index.js';
@@ -38,7 +38,7 @@ export async function findElOrEls(
   const contextRef = context ? this.elements.resolve(util.unwrapElement(context)) : null;
   let search: () => Promise<ObjectRef[]>;
   try {
-    const lookUp = prepareLookup(atspi.a11y, strategy, selector, {first: !mult, onWarning: (m) => this.log.debug(m)});
+    const lookUp = atspi.prepareLookup(strategy, selector, {first: !mult, onWarning: (m) => this.log.debug(m)});
     search = async () =>
       await this.withSearchWindow(async (window) => await lookUp({appRef, window, context: contextRef}));
   } catch (e) {

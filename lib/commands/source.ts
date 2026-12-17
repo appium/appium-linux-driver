@@ -1,4 +1,3 @@
-import {readPageSource} from '../atspi/index.js';
 import type {LinuxDriver} from '../driver.js';
 
 declare module '../driver.js' {
@@ -11,6 +10,6 @@ declare module '../driver.js' {
 export async function getPageSource(this: LinuxDriver): Promise<string> {
   const {atspi, appRef} = this.requireApp();
   return await this.withSearchWindow(
-    async (window) => await readPageSource(atspi.a11y, {appRef, window}, (m) => this.log.debug(m)),
+    async (window) => await atspi.readPageSource({appRef, window}, (m) => this.log.debug(m)),
   );
 }

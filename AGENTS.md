@@ -27,5 +27,6 @@
   Names that Appium dictates (`elementDisplayed`, `findElOrEls`) are the exception.
 - A domain (`lib/atspi`, `lib/locators`) is used through its `index.ts` only, which exports what other domains need and
   nothing else (lint enforces it). Reading the tree, building the XML document or running a query stay inside the
-  domain; callers ask for the result (`prepareLookup`, `readPageSource`).
+  domain; callers hold an `AtspiSession` and opaque `ObjectRef`s, and ask it for results (`prepareLookup`, `readPageSource`,
+  `readElementAttribute`); the D-Bus transport and the contents of a reference are never visible to them.
 - In a module, exported members come first and private helpers after them, never in between.

@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict';
 import {describe, it} from 'node:test';
 
+import {AtspiSession} from '../../lib/atspi/session.js';
 import {LinuxDriver} from '../../lib/driver.js';
 import {FakeTransport, ROLE, createRef} from '../helpers/fake-transport.js';
 
 function createDriver(fake: FakeTransport): LinuxDriver {
   const driver = new LinuxDriver({} as any);
-  driver.atspi = {a11y: fake, session: fake, close() {}};
+  driver.atspi = new AtspiSession(fake, fake);
   driver.appRef = createRef('/root');
   driver.opts = {} as any;
   return driver;

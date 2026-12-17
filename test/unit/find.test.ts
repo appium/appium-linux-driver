@@ -3,13 +3,14 @@ import {describe, it} from 'node:test';
 
 import {errors} from 'appium/driver.js';
 
+import {AtspiSession} from '../../lib/atspi/session.js';
 import {LinuxDriver} from '../../lib/driver.js';
 import {FakeTransport, createCalculatorApp, createRef} from '../helpers/fake-transport.js';
 
 function createDriver(): LinuxDriver {
   const fake = new FakeTransport(createCalculatorApp());
   const driver = new LinuxDriver({} as any);
-  driver.atspi = {a11y: fake, session: fake, close() {}};
+  driver.atspi = new AtspiSession(fake, fake);
   driver.appRef = createRef('/root');
   driver.opts = {} as any;
   return driver;
