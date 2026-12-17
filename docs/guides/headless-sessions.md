@@ -25,12 +25,17 @@ APPIUM_LINUX_FOCUS_NEW_WINDOWS=1 gnome-shell --headless --wayland --no-x11 \
   --virtual-monitor 1280x800 --wayland-display wayland-0 &
 ```
 
-`scripts/ci/headless-gnome.sh` in the repository does this and waits for the extension. Things that GNOME Shell needs
-in a container, which it does: a system bus with `org.freedesktop.login1` (a private bus and `python3-dbusmock`'s
-`logind` template stand in for it), and the hot corners and animations switched off, because a pointer that starts at
-the top left corner opens the overview, which swallows the first click, and windows that still animate are hit at
-the wrong place. `APPIUM_LINUX_FOCUS_NEW_WINDOWS=1` makes the extension focus every new window, since the shell
-leaves windows unfocused that nobody opened.
+`scripts/ci/headless-gnome.sh` in the repository does this and waits for the extension. GNOME Shell needs a few
+things in a session that nobody sits at:
+
+- A system bus with `org.freedesktop.login1`, which a container lacks: a private bus and the `logind` template of
+  `python3-dbusmock` stand in for it.
+- **Hot corners and animations switched off**, because a pointer that starts at the top left corner opens the overview,
+  which swallows the first click, and windows that still animate are hit at the wrong place. The driver script
+  `appium driver run linux configure-gnome-session` sets both (`-- --restore` gives them their defaults back). They
+  are settings of the user, so run it in the session that is meant for automation.
+- `APPIUM_LINUX_FOCUS_NEW_WINDOWS=1` in the environment of the shell, which makes the extension focus every new
+  window, since the shell leaves windows unfocused that nobody opened.
 
 ## Containers
 

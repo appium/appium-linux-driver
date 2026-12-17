@@ -26,10 +26,8 @@ mock_pid=$!
 # GNOME Shell loads extensions when it starts, so the extension goes in first
 node "$root/scripts/install-gnome-extension.mjs" >/dev/null
 
-# Nobody works at the session: a pointer that passes the top left corner must not open the overview, and windows
-# should not animate while input arrives
-gsettings set org.gnome.desktop.interface enable-hot-corners false
-gsettings set org.gnome.desktop.interface enable-animations false
+# Nobody works at the session: no hot corner, no animations (see the script)
+node "$root/scripts/configure-gnome-session.mjs" >/dev/null
 
 gnome-shell --headless --wayland --no-x11 --virtual-monitor "${VIRTUAL_MONITOR:-1280x800}" \
   --wayland-display "$WAYLAND_DISPLAY" >"$log" 2>&1 &

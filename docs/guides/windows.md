@@ -75,6 +75,7 @@ While it is enabled, any program on the session bus of the user can read and mov
 what the extension is for; do not enable it in a session that runs untrusted programs. Without the extension the
 window commands fail with `unsupported operation` and the reason, and `getWindowRect` falls back to the toolkit.
 
-A session that nobody sits at also needs `APPIUM_LINUX_FOCUS_NEW_WINDOWS=1` in the environment of the shell: GNOME
-Shell does not focus windows that appear without a user action, so keys would go nowhere. The extension then focuses
-new windows itself. See [Headless sessions](headless-sessions.md).
+A session that nobody sits at also needs hot corners and animations off
+(`appium driver run linux configure-gnome-session`) and `APPIUM_LINUX_FOCUS_NEW_WINDOWS=1` in the environment of the
+shell: GNOME Shell does not focus windows that appear without a user action, so keys would go nowhere. The extension
+then focuses new windows itself. See [Headless sessions](headless-sessions.md).
