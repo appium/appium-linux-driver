@@ -40,8 +40,10 @@ Exactly one of `appium:appPath` and `appium:processId` is required.
 | `appium:searchAllWindows` | `boolean` | `false` | Keep searching all windows after `switchToWindow`. By default lookups and the page source are limited to the current window, plus its menus and popovers. |
 | `appium:skipAppKill` | `boolean` | `false` | Leave the launched app running when the session ends. |
 
-## Native Helper
+## Server Arguments
 
-| Name | Type | Default | Description |
+Server arguments configure the Appium server, so they are not under the control of a client.
+
+| Argument | Type | Default | Description |
 | -- | -- | -- | -- |
-| `appium:helperPath` | `string` | Not specified | Path to the `appium-linux-helper` binary. Otherwise `$APPIUM_LINUX_HELPER`, the cargo build of this package (`native/target/{release,debug}`), then the prebuilt binary of the host (`prebuilds/<platform>-<arch>`). The driver starts it when a command needs it and stops it with the session. |
+| `--driver-linux-helper-path` | `string` | Not specified | Path to an `appium-linux-helper` binary to use instead of the one that ships with the driver. Otherwise `$APPIUM_LINUX_HELPER`, the release build of this package (made when the prebuilt binary does not run on the host), then the prebuilt binary of the host (`prebuilds/<platform>-<arch>`). The driver starts the helper when a command needs it and stops it with the session. |

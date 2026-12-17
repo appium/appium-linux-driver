@@ -73,7 +73,7 @@ The repository is mounted, so edits in your editor on macOS are seen at once. Th
 the macOS one: `node_modules`, `native/target` and the cargo cache live in Docker volumes
 (`appium-linux-driver-dev-*`), so a rebuild only compiles what changed. Inside the shell, apps start in the
 session as on a desktop, for example `gnome-calculator &` or `kcalc &`, and `appium` and the helper
-(`native/target/debug/appium-linux-helper`) can talk to them. Format and lint on macOS as usual
+(`native/target/debug/appium-linux-helper`; start the server with `--driver-linux-helper-path` or set `APPIUM_LINUX_HELPER` to use it) can talk to them. Format and lint on macOS as usual
 (`npm run format:check`, `npm run lint`, `cargo fmt --check` in `native/`), or run them in the container.
 
 To work in a KDE session instead (KWin and KCalc are installed), start it with `DEV_SESSION=kwin docker/dev.sh`. The

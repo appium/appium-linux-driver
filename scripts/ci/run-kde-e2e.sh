@@ -6,6 +6,6 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 
 cargo build --locked --manifest-path native/Cargo.toml
-# A cached build directory is outside the checkout, where the helper is looked for
-[ -z "${CARGO_TARGET_DIR:-}" ] || export APPIUM_LINUX_HELPER="$CARGO_TARGET_DIR/debug/appium-linux-helper"
+# The driver looks for the helper in the release build, not in this debug build
+export APPIUM_LINUX_HELPER="${CARGO_TARGET_DIR:-$PWD/native/target}/debug/appium-linux-helper"
 npm run kde-test

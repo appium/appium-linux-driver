@@ -33,7 +33,7 @@ another compositor, or an older Mutter, the helper reports that input is unavail
 If the prebuilt binary does not run on the host (older or musl-based distributions such as RHEL 9, Debian 11 and
 Alpine, or another architecture), build the helper from source with `appium driver doctor linux`: it offers to
 run the build, which needs Rust 1.89 or newer. Without a working binary only pointer and keyboard input and screen
-capture are unavailable. You can also point `APPIUM_LINUX_HELPER` to your own binary.
+capture are unavailable. To use your own binary, start the server with `--driver-linux-helper-path <path>` (or set `APPIUM_LINUX_HELPER`); it is a server setting and not a capability, so a client cannot choose what the server runs.
 
 Run `appium driver doctor linux` to check all of this.
 

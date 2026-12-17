@@ -30,7 +30,6 @@ describe('LinuxDriver', () => {
       'launchTimeout',
       'searchAllWindows',
       'skipAppKill',
-      'helperPath',
     ]) {
       assert.ok(cap in driver.desiredCapConstraints, `${cap} is not declared`);
     }

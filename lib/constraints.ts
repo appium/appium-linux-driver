@@ -37,10 +37,6 @@ export const LINUX_CONSTRAINTS = {
   skipAppKill: {
     isBoolean: true,
   },
-  /** Path to the native helper binary; defaults to the in-tree build */
-  helperPath: {
-    isString: true,
-  },
 } as const satisfies Constraints;
 
 /** Type of `LINUX_CONSTRAINTS` */

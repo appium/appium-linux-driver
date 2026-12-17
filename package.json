@@ -99,6 +99,20 @@
       "Linux"
     ],
     "mainClass": "LinuxDriver",
+    "schema": {
+      "$schema": "http://json-schema.org/draft-07/schema",
+      "type": "object",
+      "properties": {
+        "helper-path": {
+          "appiumCliDest": "helperPath",
+          "description": "Path to the appium-linux-helper binary to use instead of the one that ships with the driver",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "title": "Linux Driver Configuration",
+      "description": "Appium configuration schema for the Linux driver."
+    },
     "doctor": {
       "checks": [
         "./build/lib/doctor/required-checks.js",

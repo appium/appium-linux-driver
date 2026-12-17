@@ -26,10 +26,11 @@ export function getPrebuiltHelperPath(platform: string = process.platform, arch:
 }
 
 /**
- * Looks the helper up: explicit path, `APPIUM_LINUX_HELPER`, the cargo build of this checkout (the install
- * script makes one when the prebuilt binary does not run), then the prebuilt binary of this platform.
+ * Looks the helper up: the path of the `--driver-linux-helper-path` server argument, `APPIUM_LINUX_HELPER`, the
+ * release build of this package (the install script or the doctor makes one when the prebuilt binary does not run),
+ * then the prebuilt binary of this platform.
  *
- * @param explicit - A path given by the user, e.g. through `appium:helperPath`
+ * @param explicit - A path the user configured for the server
  * @returns The first existing candidate, or null if the helper is not installed
  */
 export function resolveHelperPath(explicit?: string): string | null {
@@ -37,7 +38,6 @@ export function resolveHelperPath(explicit?: string): string | null {
     explicit,
     process.env.APPIUM_LINUX_HELPER,
     path.join(getModuleRoot(), 'native', 'target', 'release', HELPER_BINARY),
-    path.join(getModuleRoot(), 'native', 'target', 'debug', HELPER_BINARY),
     getPrebuiltHelperPath(),
   ];
   const found = candidates.find((c): c is string => !!c && existsSync(c));
