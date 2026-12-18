@@ -138,7 +138,7 @@ mod linux {
         let Some((bus, owner)) = connect_to_service(EXTENSION, timeout)? else {
             return Err(
                 "the extension of the driver (GNOME Shell 50) is not enabled in GNOME Shell; run \
-                 `appium driver run linux install-gnome-extension` and log in again, since the shell loads extensions \
+                 `appium driver run linux configure-gnome-session` and log in again, since the shell loads extensions \
                  only when it starts"
                     .into(),
             );

@@ -21,7 +21,7 @@ const KWIN_ALL_FEATURES = 6;
 const KWIN_ANY_CHARACTER = [6, 5, 90];
 /** The first KWin whose `fake_input` takes a keysym (version 6), though it only types those of the layout */
 const KWIN_LAYOUT_CHARACTERS = [6, 5, 0];
-const INSTALL_EXTENSION = 'appium driver run linux install-gnome-extension';
+const CONFIGURE_GNOME = 'appium driver run linux configure-gnome-session';
 const CONFIGURE_KDE = 'appium driver run linux configure-kde-session';
 const HELPER_DESKTOP_FILE = 'appium-linux-helper.desktop';
 /** The first KWin that gives screenshots to every client and restricts input only for sandboxed ones */
@@ -195,7 +195,7 @@ export class OptionalGnomeExtensionCheck extends OptionalSessionCheck {
 
   /** @returns What the user should do to make the check pass */
   async fix(): Promise<string> {
-    return `Run ${cliConsole.styleText('bold', INSTALL_EXTENSION)}, then log out and in again: GNOME Shell loads extensions only when it starts`;
+    return `Run ${cliConsole.styleText('bold', CONFIGURE_GNOME)}, then log out and in again: GNOME Shell loads extensions only when it starts`;
   }
 
   /** @returns The directory of the first installation, the one of the user or a system-wide one; null if none */
@@ -383,7 +383,7 @@ export class OptionalSessionChannelsCheck extends OptionalSessionCheck {
   async fix(): Promise<string> {
     return (
       'Run Appium in the desktop session that the apps run in. On GNOME install the extension with ' +
-      `${cliConsole.styleText('bold', INSTALL_EXTENSION)} and log out and in; see the guides of the driver for the rest`
+      `${cliConsole.styleText('bold', CONFIGURE_GNOME)} and log out and in; see the guides of the driver for the rest`
     );
   }
 

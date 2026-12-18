@@ -29,10 +29,8 @@ mock_pid=$!
 # The shell asks logind when it starts, so the mock has to be there by then
 gdbus wait --system --timeout 10 org.freedesktop.login1
 
-# GNOME Shell loads extensions when it starts, so the extension goes in first
-node "$root/scripts/install-gnome-extension.mjs" >/dev/null
-
-# Nobody works at the session: no hot corner, no animations (see the script)
+# GNOME Shell loads extensions when it starts, so the extension goes in first; nobody works at the session, so there
+# are no hot corner and no animations either (see the script)
 node "$root/scripts/configure-gnome-session.mjs" >/dev/null
 
 gnome-shell --headless --wayland --no-x11 --virtual-monitor "${VIRTUAL_MONITOR:-1280x800}" \

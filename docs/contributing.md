@@ -48,7 +48,7 @@ Calculator, copy the sources over, and run the tests from an SSH shell with the 
 ```bash
 appium driver run linux configure-kde-session   # KDE: once, for the helper you test with
 npm run kde-test                                # KDE
-appium driver run linux install-gnome-extension && appium driver run linux configure-gnome-session   # GNOME: then log in again
+appium driver run linux configure-gnome-session # GNOME: then log in again
 scripts/ci/run-e2e.sh                           # GNOME
 ```
 

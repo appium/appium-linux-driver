@@ -72,7 +72,7 @@ fn explain(e: zbus::Error) -> ClipboardError {
         (Fault::Refused, zbus::Error::MethodError(name, ..)) if name.ends_with("UnknownMethod") => {
             ClipboardError::Unavailable(
                 "the GNOME Shell extension of the driver is too old for the clipboard; run \
-                 `appium driver run linux install-gnome-extension` again and log in again"
+                 `appium driver run linux configure-gnome-session` again and log in again"
                     .into(),
             )
         }

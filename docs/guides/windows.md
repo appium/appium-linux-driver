@@ -58,19 +58,21 @@ The extension lets the native helper ask GNOME Shell for the windows, for screen
 bus). It lives in `native/shell-extension` of the driver, supports GNOME Shell 50, and is installed with a driver script:
 
 ```bash
-appium driver run linux install-gnome-extension
+appium driver run linux configure-gnome-session
 ```
 
-The script copies the extension to `~/.local/share/gnome-shell/extensions` (or `$XDG_DATA_HOME/gnome-shell/extensions`)
+The script also switches off the hot corners and animations of the session, which a session that nobody sits at needs (see below; `--keep-settings` skips that). It copies the extension to `~/.local/share/gnome-shell/extensions` (or `$XDG_DATA_HOME/gnome-shell/extensions`)
 and adds it to the enabled extensions. **GNOME Shell finds extensions only when it starts**, so log out and in again
 afterwards; in a headless session, install it before the shell starts, as `scripts/ci/headless-gnome.sh` does.
 
-`appium driver run linux uninstall-gnome-extension` removes it again and takes it out of the enabled extensions. Both
-scripts take these options after `--`:
+`appium driver run linux configure-gnome-session -- --restore` removes it again, takes it out of the enabled extensions
+and gives the settings their defaults back. The script takes these options after `--`:
 
 | Option | Effect |
 |--|--|
-| `--files-only` | Only copies or removes the files and leaves the enabled extensions alone; enable it yourself, for example with `gnome-extensions enable windows@linux-driver.appium.io` |
+| `--restore` | Undoes it: removes the extension and resets hot corners and animations |
+| `--keep-settings` | Leaves hot corners and animations alone, for a desktop that you also use by hand; the extension is still enabled |
+| `--files-only` | Only copies or removes the files of the extension, and changes no setting, neither the enabled extensions nor hot corners and animations; enable it yourself, for example with `gnome-extensions enable windows@linux-driver.appium.io` |
 | `--dir <path>` | Uses this extensions directory instead of the one of the user |
 
 The extension also serves while the screen is locked. If GNOME Shell has user extensions disabled (`disable-user-extensions`), the script warns, since the shell will not load it then.
@@ -79,7 +81,6 @@ While it is enabled, any program on the session bus of the user can read and mov
 screenshots of the screen and read and set the clipboard, which is what the extension is for; do not enable it in a session that runs untrusted programs. Without the extension the
 window commands, screenshots and the clipboard fail with `unsupported operation` and the reason, and `getWindowRect` falls back to the toolkit.
 
-A session that nobody sits at also needs hot corners and animations off
-(`appium driver run linux configure-gnome-session`) and `APPIUM_LINUX_FOCUS_NEW_WINDOWS=1` in the environment of the
-shell: GNOME Shell does not focus windows that appear without a user action, so keys would go nowhere. The extension
+A session that nobody sits at also needs hot corners and animations off, which the same script does, and
+`APPIUM_LINUX_FOCUS_NEW_WINDOWS=1` in the environment of the shell: GNOME Shell does not focus windows that appear without a user action, so keys would go nowhere. The extension
 then focuses new windows itself. See [Headless sessions](headless-sessions.md).
