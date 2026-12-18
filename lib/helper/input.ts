@@ -56,6 +56,17 @@ export class HelperInput {
   }
 
   /**
+   * Scrolls the window under the pointer.
+   *
+   * @param deltaX - Pixels to the right, negative to the left
+   * @param deltaY - Pixels down, negative up
+   * @throws {errors.UnsupportedOperationError} If the session offers no input injection
+   */
+  async scroll(deltaX: number, deltaY: number): Promise<void> {
+    await this.send('input.scroll', {dx: deltaX, dy: deltaY});
+  }
+
+  /**
    * Presses or releases a mouse button.
    *
    * @param button - A W3C button number: 0 left, 1 middle, 2 right, 3 back, 4 forward

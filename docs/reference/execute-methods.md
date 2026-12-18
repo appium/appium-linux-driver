@@ -4,6 +4,18 @@ title: Execute Methods
 
 Extension commands are called with `driver.execute_script('linux: <name>', [{...}])`.
 
+## linux: scroll
+
+Scrolls the window under a position with the mouse wheel, like a [wheel source](../guides/keyboard-input.md#wheel) with
+one `scroll` action. Needs the native helper.
+
+| Parameter | Meaning |
+|--|--|
+| `elementId` | An element that the position counts from. Without it the position counts from the content area of the current window |
+| `x`, `y` | The offset from that origin in pixels. Default `0` |
+| `deltaX`, `deltaY` | Pixels to scroll to the right and down; negative values scroll left and up. Default `0` |
+| `duration` | How long the scroll takes, in milliseconds. Default `0`: at once |
+
 ## linux: listApplications
 
 Lists the applications registered on the accessibility bus. Useful to see why attaching fails.

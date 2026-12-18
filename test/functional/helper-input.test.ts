@@ -104,7 +104,7 @@ describe('native helper - input', {timeout: TEST_TIMEOUT}, () => {
 
   it('should report an unknown input method as not found', async () => {
     await assert.rejects(
-      async () => await helper.request('input.scroll'),
+      async () => await helper.request('input.drag'),
       (e: unknown) => e instanceof HelperRequestError && e.code === ERROR_METHOD_NOT_FOUND,
     );
   });

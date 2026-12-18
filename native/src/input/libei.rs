@@ -481,6 +481,14 @@ impl Backend for Libei {
         })
     }
 
+    fn scroll(&mut self, dx: f64, dy: f64) -> Result<(), BackendError> {
+        self.emulate(DeviceCapability::Scroll, Held::Same, |device| {
+            if let Some(scroll) = device.interface::<ei::Scroll>() {
+                scroll.scroll(dx as f32, dy as f32);
+            }
+        })
+    }
+
     fn button(&mut self, code: u32, down: bool) -> Result<(), BackendError> {
         // Mutter's pointer device carries the buttons; other servers may use a separate device
         let held = if down { Held::Press } else { Held::Release };

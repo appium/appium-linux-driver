@@ -2,13 +2,15 @@
  * Newline-delimited JSON-RPC between the driver and the native helper (native/ in this repository).
  * One request or response per line on stdin/stdout; stderr carries the helper's logs.
  */
-export const PROTOCOL_VERSION = 4;
+export const PROTOCOL_VERSION = 5;
 /** The first protocol with the `input.*` methods that the driver uses; an older helper does not type or press */
 export const INPUT_PROTOCOL = 2;
 /** The first protocol with the `window.*` methods */
 export const WINDOW_PROTOCOL = 3;
 /** The first protocol whose `input.button` tracks the buttons that are down, so that `input.release` lets them go */
 export const POINTER_PROTOCOL = 4;
+/** The first protocol with `input.scroll` */
+export const SCROLL_PROTOCOL = 5;
 
 /** A request from the driver to the helper */
 export interface HelperRequest {

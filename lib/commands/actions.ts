@@ -1,26 +1,36 @@
 import {setTimeout as delay} from 'node:timers/promises';
 
 import type {ActionSequence} from '@appium/types';
+import {util} from 'appium/support.js';
 
-import {PointerRun, getDuration, validateSequences} from '../actions/index.js';
-import type {InputAction, PointerAction, PointerHost, Sequence} from '../actions/index.js';
+import {MouseRun, getDuration, validateSequences} from '../actions/index.js';
+import type {InputAction, MouseHost, PointerAction, Sequence, WheelAction} from '../actions/index.js';
 import type {LinuxDriver} from '../driver.js';
 
 declare module '../driver.js' {
   interface LinuxDriver {
     performActions(actions: ActionSequence[]): Promise<void>;
+    linuxScroll(
+      elementId?: string,
+      x?: number,
+      y?: number,
+      deltaX?: number,
+      deltaY?: number,
+      duration?: number,
+    ): Promise<void>;
     releaseActions(): Promise<void>;
   }
 }
 
 /**
- * Runs W3C action sequences: key, mouse pointer and pause. The input goes through the native helper.
+ * Runs W3C action sequences: key, mouse pointer, wheel and pause. The input goes through the native helper.
  * The sequences are checked before anything runs, and when a run fails the keys and buttons that it pressed are
- * released. The pointer needs to know where the window is on the screen, which KDE (KWin) and GNOME with the extension of the driver tell.
+ * released. The pointer and the wheel need to know where the window is on the screen, which KDE (KWin) and GNOME with the
+ * extension of the driver tell.
  *
  * @param actions - The action sequences; the actions of one tick of all sequences run together
- * @throws {errors.UnsupportedOperationError} If a sequence uses the wheel, a pen or touch, or the session offers
- *   no input injection or, for the pointer, no window positions
+ * @throws {errors.UnsupportedOperationError} If a sequence uses a pen or touch, or the session offers
+ *   no input injection or, for the pointer and the wheel, no window positions
  * @throws {errors.InvalidArgumentError} If an action is malformed or presses a key that the compositor cannot type
  * @throws {errors.MoveTargetOutOfBoundsError} If a pointer move ends outside the screen
  */
@@ -30,7 +40,7 @@ export async function performActions(this: LinuxDriver, actions: ActionSequence[
   // The keys that this run pressed and has not released, in the order of pressing
   const pressed: string[] = [];
   const abort = new AbortController();
-  const pointer = new PointerRun(buildPointerHost(this), abort.signal);
+  const mouse = new MouseRun(buildMouseHost(this), abort.signal);
   // What the current tick still waits for; none of it rejects
   let running: Promise<Error | null>[] = [];
   try {
@@ -39,7 +49,7 @@ export async function performActions(this: LinuxDriver, actions: ActionSequence[
       for (const sequence of sequences) {
         const action = sequence.actions[tick];
         if (action && action.type !== 'pause') {
-          const timed = await perform(this, sequence, action as InputAction, pressed, pointer);
+          const timed = await perform(this, sequence, action as InputAction, pressed, mouse);
           if (timed) {
             running.push(timed.finished);
           }
@@ -70,9 +80,34 @@ export async function performActions(this: LinuxDriver, actions: ActionSequence[
     for (const value of pressed.reverse()) {
       await this.helper.pressKey(value, false).catch(() => {});
     }
-    await pointer.releasePressed();
+    await mouse.releasePressed();
     throw e;
   }
+}
+
+/**
+ * Scrolls the window at a position, like a wheel source with a single scroll action.
+ *
+ * @param elementId - An element that the position counts from; the window if there is none
+ * @param x - The horizontal offset from the origin, in pixels
+ * @param y - The vertical offset from the origin
+ * @param deltaX - Pixels to scroll to the right, negative to the left
+ * @param deltaY - Pixels to scroll down, negative up
+ * @param duration - How long the scroll takes, in milliseconds
+ */
+export async function linuxScroll(
+  this: LinuxDriver,
+  elementId?: string,
+  x = 0,
+  y = 0,
+  deltaX = 0,
+  deltaY = 0,
+  duration = 0,
+): Promise<void> {
+  const origin = elementId ? util.wrapElement(elementId) : 'viewport';
+  await this.performActions([
+    {type: 'wheel', id: 'wheel', actions: [{type: 'scroll', x, y, deltaX, deltaY, duration, origin}]},
+  ] as ActionSequence[]);
 }
 
 /**
@@ -84,16 +119,16 @@ export async function releaseActions(this: LinuxDriver): Promise<void> {
   await this.helper.releaseHeldInput();
 }
 
-/** @returns A promise for the end of the action if it takes time, such as a pointer move over a duration; see `PointerRun.perform` */
+/** @returns A promise for the end of the action if it takes time, such as a pointer move over a duration; see `MouseRun.perform` */
 async function perform(
   driver: LinuxDriver,
   sequence: Sequence,
   action: InputAction,
   pressed: string[],
-  pointer: PointerRun,
+  mouse: MouseRun,
 ): Promise<{finished: Promise<Error | null>} | null> {
-  if (sequence.type === 'pointer') {
-    return await pointer.perform(action as PointerAction);
+  if (sequence.type === 'pointer' || sequence.type === 'wheel') {
+    return await mouse.perform(action as PointerAction | WheelAction);
   }
   const {value} = action as {value: string};
   const down = action.type === 'keyDown';
@@ -119,7 +154,7 @@ async function wait(ms: number, signal: AbortSignal): Promise<null> {
   return null;
 }
 
-function buildPointerHost(driver: LinuxDriver): PointerHost {
+function buildMouseHost(driver: LinuxDriver): MouseHost {
   return {
     helper: driver.helper,
     get pointerAt() {

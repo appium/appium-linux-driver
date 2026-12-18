@@ -1,7 +1,7 @@
 import {setTimeout as delay} from 'node:timers/promises';
 
 import type {HelperManager} from '../helper/index.js';
-import type {PointerAction, PointerMoveAction} from './types.js';
+import type {PointerAction, PointerMoveAction, WheelAction} from './types.js';
 
 /** A position on the screen, in logical pixels */
 interface Point {
@@ -9,9 +9,9 @@ interface Point {
   y: number;
 }
 
-/** What a pointer run needs from the session */
-export interface PointerHost {
-  helper: Pick<HelperManager, 'movePointer' | 'pressButton'>;
+/** What a mouse run needs from the session */
+export interface MouseHost {
+  helper: Pick<HelperManager, 'movePointer' | 'pressButton' | 'scroll'>;
   /** Where actions left the pointer, kept across runs; null until one moves it */
   pointerAt: Point | null;
   /** @returns The screen position of the corner of the content area of the current window */
@@ -22,11 +22,11 @@ export interface PointerHost {
   getElementCenterInWindow(elementId: string): Promise<Point>;
 }
 
-/** The time between the positions of a pointer move that takes time, which a person's mouse reports about as often */
+/** The time between the steps of a move or a scroll that takes time, which a person's mouse reports about as often */
 const GLIDE_STEP_MS = 16;
 
-/** Runs the actions of a pointer source on the screen of the compositor */
-export class PointerRun {
+/** Runs the actions of the pointer and the wheel source, which are one mouse, on the screen of the compositor */
+export class MouseRun {
   /** The buttons that this run pressed and has not released, in the order of pressing */
   readonly pressed: number[] = [];
   /** The window origin is read once per run: a run that moves the window itself is not supported */
@@ -39,18 +39,18 @@ export class PointerRun {
    * @param signal - Aborted when the run failed: a move that takes time then stops where it is
    */
   constructor(
-    private readonly host: PointerHost,
+    private readonly host: MouseHost,
     private readonly signal: AbortSignal,
   ) {}
 
   /**
-   * Runs one action. A move that takes time is not awaited here, so that other sources go on meanwhile.
+   * Runs one action. A move or scroll that takes time is not awaited here, so that other sources go on meanwhile.
    *
    * @returns For an action that takes time, a promise of its end: the error that stopped it, else null. It never
    *   rejects, so a failure of another source in the same tick cannot leave it unhandled. (Wrapped: an async function
    *   would otherwise wait for it.)
    */
-  async perform(action: PointerAction): Promise<{finished: Promise<Error | null>} | null> {
+  async perform(action: PointerAction | WheelAction): Promise<{finished: Promise<Error | null>} | null> {
     switch (action.type) {
       case 'pointerDown':
       case 'pointerUp':
@@ -62,7 +62,16 @@ export class PointerRun {
           await this.moveTo(target);
           return null;
         }
-        return {finished: this.glide(target, action.duration)};
+        return {finished: this.finish(async () => await this.glideTo(target, action.duration))};
+      }
+      case 'scroll': {
+        // The wheel turns where the pointer is, so the pointer goes there first
+        await this.moveTo(await this.resolveTarget(action));
+        if (action.duration === 0) {
+          await this.scrollBy(action.deltaX, action.deltaY);
+          return null;
+        }
+        return {finished: this.finish(async () => await this.scrollOver(action))};
       }
       default:
         return null; // a mouse has nothing to cancel
@@ -93,18 +102,45 @@ export class PointerRun {
     this.host.pointerAt = {x, y};
   }
 
-  private async glide(target: Point, durationMs: number): Promise<Error | null> {
+  /** @returns What stopped the run, or null if it ended */
+  private async finish(run: () => Promise<void>): Promise<Error | null> {
     try {
-      await this.glideTo(target, durationMs);
+      await run();
       return null;
     } catch (e) {
       return e as Error;
     }
   }
 
-  /** Moves in steps at about `GLIDE_STEP_MS`; a slow request skips the steps it made late, it does not stretch the move */
   private async glideTo(target: Point, durationMs: number): Promise<void> {
     const from = this.host.pointerAt ?? (await this.getWindowOrigin());
+    await this.runOverTime(durationMs, async (done) => {
+      await this.moveTo({x: from.x + (target.x - from.x) * done, y: from.y + (target.y - from.y) * done});
+    });
+  }
+
+  private async scrollOver({deltaX, deltaY, duration}: WheelAction): Promise<void> {
+    let sentX = 0;
+    let sentY = 0;
+    await this.runOverTime(duration, async (done) => {
+      const [x, y] = [deltaX * done, deltaY * done];
+      const [stepX, stepY] = [x - sentX, y - sentY];
+      [sentX, sentY] = [x, y];
+      await this.scrollBy(stepX, stepY);
+    });
+  }
+
+  private async scrollBy(deltaX: number, deltaY: number): Promise<void> {
+    if (deltaX !== 0 || deltaY !== 0) {
+      await this.host.helper.scroll(deltaX, deltaY);
+    }
+  }
+
+  /**
+   * Calls the step with the part of the way that is done, in steps at about `GLIDE_STEP_MS`. A slow request skips the
+   * steps it made late, it does not stretch the time; the last step is at 1. A failed run stops where it is.
+   */
+  private async runOverTime(durationMs: number, step: (done: number) => Promise<void>): Promise<void> {
     const start = Date.now();
     let due = Math.min(GLIDE_STEP_MS, durationMs);
     for (;;) {
@@ -115,7 +151,7 @@ export class PointerRun {
       }
       // The last step is exact, whatever the clock says
       const done = due >= durationMs ? 1 : Math.min(1, (Date.now() - start) / durationMs);
-      await this.moveTo({x: from.x + (target.x - from.x) * done, y: from.y + (target.y - from.y) * done});
+      await step(done);
       if (done >= 1) {
         return;
       }
@@ -124,7 +160,7 @@ export class PointerRun {
   }
 
   /** @returns The position on the screen that the move goes to */
-  private async resolveTarget(move: PointerMoveAction): Promise<Point> {
+  private async resolveTarget(move: Pick<PointerMoveAction, 'x' | 'y' | 'origin'>): Promise<Point> {
     const {origin} = move;
     if (typeof origin === 'object') {
       const [window, center] = await Promise.all([

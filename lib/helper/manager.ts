@@ -3,7 +3,7 @@ import {errors} from 'appium/driver.js';
 
 import {HelperClient, resolveHelperPath} from './client.js';
 import {HelperInput} from './input.js';
-import {INPUT_PROTOCOL, POINTER_PROTOCOL, WINDOW_PROTOCOL} from './protocol.js';
+import {INPUT_PROTOCOL, POINTER_PROTOCOL, SCROLL_PROTOCOL, WINDOW_PROTOCOL} from './protocol.js';
 import type {HelperInfo} from './protocol.js';
 import {convertToDriverError} from './request.js';
 import type {HelperRequester} from './request.js';
@@ -65,6 +65,15 @@ export class HelperManager {
    */
   async movePointer(x: number, y: number): Promise<void> {
     await new HelperInput(await this.acquire(POINTER_PROTOCOL)).movePointer(x, y);
+  }
+
+  /**
+   * Scrolls the window under the pointer; see `HelperInput.scroll`.
+   *
+   * @throws {errors.UnsupportedOperationError} If the helper is not installed, too old, or has no input channel
+   */
+  async scroll(deltaX: number, deltaY: number): Promise<void> {
+    await new HelperInput(await this.acquire(SCROLL_PROTOCOL)).scroll(deltaX, deltaY);
   }
 
   /**

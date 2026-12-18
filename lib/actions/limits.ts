@@ -8,6 +8,8 @@ export const MAX_TOTAL_PAUSE_MS = 10 * 60 * 1000;
 export const MAX_ACTIONS = 10_000;
 /** The most input sources of one call */
 export const MAX_SOURCES = 32;
+/** The most pixels that one scroll action moves on an axis */
+export const MAX_SCROLL_PX = 1_000_000;
 /** The mouse buttons of W3C: left, middle, right, back, forward */
 export const MAX_BUTTON = 4;
 

@@ -38,7 +38,7 @@ and are planned for Mutter (GNOME) first and KWin (KDE) second.
 | Window handles, switching windows, window size | :white_check_mark: |
 | Window position, `setWindowRect`, maximize, minimize, full screen | :white_check_mark: on KDE and on GNOME with the [extension](guides/windows.md#gnome-shell-extension), needs the native helper |
 | Keyboard input, W3C key actions, typing into text fields | :construction: needs the native helper |
-| W3C pointer actions (mouse) | :white_check_mark: on KDE and on GNOME with the extension, needs the native helper |
+| W3C pointer and wheel actions (mouse), `linux: scroll` | :white_check_mark: on KDE and on GNOME with the extension, needs the native helper |
 | Screenshots, screen recording | :construction: needs the native helper |
 | Web view contexts (Electron through Chromedriver) | :construction: planned |
 | Attaching to a live, logged-in session through portals | :construction: planned |

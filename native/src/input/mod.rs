@@ -62,6 +62,8 @@ pub trait Backend {
     fn pointer_move(&mut self, x: f64, y: f64) -> Result<(), BackendError>;
     /// `code` is a Linux evdev button code, e.g. 0x110 for the left button
     fn button(&mut self, code: u32, down: bool) -> Result<(), BackendError>;
+    /// Scrolls the window under the pointer by smooth (pixel) deltas; positive is right and down
+    fn scroll(&mut self, dx: f64, dy: f64) -> Result<(), BackendError>;
     /// `code` is a Linux evdev key code
     fn key(&mut self, code: u32, down: bool) -> Result<(), BackendError>;
     /// Called after every operation; a backend that queues requests sends and confirms them here
@@ -260,6 +262,18 @@ struct MoveParams {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct ScrollParams {
+    /// Pixels to the right
+    dx: f64,
+    /// Pixels down
+    dy: f64,
+}
+
+/// The most that one `input.scroll` request scrolls on an axis, in pixels; a longer scroll is sent in parts
+const MAX_SCROLL: f64 = 100_000.0;
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct ButtonParams {
     /// W3C numbering: 0 left, 1 middle, 2 right, 3 back, 4 forward
     button: u32,
@@ -303,6 +317,7 @@ impl Input {
             "input.info" => self.handle_info(),
             "input.pointerMove" => self.handle_pointer_move(params),
             "input.button" => self.handle_button(params),
+            "input.scroll" => self.handle_scroll(params),
             "input.key" => self.handle_key(params),
             "input.release" => self.handle_release(),
             "input.type" => self.handle_type(params),
@@ -342,6 +357,19 @@ impl Input {
                 .press_button(backend, code, p.down)
                 .map(|changed| json!({ "changed": changed }))
         })
+    }
+
+    fn handle_scroll(&mut self, params: &Value) -> Result<Value, InputError> {
+        let p: ScrollParams = parse(params)?;
+        if !(p.dx.is_finite() && p.dy.is_finite()) {
+            return Err(InputError::InvalidParams("dx and dy must be finite".into()));
+        }
+        if p.dx.abs() > MAX_SCROLL || p.dy.abs() > MAX_SCROLL {
+            return Err(InputError::InvalidParams(format!(
+                "dx and dy must be at most {MAX_SCROLL} pixels"
+            )));
+        }
+        self.run(|backend, _| backend.scroll(p.dx, p.dy).map(|()| json!({})))
     }
 
     fn handle_key(&mut self, params: &Value) -> Result<Value, InputError> {
@@ -826,6 +854,10 @@ mod tests {
                 .push(format!("button {code:#x} {down}"));
             Ok(())
         }
+        fn scroll(&mut self, dx: f64, dy: f64) -> Result<(), BackendError> {
+            self.log.borrow_mut().push(format!("scroll {dx} {dy}"));
+            Ok(())
+        }
         fn key(&mut self, code: u32, down: bool) -> Result<(), BackendError> {
             self.key_calls += 1;
             if self.behaviour.fail_key_call == Some(self.key_calls) {
@@ -945,6 +977,33 @@ mod tests {
     }
 
     #[test]
+    fn scrolls_by_pixels() {
+        let (mut input, log) = input();
+        assert!(input
+            .call("input.scroll", &json!({"dx": 0, "dy": -12.5}))
+            .is_ok());
+        assert_eq!(*log.borrow(), ["scroll 0 -12.5"]);
+    }
+
+    #[test]
+    fn refuses_a_scroll_that_is_too_long_or_malformed() {
+        let (mut input, log) = input();
+        for params in [
+            json!({"dx": 0, "dy": 100001}),
+            json!({"dx": -100001, "dy": 0}),
+            json!({"dy": 5}),
+            json!({"dx": 0, "dy": 5, "dz": 1}),
+        ] {
+            let result = input.call("input.scroll", &params);
+            assert!(
+                matches!(result, Err(InputError::InvalidParams(_))),
+                "{params}"
+            );
+        }
+        assert!(log.borrow().is_empty());
+    }
+
+    #[test]
     fn rejects_unknown_buttons_and_bad_params() {
         let (mut input, log) = input();
         for (method, params) in [
@@ -967,8 +1026,8 @@ mod tests {
     #[test]
     fn reports_an_unknown_method_as_not_found() {
         let (mut input, _) = input();
-        let result = input.call("input.scroll", &Value::Null);
-        assert!(matches!(result, Err(InputError::MethodNotFound(m)) if m.contains("input.scroll")));
+        let result = input.call("input.drag", &Value::Null);
+        assert!(matches!(result, Err(InputError::MethodNotFound(m)) if m.contains("input.drag")));
     }
 
     #[test]

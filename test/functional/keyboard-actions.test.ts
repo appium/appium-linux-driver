@@ -1,4 +1,3 @@
-import assert from 'node:assert/strict';
 import {afterEach, beforeEach, describe, it} from 'node:test';
 
 import {remote} from 'webdriverio';
@@ -88,12 +87,5 @@ describe('W3C actions', {timeout: TEST_TIMEOUT}, () => {
       },
     ] as any);
     await expectExpression((text) => text === '9', 'the click did not reach the 9 button');
-  });
-
-  it('should refuse the wheel', async () => {
-    await assert.rejects(
-      async () => await driver.performActions([{type: 'wheel', id: 'wheel', actions: []}] as any),
-      /not supported yet/,
-    );
   });
 });

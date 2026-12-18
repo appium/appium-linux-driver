@@ -4,66 +4,11 @@ import {describe, it} from 'node:test';
 import type {ActionSequence} from '@appium/types';
 import {errors} from 'appium/driver.js';
 
-import {AtspiSession} from '../../lib/atspi/session.js';
-import {LinuxDriver} from '../../lib/driver.js';
 import {HelperRequestError} from '../../lib/helper/client.js';
 import {ERROR_UNAVAILABLE, INPUT_PROTOCOL} from '../../lib/helper/protocol.js';
-import type {CompositorWindow} from '../../lib/helper/windows.js';
-import {FakeHelper, createHelperManager} from '../helpers/fake-helper.js';
-import {FakeTransport, ROLE, createRef} from '../helpers/fake-transport.js';
-
-const PID = 4242;
-/** The content area of the window on the screen; AT-SPI positions of its elements start here */
-const CLIENT = {x: 100, y: 50, width: 400, height: 300};
-
-const WINDOW: CompositorWindow = {
-  id: '{1}',
-  pid: PID,
-  title: 'Main',
-  resourceClass: 'app',
-  desktopFile: 'app',
-  frame: {x: 100, y: 30, width: 400, height: 320},
-  client: CLIENT,
-  popup: false,
-  minimized: false,
-  fullscreen: false,
-  maximized: false,
-};
-
-function createDriver(helper: FakeHelper): LinuxDriver {
-  const fake = new FakeTransport([
-    {path: '/root', role: ROLE.application, children: ['/w', '/w2', '/menu']},
-    {path: '/w', role: ROLE.frame, name: 'Main', children: ['/button']},
-    {path: '/button', role: ROLE.pushButton, name: 'OK'},
-    {path: '/w2', role: ROLE.frame, name: 'Second', children: ['/panel']},
-    {path: '/panel', role: ROLE.panel, children: ['/button2']},
-    {path: '/button2', role: ROLE.pushButton, name: 'Other'},
-    {path: '/menu', role: ROLE.panel, children: ['/item']},
-    {path: '/item', role: ROLE.pushButton, name: 'Item'},
-  ]);
-  const driver = new LinuxDriver({} as any);
-  driver.atspi = new AtspiSession(fake, fake);
-  driver.appRef = createRef('/root');
-  driver.opts = {} as any;
-  (driver as any).appInfo = {ref: createRef('/root'), name: 'app', pid: PID};
-  driver.helper = createHelperManager(helper);
-  // The button is 40x20 at (10, 20) of its window
-  driver.atspi.getExtents = async () => ({x: 10, y: 20, width: 40, height: 20});
-  return driver;
-}
-
-function createHelper(): FakeHelper {
-  const helper = new FakeHelper();
-  helper.windows = [
-    structuredClone(WINDOW),
-    {...structuredClone(WINDOW), id: '{2}', title: 'Second', client: {x: 700, y: 400, width: 400, height: 300}},
-  ];
-  helper.screen = {width: 1280, height: 800};
-  return helper;
-}
-
-const buildMouseActions = (...actions: object[]) => [{type: 'pointer', id: 'mouse', actions}] as ActionSequence[];
-const getInputRequests = (helper: FakeHelper) => helper.requests.filter((r) => r.startsWith('input.'));
+import {FakeHelper} from '../helpers/fake-helper.js';
+import {createRef} from '../helpers/fake-transport.js';
+import {buildMouseActions, createDriver, createHelper, getInputRequests} from '../helpers/mouse-session.js';
 
 describe('W3C pointer actions', () => {
   it('moves relative to the content area of the window and clicks', async () => {

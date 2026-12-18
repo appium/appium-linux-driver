@@ -13,7 +13,7 @@ import {BaseDriver, errors} from 'appium/driver.js';
 
 import {AtspiSession, SUPPORTED_STRATEGIES, WindowGoneError, launchApp, terminateApp} from './atspi/index.js';
 import type {AppInfo, ObjectRef} from './atspi/index.js';
-import {performActions, releaseActions} from './commands/actions.js';
+import {linuxScroll, performActions, releaseActions} from './commands/actions.js';
 import {linuxListApplications} from './commands/applications.js';
 import {
   clear,
@@ -229,6 +229,7 @@ Object.assign(LinuxDriver.prototype, {
   // actions
   performActions,
   releaseActions,
+  linuxScroll,
   // applications
   linuxListApplications,
   // element

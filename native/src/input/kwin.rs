@@ -29,6 +29,9 @@ use super::{ensure_inside, wait_readable, Backend, BackendError, Keysyms, Unicod
 
 const CLIENT_NAME: &str = "appium-linux-helper";
 const MAX_KEYMAP_BYTES: usize = 1 << 20;
+/// The axes of a `wl_pointer`
+const AXIS_VERTICAL: u32 = 0;
+const AXIS_HORIZONTAL: u32 = 1;
 const PRESSED: u32 = 1;
 const RELEASED: u32 = 0;
 /// An empirical wait: Qt clients such as KCalc miss a press that follows a pointer move too closely (50 ms was
@@ -335,6 +338,21 @@ impl Backend for Kwin {
             self.last_motion = Some(Instant::now());
         }
         Ok(())
+    }
+
+    fn scroll(&mut self, dx: f64, dy: f64) -> Result<(), BackendError> {
+        // Like a press, a scroll goes to the window under the pointer, which has to have seen the pointer arrive
+        if let Some(wait) = self.last_motion.and_then(|at| settle_wait(at.elapsed())) {
+            sleep(wait);
+        }
+        self.send(|fake_input| {
+            if dy != 0.0 {
+                fake_input.axis(AXIS_VERTICAL, dy);
+            }
+            if dx != 0.0 {
+                fake_input.axis(AXIS_HORIZONTAL, dx);
+            }
+        })
     }
 
     fn button(&mut self, code: u32, down: bool) -> Result<(), BackendError> {

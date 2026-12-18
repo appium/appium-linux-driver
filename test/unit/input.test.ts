@@ -131,16 +131,20 @@ describe('W3C actions', () => {
     await driver.performActions([{type: 'none', id: 'n', actions: [{type: 'pause', duration: 0}]}]);
   });
 
-  it('refuses the wheel before it runs anything', async () => {
+  it('rejects a malformed wheel before it runs anything', async () => {
     const helper = new FakeHelper();
     const driver = createDriver(helper);
     await assert.rejects(
       async () =>
         await driver.performActions([
           ...buildKeyActions({type: 'keyDown', value: 'a'}),
-          {type: 'wheel', id: 'w', actions: []} as unknown as ActionSequence,
+          {
+            type: 'wheel',
+            id: 'w',
+            actions: [{type: 'scroll', x: 0, y: 0, deltaX: 'a', deltaY: 1}],
+          } as unknown as ActionSequence,
         ]),
-      /not supported yet/,
+      /number deltaX/,
     );
     assert.deepEqual(helper.requests, []);
   });
