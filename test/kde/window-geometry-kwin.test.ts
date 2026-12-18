@@ -9,10 +9,13 @@ import {after, before, describe, it} from 'node:test';
 import {AtspiSession, CoordType, launchApp, terminateApp} from '../../lib/atspi/index.js';
 import {LinuxDriver} from '../../lib/driver.js';
 import {HelperClient, resolveHelperPath} from '../../lib/helper/client.js';
-import {readScreenSize} from '../utils.js';
 
 const APP = 'gnome-calculator';
 const TIMEOUT_MS = 30_000;
+
+interface InputInfo {
+  region: {width: number; height: number};
+}
 
 // The driver commands against a real KWin; GTK4 windows have no server-side decoration, so frame and client agree
 describe('window geometry on KWin', {timeout: 120_000}, () => {
@@ -44,7 +47,14 @@ describe('window geometry on KWin', {timeout: 120_000}, () => {
   };
 
   before(async () => {
-    screen = await readScreenSize();
+    const path = resolveHelperPath();
+    assert.ok(path, 'build the helper first (npm run build:helper), or point APPIUM_LINUX_HELPER to a build');
+    const helper = HelperClient.start(path, {debug() {}, warn() {}} as any);
+    try {
+      screen = (await helper.request<InputInfo>('input.info')).region;
+    } finally {
+      await helper.stop();
+    }
     driver = new LinuxDriver({} as any);
     await driver.createSession({
       alwaysMatch: {

@@ -379,7 +379,9 @@ describe('doctor session checks', () => {
       assert.deepEqual(parseDesktopEntry(null), {});
       assert.equal(parseExecProgram('/usr/bin/x --flag'), '/usr/bin/x');
       assert.equal(parseExecProgram('"/my dir/x" --flag'), '/my dir/x');
-      assert.equal(parseExecProgram('"/a\\"b\\\\c%%"'), '/a"b\\c%');
+      // The file holds two backslashes for one, and KWin splits at whitespace and double quotes only
+      assert.equal(parseDesktopEntry('[Desktop Entry]\nExec="/a b\\\\c%d"\n').Exec, '"/a b\\c%d"');
+      assert.equal(parseExecProgram('"/a b\\c%d" --flag'), '/a b\\c%d');
       assert.equal(parseExecProgram(undefined), null);
     });
   });
@@ -450,6 +452,15 @@ describe('doctor session checks', () => {
         const result = await runCheck({files: {[FILE]: entry(exec, ...GRANTS)}});
         assert.equal(result.ok, true, `${exec}: ${result.message}`);
       }
+    });
+
+    it('reads back a path with a backslash and whitespace the way the script writes it', async () => {
+      const odd = '/opt/a\\b c/appium-linux-helper';
+      const result = await runCheck(
+        {files: {[odd]: '', [FILE]: entry(`Exec="/opt/a\\\\b c/appium-linux-helper"`, ...GRANTS)}},
+        odd,
+      );
+      assert.equal(result.ok, true, result.message);
     });
 
     it('takes the file from XDG_DATA_HOME', async () => {
