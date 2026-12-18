@@ -57,18 +57,19 @@ impl Backend for Mutter {
             (Fault::TimedOut, _) => {
                 CaptureError::Failed("the GNOME Shell extension did not answer in time".into())
             }
-            (Fault::Refused, zbus::Error::MethodError(name, message, _)) => {
-                match name.as_str() {
-                    n if n.ends_with("UnknownMethod") => CaptureError::Unavailable(
-                        "the GNOME Shell extension of the driver is too old for screenshots; install it again and restart the shell"
-                            .into(),
-                    ),
-                    ERROR_NO_SUCH_WINDOW => CaptureError::NotFound(
-                        message.clone().unwrap_or_else(|| "the window is gone".into()),
-                    ),
-                    _ => CaptureError::Failed(format!("the GNOME Shell extension failed: {e}")),
-                }
-            }
+            (Fault::Refused, zbus::Error::MethodError(name, message, _)) => match name.as_str() {
+                n if n.ends_with("UnknownMethod") => CaptureError::Unavailable(
+                    "the GNOME Shell extension of the driver is too old for screenshots; run \
+                         `appium driver run linux install-gnome-extension` again and log in again"
+                        .into(),
+                ),
+                ERROR_NO_SUCH_WINDOW => CaptureError::NotFound(
+                    message
+                        .clone()
+                        .unwrap_or_else(|| "the window is gone".into()),
+                ),
+                _ => CaptureError::Failed(format!("the GNOME Shell extension failed: {e}")),
+            },
             (Fault::Refused, _) => {
                 CaptureError::Failed(format!("the GNOME Shell extension failed: {e}"))
             }
