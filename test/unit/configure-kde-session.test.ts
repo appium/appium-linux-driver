@@ -1,11 +1,24 @@
 import assert from 'node:assert/strict';
 import {execFile} from 'node:child_process';
-import {existsSync} from 'node:fs';
-import {chmod, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile} from 'node:fs/promises';
+import {
+  chmod,
+  mkdir,
+  mkdtemp,
+  readFile,
+  readdir,
+  realpath,
+  rm,
+  stat,
+  symlink,
+  utimes,
+  writeFile,
+} from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import {afterEach, beforeEach, describe, it} from 'node:test';
 import {promisify} from 'node:util';
+
+import {fs} from 'appium/support.js';
 
 import {getModuleRoot} from '../../lib/utils/index.js';
 
@@ -59,11 +72,58 @@ describe('configure-kde-session script', {skip: process.platform === 'win32'}, (
     assert.match(await readDesktopFile(), /^Exec="[^"]+my dir\/appium-linux-helper"$/m);
   });
 
+  it('writes a path with a backslash, a percent sign or a dollar so that KWin reads it back as the path', async () => {
+    // KWin unescapes the backslash like KConfig and splits at whitespace and double quotes only
+    const odd = await makeHelper(path.join(dir, 'a\\b c%d$e`f'));
+    await run('--helper', odd);
+    assert.match(await readDesktopFile(), /^Exec="[^"]+a\\\\b c%d\$e`f\/appium-linux-helper"$/m);
+    const plain = await makeHelper(path.join(dir, 'x\\y'));
+    await run('--helper', plain);
+    assert.match(await readDesktopFile(), /^Exec=[^"]+x\\\\y\/appium-linux-helper$/m);
+  });
+
+  it('refuses a path that has a double quote or a control character', async () => {
+    const quoted = await makeHelper(path.join(dir, 'a"b'));
+    await assert.rejects(run('--helper', quoted), /double quote or a control character/);
+    assert.equal(await fs.exists(path.join(applications, 'appium-linux-helper.desktop')), false);
+  });
+
+  it('changes the directory when it replaces the file, which is what KDE watches', async () => {
+    await run('--helper', helper);
+    const old = new Date(2000, 0, 1);
+    await utimes(applications, old, old);
+    await run('--helper', await makeHelper(path.join(dir, 'other')));
+    assert.ok((await stat(applications)).mtimeMs > old.getTime() + 1000);
+    assert.deepEqual(
+      (await readdir(applications)).filter((f) => f.endsWith('.tmp')),
+      [],
+    );
+  });
+
+  it('counts relative paths from the directory of the shell, not from the one that the script runs in', async () => {
+    const shell = path.join(dir, 'shell');
+    await makeHelper(shell);
+    const elsewhere = await mkdtemp(path.join(os.tmpdir(), 'install-dir-'));
+    try {
+      for (const variable of ['INIT_CWD', 'PWD']) {
+        await rm(path.join(shell, 'apps'), {recursive: true, force: true});
+        await exec(process.execPath, [SCRIPT, '--dir', 'apps', '--helper', './appium-linux-helper'], {
+          cwd: elsewhere,
+          env: {PATH: process.env.PATH, [variable]: shell},
+        });
+        const written = await readFile(path.join(shell, 'apps', 'appium-linux-helper.desktop'), 'utf8');
+        assert.ok(written.includes(`Exec=${await realpath(path.join(shell, 'appium-linux-helper'))}\n`), variable);
+      }
+    } finally {
+      await rm(elsewhere, {recursive: true, force: true});
+    }
+  });
+
   it('says when the file is already in place, and removes it with --restore', async () => {
     await run('--helper', helper);
     assert.match((await run('--helper', helper)).stdout, /Already in place/);
     assert.match((await run('--restore')).stdout, /Removed/);
-    assert.equal(existsSync(path.join(applications, 'appium-linux-helper.desktop')), false);
+    assert.equal(await fs.exists(path.join(applications, 'appium-linux-helper.desktop')), false);
     // Nothing to remove is not an error
     await run('--restore');
   });

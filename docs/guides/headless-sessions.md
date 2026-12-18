@@ -76,7 +76,7 @@ appium driver run linux configure-kde-session        # `-- --restore` removes th
 ```
 
 It writes `~/.local/share/applications/appium-linux-helper.desktop`, whose `Exec` is the resolved path of the helper
-(`APPIUM_LINUX_HELPER`, the build in `native/target/release` or the prebuilt one; `--helper <path>` names another).
+(`APPIUM_LINUX_HELPER`, the build in `native/target/release` or the prebuilt one; `--helper <path>` names another). A relative `--helper` or `--dir` counts from the directory of your shell, not from the install directory of the driver, where `appium driver run` starts the script. A helper path with a double quote or a control character is refused, since KWin cannot read it back.
 KWin reads it on the next request, so the session need not restart. Run the script again when the helper moves, such
 as after an upgrade of the driver. Every program that runs that executable gets the same trust, so use it on a session
 that runs nothing untrusted. Unlike the GNOME script, it changes no setting of the desktop: the screen corners of a

@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
-import {afterEach, before, beforeEach, describe, it} from 'node:test';
+import {afterEach, beforeEach, describe, it} from 'node:test';
 import {inflateSync} from 'node:zlib';
 
 import {remote} from 'webdriverio';
 import type {Browser} from 'webdriverio';
 
-import {HOST, PORT, TEST_APP, TEST_TIMEOUT, readScreenSize} from '../utils.js';
+import {HOST, PORT, TEST_APP, TEST_TIMEOUT} from '../utils.js';
 
 const CAPS = {
   platformName: 'linux',
@@ -35,11 +35,12 @@ function readPng(base64: string): {width: number; height: number; values: number
 // The headless session runs GNOME Shell with the extension of the driver, which takes the pictures inside the shell
 describe('screenshots on GNOME Shell', {timeout: TEST_TIMEOUT}, () => {
   let driver: Browser;
-  let screen: {width: number; height: number};
 
-  before(async () => {
-    screen = await readScreenSize();
-  });
+  // A full screen window fills the screen, whatever its size
+  const readScreenSize = async () => {
+    const {width, height} = await driver.fullscreenWindow();
+    return {width, height};
+  };
 
   beforeEach(async () => {
     driver = await remote({hostname: HOST, port: PORT, capabilities: CAPS, logLevel: 'error'});
@@ -50,6 +51,7 @@ describe('screenshots on GNOME Shell', {timeout: TEST_TIMEOUT}, () => {
   });
 
   it('takes the whole screen, with the application on it', async () => {
+    const screen = await readScreenSize();
     const png = readPng(await driver.takeScreenshot());
     assert.deepEqual([png.width, png.height], [screen.width, screen.height]);
     assert.ok(png.values > 16, `the picture has ${png.values} different values: is it blank?`);
@@ -81,6 +83,7 @@ describe('screenshots on GNOME Shell', {timeout: TEST_TIMEOUT}, () => {
   });
 
   it('takes the part of a window that is on the screen', async () => {
+    const screen = await readScreenSize();
     const rect = await driver.setWindowRect(screen.width - 200, 100, 500, 400);
     const png = readPng((await driver.executeScript('linux: windowScreenshot', [])) as string);
     assert.deepEqual([png.width, png.height], [screen.width - rect.x, rect.height]);
