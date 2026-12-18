@@ -29,8 +29,9 @@ const SOURCES: Record<Sequence['type'], SourceRules> = {
  * @param actions - The action sequences as the client sent them
  * @returns The sequences, with the defaults of pointer moves filled in
  * @throws {errors.InvalidArgumentError} If a sequence or an action is malformed, or there are too many or too long
- * @throws {errors.UnsupportedOperationError} If a sequence uses a pointer that is not a mouse, or there is more than
- *   one pointer source or more than one wheel source
+ * @throws {errors.UnsupportedOperationError} If a sequence uses a pointer that is not a mouse, there is more than
+ *   one pointer source or more than one wheel source, or a move or scroll over time shares a tick with another action
+ *   that moves the pointer
  */
 export function validateSequences(actions: ActionSequence[]): Sequence[] {
   if (!Array.isArray(actions)) {

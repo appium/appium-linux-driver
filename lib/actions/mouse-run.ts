@@ -128,17 +128,24 @@ export class MouseRun {
     });
   }
 
-  /** Scrolls in steps, and carries what is too little for the compositor to the next one; the last step sends it all */
+  /** Scrolls in steps, and carries what is too little for the compositor on an axis to the next step; the last step sends it all */
   private async scrollOver({deltaX, deltaY, duration}: WheelAction): Promise<void> {
     let sentX = 0;
     let sentY = 0;
     await this.runOverTime(duration, async (done) => {
       const [x, y] = [deltaX * done, deltaY * done];
-      const [stepX, stepY] = [x - sentX, y - sentY];
-      if (done < 1 && Math.abs(stepX) < MIN_SCROLL_STEP_PX && Math.abs(stepY) < MIN_SCROLL_STEP_PX) {
+      const sendX = done >= 1 || Math.abs(x - sentX) >= MIN_SCROLL_STEP_PX;
+      const sendY = done >= 1 || Math.abs(y - sentY) >= MIN_SCROLL_STEP_PX;
+      if (!sendX && !sendY) {
         return;
       }
-      [sentX, sentY] = [x, y];
+      const [stepX, stepY] = [sendX ? x - sentX : 0, sendY ? y - sentY : 0];
+      if (sendX) {
+        sentX = x;
+      }
+      if (sendY) {
+        sentY = y;
+      }
       await this.scrollBy(stepX, stepY);
     });
   }

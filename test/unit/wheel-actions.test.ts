@@ -111,6 +111,23 @@ describe('W3C wheel actions', () => {
     );
   });
 
+  it('carries a small axis on its own while the other axis moves a lot', async () => {
+    const helper = createHelper();
+    const driver = createDriver(helper);
+    await driver.performActions(
+      buildWheelActions({type: 'scroll', x: 0, y: 0, deltaX: 1000, deltaY: 0.05, duration: 400}),
+    );
+    const scrolls = getInputRequests(helper)
+      .filter((r) => r.startsWith('input.scroll'))
+      .map((r) => r.split(' ').slice(1).map(Number));
+    assert.ok(Math.abs(scrolls.reduce((a, [dx]) => a + dx, 0) - 1000) < 1e-6);
+    assert.ok(Math.abs(scrolls.reduce((a, [, dy]) => a + dy, 0) - 0.05) < 1e-9);
+    assert.ok(
+      scrolls.slice(0, -1).every(([, dy]) => dy === 0 || dy >= 1 / 256),
+      'a Y step below 1/256 px was sent',
+    );
+  });
+
   it('does not scroll when there is nothing to scroll by', async () => {
     const helper = createHelper();
     const driver = createDriver(helper);
