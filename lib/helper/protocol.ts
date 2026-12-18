@@ -1,6 +1,7 @@
 /**
  * Newline-delimited JSON-RPC between the driver and the native helper (native/ in this repository).
- * One request or response per line on stdin/stdout; stderr carries the helper's logs.
+ * One request or response per line on stdin/stdout; stderr carries the helper's logs. A request starts with its
+ * `id` (`{"id":1,...`): the helper answers a line that is too long to parse with that id, so that it fails at once.
  */
 export const PROTOCOL_VERSION = 7;
 /** The first protocol with the `input.*` methods that the driver uses; an older helper does not type or press */

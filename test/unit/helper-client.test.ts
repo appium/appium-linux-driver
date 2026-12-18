@@ -16,6 +16,7 @@ rl.on('line', (line) => {
   const {id, method} = JSON.parse(line);
   if (method === 'ping') return console.log(JSON.stringify({id, result: {pong: true}}));
   if (method === 'version') return console.log(JSON.stringify({id, result: {version: '9.9.9', protocol: 1}}));
+  if (method === 'echo') return console.log(JSON.stringify({id, result: {line}}));
   if (method === 'die') process.exit(3);
   if (method === 'noise') console.log('not json');
   console.log(JSON.stringify({id, error: {code: -32601, message: 'nope'}}));
@@ -32,6 +33,16 @@ describe('HelperClient', () => {
       const [a, b] = await Promise.all([client.info(), client.request('ping')]);
       assert.deepEqual(a, {version: '9.9.9', protocol: 1});
       assert.deepEqual(b, {pong: true});
+    } finally {
+      await client.stop();
+    }
+  });
+
+  it('writes the id first, which the helper reads from a line that is too long to parse', async () => {
+    const client = startHelper();
+    try {
+      const {line} = await client.request<{line: string}>('echo', {text: 'x'});
+      assert.ok(line.startsWith('{"id":'), line);
     } finally {
       await client.stop();
     }

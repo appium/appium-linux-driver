@@ -88,8 +88,9 @@ pub fn handles(method: &str) -> bool {
 
 /// The largest text, in bytes of UTF-8. A request line is limited too, and the text is escaped in it.
 const MAX_TEXT_BYTES: usize = 1 << 20;
-/// How long the program that owns the clipboard has to hand over its content. The driver gives up at 30 s.
-const BUDGET: Duration = Duration::from_secs(20);
+/// How long the program that owns the clipboard has to hand over its content; the extension of GNOME waits for the
+/// same time. The driver gives up at 30 s.
+const BUDGET: Duration = Duration::from_secs(8);
 /// How long one call to the compositor may take
 #[cfg(target_os = "linux")]
 const BUS_TIMEOUT: Duration = Duration::from_secs(10);

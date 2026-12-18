@@ -188,7 +188,7 @@ fn read_line(reader: &mut impl BufRead, buf: &mut Vec<u8>) -> io::Result<Line> {
         return Ok(Line::Eof);
     }
     if buf.len() as u64 > MAX_LINE_BYTES && buf.last() != Some(&b'\n') {
-        let id = leading_id(buf);
+        let id = read_leading_id(buf);
         loop {
             buf.clear();
             let read = reader
@@ -205,7 +205,7 @@ fn read_line(reader: &mut impl BufRead, buf: &mut Vec<u8>) -> io::Result<Line> {
 }
 
 /// The number of `{"id":<number>` at the start of a request line, which the driver writes first; 0 if there is none
-fn leading_id(line: &[u8]) -> u64 {
+fn read_leading_id(line: &[u8]) -> u64 {
     let digits = line
         .strip_prefix(br#"{"id":"#)
         .map(|rest| rest.iter().take_while(|b| b.is_ascii_digit()).count());
@@ -310,11 +310,11 @@ mod tests {
 
     #[test]
     fn reads_the_id_at_the_start_of_a_line() {
-        assert_eq!(leading_id(br#"{"id":7,"method":"x"}"#), 7);
-        assert_eq!(leading_id(br#"{"method":"x","id":7}"#), 0);
-        assert_eq!(leading_id(br#"{"id":-1}"#), 0);
-        assert_eq!(leading_id(br#"{"id":99999999999999999999}"#), 0);
-        assert_eq!(leading_id(b""), 0);
+        assert_eq!(read_leading_id(br#"{"id":7,"method":"x"}"#), 7);
+        assert_eq!(read_leading_id(br#"{"method":"x","id":7}"#), 0);
+        assert_eq!(read_leading_id(br#"{"id":-1}"#), 0);
+        assert_eq!(read_leading_id(br#"{"id":99999999999999999999}"#), 0);
+        assert_eq!(read_leading_id(b""), 0);
     }
 
     #[test]

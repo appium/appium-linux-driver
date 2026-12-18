@@ -21,7 +21,7 @@ text = base64.b64decode(driver.execute_script('linux: getClipboard', {})).decode
 - `image` and `url` are content types of other drivers that are not supported yet; they fail with
   `unsupported operation`, and any other type with `invalid argument`.
 - Reading asks the program that owns the clipboard, which hands it over only when it runs and answers. A program that is
-  stuck makes the command fail with `unknown error`, after 20 seconds on KDE and 8 on GNOME.
+  stuck makes the command fail with `unknown error` after 8 seconds.
 
 How the helper reaches the clipboard differs by compositor, since a Wayland client may read it only while it has the
 focus, unless the compositor lets it do so:
