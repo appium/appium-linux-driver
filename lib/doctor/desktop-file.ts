@@ -44,3 +44,29 @@ function unescapeValue(value: string): string {
   const escapes: Record<string, string> = {'\\': '\\', s: ' ', n: '\n', t: '\t', r: '\r'};
   return value.replace(/\\(.)/g, (whole, char: string) => escapes[char] ?? whole);
 }
+
+/** @returns The items of a list of a desktop file, which is separated by `;` (`OnlyShowIn`, `NotShowIn`) */
+function parseSemicolonList(value: string | undefined): string[] {
+  return (value ?? '').split(';').filter(Boolean);
+}
+
+/**
+ * Whether KDE lists the entry as an application, as `KApplicationTrader` does: it is of the type Application, not
+ * hidden, and shown in the current desktop.
+ *
+ * @param entry - The keys of the entry, from `parseDesktopEntry`
+ * @param desktops - The names of the current desktop (`XDG_CURRENT_DESKTOP` separated at its colons)
+ */
+export function isListedByKde(entry: Record<string, string>, desktops: string[]): boolean {
+  if (entry.Type !== 'Application' || entry.Hidden === 'true') {
+    return false;
+  }
+  const only = parseSemicolonList(entry.OnlyShowIn);
+  const not = parseSemicolonList(entry.NotShowIn);
+  return (only.length === 0 || desktops.some((d) => only.includes(d))) && !desktops.some((d) => not.includes(d));
+}
+
+/** @returns The items of a list that KWin reads as a `QStringList` (`X-KDE-Wayland-Interfaces`), separated by `,` */
+export function parseCommaList(value: string | undefined): string[] {
+  return (value ?? '').split(',').map((item) => item.trim());
+}

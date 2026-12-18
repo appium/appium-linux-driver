@@ -1,6 +1,7 @@
 import {execFile} from 'node:child_process';
 import {constants} from 'node:fs';
-import {access, readFile, realpath, stat} from 'node:fs/promises';
+import {access, readFile, readdir, realpath, stat} from 'node:fs/promises';
+import {join} from 'node:path';
 import {promisify} from 'node:util';
 
 const exec = promisify(execFile);
@@ -22,7 +23,9 @@ export interface Probe {
   /** @returns Whether the path exists */
   exists(path: string): Promise<boolean>;
   /** @returns The path with the links resolved, or null if it does not exist */
-  realpath(path: string): Promise<string | null>;
+  resolveRealPath(path: string): Promise<string | null>;
+  /** @returns The `.desktop` files under the directory, in its subdirectories too; none if it cannot be read */
+  findDesktopFiles(directory: string): Promise<string[]>;
 }
 
 /** The probe of the host that Appium runs on */
@@ -55,8 +58,11 @@ export const systemProbe: Probe = {
       () => false,
     );
   },
-  async realpath(path) {
+  async resolveRealPath(path) {
     return await realpath(path).catch(() => null);
+  },
+  async findDesktopFiles(directory) {
+    return await listDesktopFiles(directory, 4);
   },
 };
 
@@ -66,4 +72,20 @@ async function runCommand(command: string, args: string[]): Promise<string | nul
   } catch {
     return null;
   }
+}
+
+async function listDesktopFiles(directory: string, depth: number): Promise<string[]> {
+  const entries = await readdir(directory, {withFileTypes: true}).catch(() => []);
+  const found: string[] = [];
+  for (const entry of entries) {
+    const file = join(directory, entry.name);
+    if (entry.isDirectory()) {
+      if (depth > 0) {
+        found.push(...(await listDesktopFiles(file, depth - 1)));
+      }
+    } else if (entry.name.endsWith('.desktop')) {
+      found.push(file);
+    }
+  }
+  return found;
 }
