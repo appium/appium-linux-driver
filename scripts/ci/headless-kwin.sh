@@ -8,6 +8,8 @@ export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-$(mktemp -d)}"
 chmod 700 "$XDG_RUNTIME_DIR"
 export XDG_SESSION_TYPE=wayland WAYLAND_DISPLAY=wayland-0 QT_QPA_PLATFORM=wayland
 # KWin 6.0 to 6.7 offers the fake input interface only to a trusted client; this session is private to the tests
+# KWin 6.0 to 6.7 lets a client take screenshots only through a desktop file, unless this is set
+export KWIN_SCREENSHOT_NO_PERMISSION_CHECKS=1
 export KWIN_WAYLAND_NO_PERMISSION_CHECKS=1
 
 # A socket that exists before KWin starts belongs to another compositor, and the wait below would accept it

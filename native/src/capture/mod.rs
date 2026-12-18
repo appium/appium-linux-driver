@@ -7,20 +7,13 @@ mod kwin;
 #[cfg(target_os = "linux")]
 mod mutter;
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use base64::Engine;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
 use crate::compositor::{Lazy, Rect, RETRY_AFTER};
-
-/// How long one call to the compositor may take. A screenshot is one call that renders and encodes the picture, and has
-/// to end within the 30 s that the driver allows.
-#[cfg(target_os = "linux")]
-const BUS_TIMEOUT: Duration = Duration::from_secs(20);
-/// The largest side of an area; no screen is larger, and it keeps the arithmetic of a backend safe
-const MAX_SIDE: i32 = 100_000;
 
 /// Why a `capture.*` call failed
 #[derive(Debug)]
@@ -47,25 +40,9 @@ pub enum Target {
     Window(String),
 }
 
-/// A compositor-specific capture channel
-trait Backend {
-    fn name(&self) -> &'static str;
-    /// @returns The target as a PNG image
-    fn screenshot(&mut self, target: &Target) -> Result<Vec<u8>, CaptureError>;
-}
-
-type Connector = Box<dyn Fn() -> Result<Box<dyn Backend>, String>>;
-
 /// Owns the backend, which is connected on first use and again after the connection was lost
 pub struct Capture {
     backend: Lazy<dyn Backend>,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct ScreenshotParams {
-    area: Option<Rect>,
-    window: Option<String>,
 }
 
 impl Capture {
@@ -73,14 +50,10 @@ impl Capture {
         Self::with_connector(Box::new(connect_to_compositor), RETRY_AFTER)
     }
 
-    fn with_connector(connect: Connector, retry_after: Duration) -> Self {
-        Self {
-            backend: Lazy::new(connect, retry_after),
-        }
-    }
-
     /// Runs a `capture.*` method
     pub fn call(&mut self, method: &str, params: &Value) -> Result<Value, CaptureError> {
+        // The request has this long from here, the connection to the compositor included
+        let deadline = Instant::now() + BUDGET;
         match method {
             "capture.screenshot" => {
                 let p: ScreenshotParams = parse(params)?;
@@ -101,7 +74,7 @@ impl Capture {
                     }
                 };
                 self.run(|backend| {
-                    let png = backend.screenshot(&target)?;
+                    let png = backend.screenshot(&target, deadline)?;
                     Ok(json!({
                         "backend": backend.name(),
                         "png": base64::engine::general_purpose::STANDARD.encode(png),
@@ -111,6 +84,12 @@ impl Capture {
             other => Err(CaptureError::MethodNotFound(format!(
                 "method '{other}' is not implemented"
             ))),
+        }
+    }
+
+    fn with_connector(connect: Connector, retry_after: Duration) -> Self {
+        Self {
+            backend: Lazy::new(connect, retry_after),
         }
     }
 
@@ -132,6 +111,35 @@ impl Capture {
 /// Method names that `Capture::call` handles
 pub fn handles(method: &str) -> bool {
     method.starts_with("capture.")
+}
+
+/// The time that a request has, which is less than the 30 s that the driver allows
+const BUDGET: Duration = Duration::from_secs(25);
+/// How long one call to the compositor may take, and so the probes of a connection that does not answer. A call and
+/// the wait for the image after it share the `BUDGET`.
+#[cfg(target_os = "linux")]
+const BUS_TIMEOUT: Duration = Duration::from_secs(10);
+/// The largest side of an area; no screen is larger, and it keeps the arithmetic of a backend safe
+const MAX_SIDE: i32 = 100_000;
+/// The largest picture, as raw bytes: 8K by 8K, or four 4K screens side by side. A compositor allocates it before
+/// it renders, so it is limited before the request is sent.
+const MAX_IMAGE_BYTES: u64 = 256 << 20;
+
+/// A compositor-specific capture channel
+trait Backend {
+    fn name(&self) -> &'static str;
+    /// @param deadline - When the request has to be answered
+    /// @returns The target as a PNG image
+    fn screenshot(&mut self, target: &Target, deadline: Instant) -> Result<Vec<u8>, CaptureError>;
+}
+
+type Connector = Box<dyn Fn() -> Result<Box<dyn Backend>, String>>;
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ScreenshotParams {
+    area: Option<Rect>,
+    window: Option<String>,
 }
 
 fn validate_window_id(id: &str) -> Result<(), CaptureError> {
@@ -164,6 +172,12 @@ fn validate_area(area: &Rect) -> Result<(), CaptureError> {
     if !fits(area.x, area.width) || !fits(area.y, area.height) {
         return Err(CaptureError::InvalidParams(format!(
             "the area is larger than {MAX_SIDE} pixels"
+        )));
+    }
+    if i64::from(area.width) * i64::from(area.height) * 4 > MAX_IMAGE_BYTES as i64 {
+        return Err(CaptureError::InvalidParams(format!(
+            "the area has more than {} million pixels",
+            MAX_IMAGE_BYTES / 4 / 1_000_000
         )));
     }
     Ok(())
@@ -209,7 +223,11 @@ mod tests {
         fn name(&self) -> &'static str {
             "recorder"
         }
-        fn screenshot(&mut self, target: &Target) -> Result<Vec<u8>, CaptureError> {
+        fn screenshot(
+            &mut self,
+            target: &Target,
+            _deadline: Instant,
+        ) -> Result<Vec<u8>, CaptureError> {
             self.log.borrow_mut().push(format!("screenshot {target:?}"));
             Ok(vec![0x89, b'P', b'N', b'G'])
         }
@@ -352,7 +370,11 @@ mod tests {
         fn name(&self) -> &'static str {
             "scripted"
         }
-        fn screenshot(&mut self, _target: &Target) -> Result<Vec<u8>, CaptureError> {
+        fn screenshot(
+            &mut self,
+            _target: &Target,
+            _deadline: Instant,
+        ) -> Result<Vec<u8>, CaptureError> {
             self.results.borrow_mut().remove(0)
         }
     }
@@ -406,6 +428,19 @@ mod tests {
         let again = capture.call("capture.screenshot", &Value::Null);
         assert!(matches!(&again, Err(CaptureError::Unavailable(m)) if m == "the bus is gone"));
         assert_eq!(*connects.borrow(), 1);
+    }
+
+    #[test]
+    fn refuses_an_area_with_more_pixels_than_a_picture_may_have() {
+        let log = Log::default();
+        let mut capture = capture(&log);
+        let too_many = json!({"area": {"x": 0, "y": 0, "width": 8000, "height": 8400}});
+        assert_eq!(
+            code(capture.call("capture.screenshot", &too_many)),
+            "invalid"
+        );
+        let tall = json!({"area": {"x": 0, "y": 0, "width": 800, "height": 20000}});
+        assert_eq!(code(capture.call("capture.screenshot", &tall)), "ok");
     }
 
     #[test]

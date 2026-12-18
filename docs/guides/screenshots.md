@@ -11,7 +11,7 @@ plus its window-relative rect, widened to whole pixels. The cursor is not in the
 - An element that is not entirely on the screen differs by compositor. On GNOME the extension refuses an area that is
   not inside the screen, and the command fails with the compositor's error. KWin renders any area, so on KDE the
   picture has the size of the element and the part outside the screen is empty.
-- The size of the picture follows the scale of the screen differently. KWin gives the logical size of the area. GNOME
+- The size of the picture follows the scale of the screen differently. KWin gives the logical size of the area for the screen and for an area, but a window always at the scale of its output, so at 200% `linux: windowScreenshot` is twice the logical size of the frame. GNOME
   Shell gives the logical size times the largest scale of the monitors, so at 200% the whole screen is 2560x1600 instead
   of 1280x800 and a 40x20 element is 80x40. Only a scale of 1 is tested.
 
@@ -25,9 +25,10 @@ The compositor gives clients no way to read the screen, so the native helper ask
   development version of KWin (the line after 6.8, not released yet) also has `org.kde.KWin.ScreenShot3`, which hands the
   image over in a memfd; the helper uses it when its `Version` is 1. KWin has to render to an image, which needs an OpenGL
   context up to and including 6.8: without it KWin cancels the screenshot, and the driver reports `unsupported operation`
-  with that reason. Only the development version can also render without one. Up to KWin 6.7 KWin also lets only a
+  with that reason. Only the development version can also render without one, and there KWin does not report a failed copy of the image (the memfd stays empty), which comes out as a black picture. Up to KWin 6.7 KWin also lets only a
   program with a desktop file that lists `org.kde.KWin.ScreenShot2` in `X-KDE-DBUS-Restricted-Interfaces` use the
-  service; 6.8 has no such restriction. This path is covered by unit tests only: the test containers have no OpenGL.
+  service, unless `KWIN_SCREENSHOT_NO_PERMISSION_CHECKS=1` is set in its environment (a session that is started for
+  tests can); 6.8 has no such restriction. This path is covered by unit tests only: the test containers have no OpenGL.
 
 ## Window screenshots
 

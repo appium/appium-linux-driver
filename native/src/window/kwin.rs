@@ -16,7 +16,6 @@ use zbus::message::Header;
 use super::{wait_until_applied, Backend, Change, Window, WindowError, BUS_TIMEOUT, SETTLING};
 use crate::compositor::connect_to_kwin;
 
-const KWIN: &str = "org.kde.KWin";
 const SCRIPTING_PATH: &str = "/Scripting";
 const SCRIPTING: &str = "org.kde.kwin.Scripting";
 /// The interface that the scripts call back
@@ -119,6 +118,9 @@ struct Answer {
 
 struct Kwin {
     bus: Connection,
+    /// The unique name of the KWin that was found: a restart of KWin ends it, and a program that takes the name later
+    /// is not asked
+    owner: String,
     replies: Receiver<String>,
     expected: Arc<Mutex<Option<Expected>>>,
     /// Where the script files go, and the id of this helper in their names
@@ -133,7 +135,7 @@ pub fn connect() -> Result<Box<dyn Backend>, String> {
     let dir = script_dir()?;
     let (queue, replies) = sync_channel(QUEUE);
     let expected = Arc::new(Mutex::new(None));
-    let (bus, _) = connect_to_kwin(BUS_TIMEOUT)?;
+    let (bus, owner) = connect_to_kwin(BUS_TIMEOUT)?;
     bus.object_server()
         .at(
             "/",
@@ -145,9 +147,10 @@ pub fn connect() -> Result<Box<dyn Backend>, String> {
         .map_err(|e| format!("cannot serve the reply interface: {e}"))?;
     let helper_id = random_hex().map_err(|e| format!("{e:?}"))?;
     let lock = HelperLock::take(&dir, &helper_id)?;
-    sweep_stale(&bus, &dir);
+    sweep_stale(&bus, &owner, &dir);
     Ok(Box::new(Kwin {
         bus,
+        owner,
         replies,
         expected,
         dir,
@@ -210,26 +213,19 @@ impl Kwin {
             .unique_name()
             .map(|name| name.to_string())
             .ok_or_else(|| WindowError::Failed("the bus gave no name".into()))?;
-        let owner: String = BusProxy::new(
-            &self.bus,
-            "org.freedesktop.DBus",
-            "/org/freedesktop/DBus",
-            "org.freedesktop.DBus",
-        )
-        .and_then(|dbus| dbus.call("GetNameOwner", &(KWIN,)))
-        .map_err(|e| WindowError::Failed(format!("cannot find KWin on the bus: {e}")))?;
         let token = random_hex()?;
         request["service"] = json!(service);
         request["interface"] = json!(REPLY_INTERFACE);
         request["token"] = json!(token);
         *self.expected.lock().expect("the lock is not poisoned") = Some(Expected {
             token,
-            sender: owner,
+            sender: self.owner.clone(),
         });
         // Answers to an earlier request are of no use
         while self.replies.try_recv().is_ok() {}
 
-        let script = LoadedScript::load(&self.bus, &self.dir, &self.helper_id, &request)?;
+        let script =
+            LoadedScript::load(&self.bus, &self.owner, &self.dir, &self.helper_id, &request)?;
         script.start()?;
         let body = self.replies.recv_timeout(FIRST_REPLY).map_err(|_| {
             WindowError::Failed(
@@ -264,6 +260,7 @@ fn read_answer(body: &str) -> Result<Answer, WindowError> {
 /// A script that is loaded into KWin; it is unloaded and its file deleted when this is dropped
 struct LoadedScript {
     bus: Connection,
+    owner: String,
     name: String,
     path: PathBuf,
 }
@@ -271,6 +268,7 @@ struct LoadedScript {
 impl LoadedScript {
     fn load(
         bus: &Connection,
+        owner: &str,
         dir: &Path,
         helper_id: &str,
         request: &Value,
@@ -283,7 +281,7 @@ impl LoadedScript {
             .replace('\u{2028}', "\\u2028")
             .replace('\u{2029}', "\\u2029");
         write_private(&path, &SCRIPT_SOURCE.replace("__REQUEST__", &literal))?;
-        let id: Result<i32, String> = BusProxy::new(bus, KWIN, SCRIPTING_PATH, SCRIPTING)
+        let id: Result<i32, String> = BusProxy::new(bus, owner, SCRIPTING_PATH, SCRIPTING)
             .and_then(|s| {
                 s.call(
                     "loadScript",
@@ -294,6 +292,7 @@ impl LoadedScript {
         match id {
             Ok(id) if id >= 0 => Ok(Self {
                 bus: bus.clone(),
+                owner: owner.to_string(),
                 name,
                 path,
             }),
@@ -309,7 +308,7 @@ impl LoadedScript {
 
     /// Starts the loaded scripts that are not running yet, which is this one
     fn start(&self) -> Result<(), WindowError> {
-        BusProxy::new(&self.bus, KWIN, SCRIPTING_PATH, SCRIPTING)
+        BusProxy::new(&self.bus, self.owner.as_str(), SCRIPTING_PATH, SCRIPTING)
             .and_then(|scripting| scripting.call::<_, _, ()>("start", &()))
             .map_err(|e| WindowError::Failed(format!("KWin did not start the script: {e}")))
     }
@@ -317,13 +316,13 @@ impl LoadedScript {
 
 impl Drop for LoadedScript {
     fn drop(&mut self) {
-        unload(&self.bus, &self.name);
+        unload(&self.bus, &self.owner, &self.name);
         let _ = fs::remove_file(&self.path);
     }
 }
 
-fn unload(bus: &Connection, name: &str) {
-    let _ = BusProxy::new(bus, KWIN, SCRIPTING_PATH, SCRIPTING)
+fn unload(bus: &Connection, owner: &str, name: &str) {
+    let _ = BusProxy::new(bus, owner, SCRIPTING_PATH, SCRIPTING)
         .and_then(|s| s.call::<_, _, bool>("unloadScript", &(name,)));
 }
 
@@ -375,7 +374,7 @@ fn is_helper_gone(dir: &Path, helper_id: &str) -> bool {
 }
 
 /// Unloads the scripts and deletes the files that a helper left behind when it was killed in the middle of a request
-fn sweep_stale(bus: &Connection, dir: &Path) {
+fn sweep_stale(bus: &Connection, owner: &str, dir: &Path) {
     let Ok(entries) = fs::read_dir(dir) else {
         return;
     };
@@ -393,7 +392,7 @@ fn sweep_stale(bus: &Connection, dir: &Path) {
             rest.strip_suffix(".js").and_then(|r| r.split_once('-'))
         {
             if is_hex(helper_id) && is_hex(random) && is_helper_gone(dir, helper_id) {
-                unload(bus, &file[..file.len() - ".js".len()]);
+                unload(bus, owner, &file[..file.len() - ".js".len()]);
                 let _ = fs::remove_file(entry.path());
             }
         }

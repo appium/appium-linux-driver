@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {after, before, describe, it} from 'node:test';
 
 import {HelperClient, HelperRequestError, resolveHelperPath} from '../../lib/helper/client.js';
-import {ERROR_UNAVAILABLE} from '../../lib/helper/protocol.js';
+import {ERROR_INTERNAL, ERROR_INVALID_PARAMS, ERROR_NOT_FOUND, ERROR_UNAVAILABLE} from '../../lib/helper/protocol.js';
 
 interface Screenshot {
   backend: string;
@@ -56,6 +56,26 @@ describe('screenshots on KWin', {timeout: 60_000}, () => {
       return t.skip(unavailable);
     }
     assert.deepEqual(readPngSize((await take({x: 10, y: 20, width: 300, height: 200})).png), {width: 300, height: 200});
+  });
+
+  it('sends each kind of target in a form that KWin accepts', async () => {
+    // An area, a window that does not exist and the whole screen: a request that KWin cannot read is answered with
+    // an internal error, while the others are taken, refused as unavailable, or answered with a missing window
+    const requests = [
+      {},
+      {area: {x: 0, y: 0, width: 40, height: 20}},
+      {window: '{00000000-0000-0000-0000-000000000000}'},
+    ];
+    for (const params of requests) {
+      const code = await helper.request('capture.screenshot', params).then(
+        () => 0,
+        (e: unknown) => (e instanceof HelperRequestError ? e.code : -1),
+      );
+      assert.ok(
+        [0, ERROR_UNAVAILABLE, ERROR_NOT_FOUND].includes(code),
+        `${JSON.stringify(params)} was answered with ${code}, not ${ERROR_INTERNAL} or ${ERROR_INVALID_PARAMS}`,
+      );
+    }
   });
 
   it('reports a session that cannot take screenshots as unavailable, with the reason', async (t) => {

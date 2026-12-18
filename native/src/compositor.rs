@@ -108,8 +108,9 @@ mod linux {
         Ok(Some((bus, owner)))
     }
 
-    /// Connects to KWin and checks that the owner of the name is one: the answers decide where the pointer goes and
-    /// what is read from the screen, and any program on the bus can own the name if KWin does not
+    /// Connects to KWin and checks that the owner of the name is a KWin process by its name. That catches another
+    /// program that owns the name by accident (a session that is not KDE); it is no defence against a program of the
+    /// same user that sets its own name, which can do much worse anyway.
     ///
     /// @returns The connection and the unique name of KWin
     pub fn connect_to_kwin(timeout: Duration) -> Result<(Connection, String), String> {
@@ -158,9 +159,46 @@ mod linux {
         )
     }
 
-    /// Whether the name of a process (`/proc/<pid>/comm`) is KWin's, or the wrapper that starts it
+    /// Whether the name of a process (`/proc/<pid>/comm`, cut to 15 characters) is KWin's, or of a wrapper that starts
+    /// it, such as `kwin_wayland_wrapper` or the `.kwin_wayland-wrapped` of Nix
     fn is_kwin(comm: &str) -> bool {
-        comm.starts_with("kwin_wayland") || comm.starts_with("kwin_x11")
+        comm.contains("kwin_wayland") || comm.contains("kwin_x11")
+    }
+
+    /// How a failed call on the bus is to be taken
+    #[derive(Debug, PartialEq)]
+    pub enum Fault {
+        /// The peer is gone or the connection is broken: a call to the same name will not work again
+        Lost,
+        /// The peer did not answer in time, and may be fine
+        TimedOut,
+        /// The peer answered with an error of its own
+        Refused,
+    }
+
+    /// Tells a lost peer from one that refused or was slow. The bus answers for a name that has no owner (anymore) with
+    /// an error reply, which is a `MethodError` like the ones of the peer.
+    pub fn classify(e: &zbus::Error) -> Fault {
+        match e {
+            zbus::Error::MethodError(name, ..) => classify_name(name.as_str()),
+            zbus::Error::InputOutput(io) if io.kind() == std::io::ErrorKind::TimedOut => {
+                Fault::TimedOut
+            }
+            _ => Fault::Lost,
+        }
+    }
+
+    fn classify_name(name: &str) -> Fault {
+        const LOST: [&str; 4] = [
+            "NameHasNoOwner",
+            "ServiceUnknown",
+            "NoReply",
+            "Disconnected",
+        ];
+        match name.strip_prefix("org.freedesktop.DBus.Error.") {
+            Some(error) if LOST.contains(&error) => Fault::Lost,
+            _ => Fault::Refused,
+        }
     }
 
     #[cfg(test)]
@@ -171,9 +209,41 @@ mod linux {
         fn knows_the_processes_of_kwin() {
             assert!(is_kwin("kwin_wayland"));
             assert!(is_kwin("kwin_wayland_wr"));
+            assert!(is_kwin(".kwin_wayland-w"));
             assert!(is_kwin("kwin_x11"));
             assert!(!is_kwin("python3"));
             assert!(!is_kwin("kwin"));
+        }
+
+        #[test]
+        fn tells_a_lost_peer_from_a_refusal_and_a_slow_peer() {
+            for lost in [
+                "NameHasNoOwner",
+                "ServiceUnknown",
+                "NoReply",
+                "Disconnected",
+            ] {
+                assert_eq!(
+                    classify_name(&format!("org.freedesktop.DBus.Error.{lost}")),
+                    Fault::Lost
+                );
+            }
+            assert_eq!(
+                classify_name("org.freedesktop.DBus.Error.InvalidArgs"),
+                Fault::Refused
+            );
+            assert_eq!(
+                classify_name("org.kde.KWin.ScreenShot2.Error.Cancelled"),
+                Fault::Refused
+            );
+            let slow = zbus::Error::InputOutput(std::sync::Arc::new(std::io::Error::from(
+                std::io::ErrorKind::TimedOut,
+            )));
+            assert_eq!(classify(&slow), Fault::TimedOut);
+            let broken = zbus::Error::InputOutput(std::sync::Arc::new(std::io::Error::from(
+                std::io::ErrorKind::BrokenPipe,
+            )));
+            assert_eq!(classify(&broken), Fault::Lost);
         }
     }
 }

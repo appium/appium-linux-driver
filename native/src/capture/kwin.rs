@@ -7,17 +7,22 @@
 
 use std::collections::HashMap;
 use std::fs::File;
-use std::io::{Read, Write};
-use std::os::fd::OwnedFd;
+use std::io::ErrorKind;
+use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
 use std::os::unix::fs::FileExt;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::channel;
+use std::sync::Arc;
 use std::thread;
+use std::time::{Duration, Instant};
 
+use rustix::event::{poll, PollFd, PollFlags};
+use rustix::fs::{fcntl_getfl, fcntl_setfl, OFlags};
 use zbus::blocking::{Connection, Proxy as BusProxy};
-use zbus::zvariant::{OwnedValue, Value};
+use zbus::zvariant::{Dict, Fd, OwnedValue, Structure, StructureBuilder, Value};
 
-use super::{Backend, CaptureError, Target, BUS_TIMEOUT};
-use crate::compositor::{connect_to_kwin, Rect};
+use super::{Backend, CaptureError, Target, BUS_TIMEOUT, MAX_IMAGE_BYTES};
+use crate::compositor::{classify, connect_to_kwin, Fault, Rect};
 
 const PATH: &str = "/org/kde/KWin/ScreenShot2";
 const INTERFACE: &str = "org.kde.KWin.ScreenShot2";
@@ -25,8 +30,8 @@ const PATH_3: &str = "/org/kde/KWin/ScreenShot3";
 const INTERFACE_3: &str = "org.kde.KWin.ScreenShot3";
 /// The version of ScreenShot3 that the memfd path was written for
 const VERSION_3: u32 = 1;
-/// An image beyond this many bytes is not read: 256 MiB is 8K by 8K, or four 4K screens side by side with room to spare
-const MAX_IMAGE_BYTES: u64 = 256 << 20;
+/// How often the reading of a pipe looks at the deadline and at a cancelled request
+const PIPE_POLL: Duration = Duration::from_millis(100);
 
 struct Kwin {
     bus: Connection,
@@ -50,17 +55,11 @@ impl Backend for Kwin {
         "kwin"
     }
 
-    fn screenshot(&mut self, target: &Target) -> Result<Vec<u8>, CaptureError> {
-        // The window of the compositor as the frame rect has it: with the decorations, and without the shadow
-        let mut options: HashMap<&str, Value> = HashMap::new();
-        if matches!(target, Target::Window(_)) {
-            options.insert("include-decoration", Value::from(true));
-            options.insert("include-shadow", Value::from(false));
-        }
+    fn screenshot(&mut self, target: &Target, deadline: Instant) -> Result<Vec<u8>, CaptureError> {
         let (meta, data) = if self.memfd {
-            self.capture_to_memfd(target, options)?
+            self.capture_to_memfd(target)?
         } else {
-            self.capture_to_pipe(target, options)?
+            self.capture_to_pipe(target, deadline)?
         };
         encode(&Image::from_reply(&meta)?, &data)
     }
@@ -70,67 +69,57 @@ type Reply = (HashMap<String, OwnedValue>, Vec<u8>);
 
 impl Kwin {
     /// ScreenShot3: the answer carries the memfd that holds the image
-    fn capture_to_memfd(
-        &self,
-        target: &Target,
-        options: HashMap<&str, Value>,
-    ) -> Result<Reply, CaptureError> {
+    fn capture_to_memfd(&self, target: &Target) -> Result<Reply, CaptureError> {
         let proxy = self.proxy(PATH_3, INTERFACE_3)?;
-        let called: Result<(zbus::zvariant::OwnedFd, HashMap<String, OwnedValue>), zbus::Error> =
-            match target {
-                Target::Screen => proxy.call("CaptureWorkspace", &(options,)),
-                Target::Area(Rect {
-                    x,
-                    y,
-                    width,
-                    height,
-                }) => proxy.call(
-                    "CaptureArea",
-                    &(*x, *y, *width as u32, *height as u32, options),
-                ),
-                Target::Window(id) => proxy.call("CaptureWindow", &(id.as_str(), options)),
-            };
-        let (fd, meta) = called.map_err(|e| explain(e, target))?;
+        let (method, body) = build_request(target, None);
+        let (fd, meta): (zbus::zvariant::OwnedFd, HashMap<String, OwnedValue>) =
+            proxy.call(method, &body).map_err(|e| explain(&e, target))?;
         let data = read_memfd(OwnedFd::from(fd))
             .map_err(|e| CaptureError::Failed(format!("cannot read the image: {e}")))?;
         Ok((meta, data))
     }
 
-    /// ScreenShot2: the caller gives a pipe, and KWin writes the image into it while it answers
-    fn capture_to_pipe(
-        &self,
-        target: &Target,
-        options: HashMap<&str, Value>,
-    ) -> Result<Reply, CaptureError> {
+    /// ScreenShot2: the caller gives a pipe, and KWin writes the image into it, on a thread of its own that goes on
+    /// after the answer
+    fn capture_to_pipe(&self, target: &Target, deadline: Instant) -> Result<Reply, CaptureError> {
         let (reader, writer) = rustix::pipe::pipe()
             .map_err(|e| CaptureError::Failed(format!("cannot open a pipe: {e}")))?;
-        // KWin writes while it answers, and a pipe holds little, so the reading goes on beside the call
+        // Only the reading end is made non-blocking: the writing end is shared with KWin, which expects to block
+        fcntl_setfl(
+            &reader,
+            fcntl_getfl(&reader).unwrap_or(OFlags::empty()) | OFlags::NONBLOCK,
+        )
+        .map_err(|e| CaptureError::Failed(format!("cannot open a pipe: {e}")))?;
+        // The reading goes on beside the call, since a pipe holds little and KWin may write before it answers
+        let cancelled = Arc::new(AtomicBool::new(false));
         let (sender, received) = channel();
+        let reading = cancelled.clone();
         thread::spawn(move || {
-            let _ = sender.send(read_all(reader));
+            let _ = sender.send(read_pipe(reader, deadline, &reading));
         });
         let proxy = self.proxy(PATH, INTERFACE)?;
-        let writer = zbus::zvariant::OwnedFd::from(writer);
-        // The pipe goes with the message, so the end of the image is the end of the data
-        let called: Result<HashMap<String, OwnedValue>, zbus::Error> = match target {
-            Target::Screen => proxy.call("CaptureWorkspace", &(options, writer)),
-            Target::Area(Rect {
-                x,
-                y,
-                width,
-                height,
-            }) => proxy.call(
-                "CaptureArea",
-                &(*x, *y, *width as u32, *height as u32, options, writer),
-            ),
-            Target::Window(id) => proxy.call("CaptureWindow", &(id.as_str(), options, writer)),
+        let (method, body) = build_request(target, Some(writer.as_fd()));
+        let called: Result<HashMap<String, OwnedValue>, zbus::Error> = proxy.call(method, &body);
+        // Our end of the pipe closes with the message, so that the end of the image is the end of the data
+        drop(body);
+        drop(writer);
+        let meta = match called {
+            Ok(meta) => meta,
+            Err(e) => {
+                cancelled.store(true, Ordering::Relaxed);
+                return Err(explain(&e, target));
+            }
         };
-        let meta = called.map_err(|e| explain(e, target))?;
-        // The bus timeout does not apply to the pipe: a peer that keeps it open must not hold the helper
+        // The reading ends at the deadline whatever KWin does with its end of the pipe
         let data = received
-            .recv_timeout(BUS_TIMEOUT)
-            .map_err(|_| CaptureError::Failed("KWin did not finish the image".into()))?
-            .map_err(|e| CaptureError::Failed(format!("cannot read the image: {e}")))?;
+            .recv()
+            .map_err(|_| CaptureError::Failed("reading the image failed".into()))?
+            .map_err(|e| match e.kind() {
+                ErrorKind::TimedOut => {
+                    CaptureError::Failed("KWin did not finish the image in time".into())
+                }
+                _ => CaptureError::Failed(format!("cannot read the image: {e}")),
+            })?;
         Ok((meta, data))
     }
 
@@ -144,12 +133,74 @@ impl Kwin {
     }
 }
 
-fn read_all(reader: OwnedFd) -> std::io::Result<Vec<u8>> {
+/// The method that takes the target, and its arguments: the target, the options, and for ScreenShot2 the pipe
+fn build_request<'a>(
+    target: &Target,
+    pipe: Option<BorrowedFd<'a>>,
+) -> (&'static str, Structure<'a>) {
+    let mut options: HashMap<&str, Value> = HashMap::new();
+    let mut body = StructureBuilder::new();
+    let method = match target {
+        Target::Screen => "CaptureWorkspace",
+        Target::Area(Rect {
+            x,
+            y,
+            width,
+            height,
+        }) => {
+            body = body
+                .append_field(Value::from(*x))
+                .append_field(Value::from(*y))
+                .append_field(Value::from(*width as u32))
+                .append_field(Value::from(*height as u32));
+            "CaptureArea"
+        }
+        Target::Window(id) => {
+            // The window as the frame rect has it: with the decorations, and without the shadow
+            options.insert("include-decoration", Value::from(true));
+            options.insert("include-shadow", Value::from(false));
+            body = body.append_field(Value::from(id.clone()));
+            "CaptureWindow"
+        }
+    };
+    body = body.append_field(Value::from(Dict::from(options)));
+    if let Some(pipe) = pipe {
+        body = body.append_field(Value::from(Fd::from(pipe)));
+    }
+    (method, body.build().expect("a body has fields"))
+}
+
+/// Reads the pipe until the writers close it, within the deadline and until the request is cancelled. The reading end
+/// is non-blocking, so that a peer that keeps the other end open ends this at the deadline and not never.
+fn read_pipe(
+    reader: OwnedFd,
+    deadline: Instant,
+    cancelled: &AtomicBool,
+) -> std::io::Result<Vec<u8>> {
     let mut data = Vec::new();
-    File::from(reader)
-        .take(MAX_IMAGE_BYTES)
-        .read_to_end(&mut data)?;
-    Ok(data)
+    let mut chunk = vec![0u8; 1 << 16];
+    loop {
+        if cancelled.load(Ordering::Relaxed) || Instant::now() >= deadline {
+            return Err(ErrorKind::TimedOut.into());
+        }
+        let mut fds = [PollFd::new(&reader, PollFlags::IN)];
+        let wait = PIPE_POLL.min(deadline.saturating_duration_since(Instant::now()));
+        poll(
+            &mut fds,
+            Some(&rustix::time::Timespec::try_from(wait).unwrap_or_default()),
+        )?;
+        match rustix::io::read(&reader, &mut chunk) {
+            Ok(0) => return Ok(data),
+            Ok(read) => {
+                data.extend_from_slice(&chunk[..read]);
+                if data.len() as u64 > MAX_IMAGE_BYTES {
+                    return Err(std::io::Error::other("the image is too large"));
+                }
+            }
+            Err(e) if e == rustix::io::Errno::AGAIN || e == rustix::io::Errno::INTR => {}
+            Err(e) => return Err(e.into()),
+        }
+    }
 }
 
 /// Reads the memfd from its start; KWin sized it to the image, and a position that it left in the shared file is not ours
@@ -164,21 +215,27 @@ fn read_memfd(fd: OwnedFd) -> std::io::Result<Vec<u8>> {
     Ok(data)
 }
 
-fn explain(e: zbus::Error, target: &Target) -> CaptureError {
-    let zbus::Error::MethodError(name, ..) = &e else {
-        return CaptureError::Disconnected(format!("lost KWin: {e}"));
+fn explain(e: &zbus::Error, target: &Target) -> CaptureError {
+    match classify(e) {
+        Fault::Lost => return CaptureError::Disconnected(format!("lost KWin: {e}")),
+        Fault::TimedOut => return CaptureError::Failed("KWin did not answer in time".into()),
+        Fault::Refused => {}
+    }
+    let name = match e {
+        zbus::Error::MethodError(name, ..) => name.as_str(),
+        _ => "",
     };
-    let name = name.as_str();
     if name.ends_with(".Error.NoAuthorized") {
         CaptureError::Unavailable(
             "KWin does not let the helper take screenshots: up to KWin 6.7 a desktop file has to list \
-             org.kde.KWin.ScreenShot2 in X-KDE-DBUS-Restricted-Interfaces"
+             org.kde.KWin.ScreenShot2 in X-KDE-DBUS-Restricted-Interfaces, or KWIN_SCREENSHOT_NO_PERMISSION_CHECKS=1 \
+             has to be set in the environment of KWin"
                 .into(),
         )
     } else if name.ends_with(".Error.Cancelled") {
         CaptureError::Unavailable(
-            "KWin cancelled the screenshot, which it does when it cannot render to an image (it needs an OpenGL \
-             context) and for a window that is excluded from screenshots"
+            "KWin cancelled the screenshot: it cannot render to an image (it needs an OpenGL context, and an area \
+             beyond the texture size of the GPU fails the same way), or the window is excluded from screenshots"
                 .into(),
         )
     } else if let (true, Target::Window(id)) = (name.ends_with(".Error.InvalidWindow"), target) {
@@ -236,10 +293,24 @@ const FORMAT_RGBA8888_PREMULTIPLIED: u32 = 18;
 /// Turns the bytes of a pixel in memory order into straight RGBA
 type Convert = fn([u8; 4]) -> [u8; 4];
 
-/// Encodes the raw image as PNG, row by row, so that no second copy of the picture is made. An image without
-/// transparency goes out as RGB, a quarter smaller, and the compression is the fast one: the helper answers nothing
-/// else while it encodes.
+/// Where the pixels are in the data of an image
+struct Layout {
+    /// The bytes of a row without the padding
+    row: usize,
+    /// The bytes of all rows, with the padding
+    size: usize,
+}
+
+/// Encodes the raw image as PNG. An image without transparency goes out as RGB, a quarter smaller, and with the fast
+/// compression: the helper answers nothing else while it encodes.
 fn encode(image: &Image, data: &[u8]) -> Result<Vec<u8>, CaptureError> {
+    let layout = check_layout(image, data)?;
+    let (convert, opaque) = pick_converter(image.format)?;
+    write_png(image, data, &layout, convert, opaque)
+}
+
+/// @returns Where the rows are, if the data holds an image of the size that KWin said
+fn check_layout(image: &Image, data: &[u8]) -> Result<Layout, CaptureError> {
     let (width, height, stride) = (
         image.width as usize,
         image.height as usize,
@@ -258,39 +329,34 @@ fn encode(image: &Image, data: &[u8]) -> Result<Vec<u8>, CaptureError> {
             data.len()
         )));
     }
-    let (convert, opaque): (Convert, bool) = match image.format {
+    Ok(Layout { row, size })
+}
+
+/// @returns How to read the pixels of a `QImage::Format`, and whether it has no transparency
+fn pick_converter(format: u32) -> Result<(Convert, bool), CaptureError> {
+    Ok(match format {
         FORMAT_RGB32 => (|[b, g, r, _]| [r, g, b, 255], true),
         FORMAT_ARGB32 => (|[b, g, r, a]| [r, g, b, a], false),
-        FORMAT_ARGB32_PREMULTIPLIED => (
-            |[b, g, r, a]| {
-                [
-                    unpremultiply(r, a),
-                    unpremultiply(g, a),
-                    unpremultiply(b, a),
-                    a,
-                ]
-            },
-            false,
-        ),
+        FORMAT_ARGB32_PREMULTIPLIED => (|[b, g, r, a]| straighten(r, g, b, a), false),
         FORMAT_RGBX8888 => (|[r, g, b, _]| [r, g, b, 255], true),
         FORMAT_RGBA8888 => (|pixel| pixel, false),
-        FORMAT_RGBA8888_PREMULTIPLIED => (
-            |[r, g, b, a]| {
-                [
-                    unpremultiply(r, a),
-                    unpremultiply(g, a),
-                    unpremultiply(b, a),
-                    a,
-                ]
-            },
-            false,
-        ),
+        FORMAT_RGBA8888_PREMULTIPLIED => (|[r, g, b, a]| straighten(r, g, b, a), false),
         other => {
             return Err(CaptureError::Failed(format!(
                 "KWin sent an image in the format {other}, which the helper cannot read"
             )))
         }
-    };
+    })
+}
+
+fn write_png(
+    image: &Image,
+    data: &[u8],
+    layout: &Layout,
+    convert: Convert,
+    opaque: bool,
+) -> Result<Vec<u8>, CaptureError> {
+    let Layout { row, size } = *layout;
     let failed =
         |e: &dyn std::fmt::Display| CaptureError::Failed(format!("cannot encode the image: {e}"));
     let mut png = Vec::new();
@@ -301,28 +367,40 @@ fn encode(image: &Image, data: &[u8]) -> Result<Vec<u8>, CaptureError> {
         png::ColorType::Rgba
     });
     encoder.set_depth(png::BitDepth::Eight);
+    // The fast compression is only used when the image is given in one piece, not through a stream writer
     encoder.set_compression(png::Compression::Fast);
     let mut header = encoder.write_header().map_err(|e| failed(&e))?;
-    let mut writer = header.stream_writer().map_err(|e| failed(&e))?;
-    if image.format == FORMAT_RGBA8888 && stride == row {
-        writer.write_all(&data[..size]).map_err(|e| failed(&e))?;
+    if image.format == FORMAT_RGBA8888 && image.stride as usize == row {
+        header
+            .write_image_data(&data[..size])
+            .map_err(|e| failed(&e))?;
     } else {
-        let mut line = Vec::with_capacity(row);
-        for pixels in data[..size].chunks_exact(stride) {
-            line.clear();
-            for pixel in pixels[..row].as_chunks::<4>().0 {
+        let channels = if opaque { 3 } else { 4 };
+        let mut pixels =
+            Vec::with_capacity(image.width as usize * image.height as usize * channels);
+        for line in data[..size].chunks_exact(image.stride as usize) {
+            for pixel in line[..row].as_chunks::<4>().0 {
                 let [r, g, b, a] = convert(*pixel);
-                line.extend_from_slice(&[r, g, b]);
+                pixels.extend_from_slice(&[r, g, b]);
                 if !opaque {
-                    line.push(a);
+                    pixels.push(a);
                 }
             }
-            writer.write_all(&line).map_err(|e| failed(&e))?;
         }
+        header.write_image_data(&pixels).map_err(|e| failed(&e))?;
     }
-    writer.finish().map_err(|e| failed(&e))?;
-    drop(header);
+    header.finish().map_err(|e| failed(&e))?;
     Ok(png)
+}
+
+/// @returns The pixel with the color channels divided by the alpha
+fn straighten(r: u8, g: u8, b: u8, a: u8) -> [u8; 4] {
+    [
+        unpremultiply(r, a),
+        unpremultiply(g, a),
+        unpremultiply(b, a),
+        a,
+    ]
 }
 
 fn unpremultiply(channel: u8, alpha: u8) -> u8 {
@@ -429,6 +507,43 @@ mod tests {
         file.write_all(&[1, 2, 3, 4, 5, 6]).unwrap();
         // The position is at the end now, as it can be in a file that the writer shares
         assert_eq!(read_memfd(OwnedFd::from(file)).unwrap(), [1, 2, 3, 4, 5, 6]);
+    }
+
+    fn nonblocking_pipe() -> (OwnedFd, OwnedFd) {
+        let (reader, writer) = rustix::pipe::pipe().unwrap();
+        fcntl_setfl(&reader, OFlags::NONBLOCK).unwrap();
+        (reader, writer)
+    }
+
+    #[test]
+    fn reads_a_pipe_until_the_writer_closes_it() {
+        let (reader, writer) = nonblocking_pipe();
+        let writing = thread::spawn(move || {
+            let mut file = File::from(writer);
+            std::io::Write::write_all(&mut file, &[7; 200_000]).unwrap();
+        });
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let data = read_pipe(reader, deadline, &AtomicBool::new(false)).unwrap();
+        writing.join().unwrap();
+        assert_eq!(data.len(), 200_000);
+    }
+
+    #[test]
+    fn stops_reading_at_the_deadline_when_the_writer_keeps_the_pipe_open() {
+        let (reader, _writer) = nonblocking_pipe();
+        let started = Instant::now();
+        let deadline = started + Duration::from_millis(300);
+        let error = read_pipe(reader, deadline, &AtomicBool::new(false)).unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::TimedOut);
+        assert!(started.elapsed() < Duration::from_secs(3));
+    }
+
+    #[test]
+    fn stops_reading_when_the_request_is_cancelled() {
+        let (reader, _writer) = nonblocking_pipe();
+        let deadline = Instant::now() + Duration::from_secs(60);
+        let error = read_pipe(reader, deadline, &AtomicBool::new(true)).unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::TimedOut);
     }
 
     #[test]

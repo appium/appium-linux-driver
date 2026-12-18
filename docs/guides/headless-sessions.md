@@ -63,7 +63,7 @@ Install `kwin-common` as well, which holds KWin's plugins. KWin needs the `SYS_N
 
 Input goes through KWin's `org_kde_kwin_fake_input` protocol. KWin 6.0 to 6.7 offers that protocol only to a
 trusted client, so the helper reports that the interface is not offered otherwise. A session that is started for tests
-sets `KWIN_WAYLAND_NO_PERMISSION_CHECKS=1`, as the script does. A desktop session of a user is not set up that way, and
+sets `KWIN_WAYLAND_NO_PERMISSION_CHECKS=1`, as the script does (and `KWIN_SCREENSHOT_NO_PERMISSION_CHECKS=1` for screenshots, which KWin 6.0 to 6.7 restricts the same way). A desktop session of a user is not set up that way, and
 a client is trusted there only through a desktop file that lists `org_kde_kwin_fake_input` in
 `X-KDE-Wayland-Interfaces`. Later KWin versions drop the variable and restrict only sandboxed clients. Attaching to a
 session of a user without that desktop file needs the RemoteDesktop portal, which is not implemented yet.
