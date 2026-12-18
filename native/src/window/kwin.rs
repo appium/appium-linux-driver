@@ -13,9 +13,8 @@ use serde_json::{json, Value};
 use zbus::blocking::{Connection, Proxy as BusProxy};
 use zbus::message::Header;
 
-use super::{
-    connect_to_service, wait_until_applied, Backend, Change, Window, WindowError, SETTLING,
-};
+use super::{wait_until_applied, Backend, Change, Window, WindowError, BUS_TIMEOUT, SETTLING};
+use crate::compositor::connect_to_kwin;
 
 const KWIN: &str = "org.kde.KWin";
 const SCRIPTING_PATH: &str = "/Scripting";
@@ -134,9 +133,7 @@ pub fn connect() -> Result<Box<dyn Backend>, String> {
     let dir = script_dir()?;
     let (queue, replies) = sync_channel(QUEUE);
     let expected = Arc::new(Mutex::new(None));
-    let Some((bus, _)) = connect_to_service(KWIN)? else {
-        return Err("KWin is not running".into());
-    };
+    let (bus, _) = connect_to_kwin(BUS_TIMEOUT)?;
     bus.object_server()
         .at(
             "/",

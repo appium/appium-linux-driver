@@ -9,7 +9,8 @@ import {FakeHelper} from '../helpers/fake-helper.js';
 import {createRef} from '../helpers/fake-transport.js';
 import {createDriver, createHelper} from '../helpers/mouse-session.js';
 
-const elementOf = (driver: ReturnType<typeof createDriver>, path: string) => driver.elements.register(createRef(path));
+const registerElement = (driver: ReturnType<typeof createDriver>, path: string) =>
+  driver.elements.register(createRef(path));
 
 describe('screenshots', () => {
   it('takes the whole screen without an area', async () => {
@@ -22,7 +23,7 @@ describe('screenshots', () => {
   it('takes the area that an element covers: its window, then its place in it', async () => {
     const helper = createHelper();
     const driver = createDriver(helper);
-    await driver.getElementScreenshot(elementOf(driver, '/button'));
+    await driver.getElementScreenshot(registerElement(driver, '/button'));
     // The window content starts at (100, 50); the button is 40x20 at (10, 20) of it
     assert.deepEqual(helper.screenshots, [{area: {x: 110, y: 70, width: 40, height: 20}}]);
   });
@@ -30,7 +31,7 @@ describe('screenshots', () => {
   it('measures an element from the window that contains it', async () => {
     const helper = createHelper();
     const driver = createDriver(helper);
-    await driver.getElementScreenshot(elementOf(driver, '/button2'));
+    await driver.getElementScreenshot(registerElement(driver, '/button2'));
     assert.deepEqual(helper.screenshots, [{area: {x: 710, y: 420, width: 40, height: 20}}]);
   });
 
@@ -38,7 +39,7 @@ describe('screenshots', () => {
     const helper = createHelper();
     const driver = createDriver(helper);
     driver.atspi!.getExtents = async () => ({x: 10.5, y: 20.25, width: 40, height: 20});
-    await driver.getElementScreenshot(elementOf(driver, '/button'));
+    await driver.getElementScreenshot(registerElement(driver, '/button'));
     // 110.5 .. 150.5 and 70.25 .. 90.25
     assert.deepEqual(helper.screenshots, [{area: {x: 110, y: 70, width: 41, height: 21}}]);
   });
@@ -48,7 +49,7 @@ describe('screenshots', () => {
     const driver = createDriver(helper);
     driver.atspi!.getExtents = async () => ({x: 10, y: 20, width: 0, height: 20});
     await assert.rejects(
-      async () => await driver.getElementScreenshot(elementOf(driver, '/button')),
+      async () => await driver.getElementScreenshot(registerElement(driver, '/button')),
       errors.UnableToCaptureScreen,
     );
     assert.deepEqual(helper.screenshots, []);
@@ -58,7 +59,7 @@ describe('screenshots', () => {
     const helper = createHelper();
     const driver = createDriver(helper);
     await assert.rejects(
-      async () => await driver.getElementScreenshot(elementOf(driver, '/item')),
+      async () => await driver.getElementScreenshot(registerElement(driver, '/item')),
       errors.UnsupportedOperationError,
     );
   });
@@ -66,7 +67,7 @@ describe('screenshots', () => {
   it('takes the current window by its id in the compositor', async () => {
     const helper = createHelper();
     const driver = createDriver(helper);
-    assert.equal(await driver.linuxWindowScreenshot(), 'iVBORw==');
+    assert.equal(await driver.linuxTakeWindowScreenshot(), 'iVBORw==');
     assert.deepEqual(helper.screenshots, [{window: '{1}'}]);
   });
 
@@ -75,7 +76,7 @@ describe('screenshots', () => {
     const driver = createDriver(helper);
     const handles = await driver.getWindowHandles();
     await driver.setWindow(handles[1]);
-    await driver.linuxWindowScreenshot();
+    await driver.linuxTakeWindowScreenshot();
     assert.deepEqual(helper.screenshots, [{window: '{2}'}]);
   });
 
@@ -89,7 +90,7 @@ describe('screenshots', () => {
       return await request(method, params);
     };
     const driver = createDriver(helper);
-    await assert.rejects(async () => await driver.linuxWindowScreenshot(), errors.NoSuchWindowError);
+    await assert.rejects(async () => await driver.linuxTakeWindowScreenshot(), errors.NoSuchWindowError);
   });
 
   it('reports a session without a capture channel as unsupported', async () => {

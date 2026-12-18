@@ -19,7 +19,7 @@ describe('screenshots on KWin', {timeout: 60_000}, () => {
 
   const take = async (area?: object): Promise<Screenshot> =>
     await helper.request<Screenshot>('capture.screenshot', area ? {area} : {});
-  const sizeOf = (png: string) => {
+  const readPngSize = (png: string) => {
     const bytes = Buffer.from(png, 'base64');
     assert.deepEqual([...bytes.subarray(0, 8)], PNG_SIGNATURE);
     return {width: bytes.readUInt32BE(16), height: bytes.readUInt32BE(20)};
@@ -47,7 +47,7 @@ describe('screenshots on KWin', {timeout: 60_000}, () => {
     }
     const {backend, png} = await take();
     assert.equal(backend, 'kwin');
-    const {width, height} = sizeOf(png);
+    const {width, height} = readPngSize(png);
     assert.ok(width > 0 && height > 0);
   });
 
@@ -55,7 +55,7 @@ describe('screenshots on KWin', {timeout: 60_000}, () => {
     if (unavailable) {
       return t.skip(unavailable);
     }
-    assert.deepEqual(sizeOf((await take({x: 10, y: 20, width: 300, height: 200})).png), {width: 300, height: 200});
+    assert.deepEqual(readPngSize((await take({x: 10, y: 20, width: 300, height: 200})).png), {width: 300, height: 200});
   });
 
   it('reports a session that cannot take screenshots as unavailable, with the reason', async (t) => {

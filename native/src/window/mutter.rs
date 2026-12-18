@@ -9,15 +9,11 @@ use serde_json::json;
 use zbus::blocking::{Connection, Proxy as BusProxy};
 
 use super::{
-    connect_to_service, is_applied, wait_until_applied, Backend, Change, Rect, Settling, Window,
-    WindowError, SETTLING,
+    is_applied, wait_until_applied, Backend, Change, Rect, Settling, Window, WindowError,
+    BUS_TIMEOUT, SETTLING,
 };
+use crate::compositor::{connect_to_extension, EXTENSION_INTERFACE, EXTENSION_PATH};
 
-const BUS_NAME: &str = "io.appium.LinuxDriver.Windows";
-pub(crate) const OBJECT_PATH: &str = "/io/appium/LinuxDriver/Windows";
-pub(crate) const INTERFACE: &str = "io.appium.LinuxDriver.Windows";
-/// The service of the shell itself, which the extension runs in
-const SHELL: &str = "org.gnome.Shell";
 /// How often a window that follows a change is looked at; the extension has no signal for it
 const POLL: Duration = Duration::from_millis(25);
 /// How long the frame of a window must stay as it is after its state changed: Mutter sets the state at once, and the
@@ -40,28 +36,8 @@ struct Mutter {
 
 /// Connects to the extension of a running gnome-shell
 pub(super) fn connect() -> Result<Box<dyn Backend>, String> {
-    let (bus, owner) = connect_to_extension()?;
+    let (bus, owner) = connect_to_extension(BUS_TIMEOUT)?;
     Ok(Box::new(Mutter { bus, owner }))
-}
-
-/// Finds the extension and checks that GNOME Shell owns it
-///
-/// @returns The connection and the unique name of the shell that serves the extension. Calls go to that name, not to
-/// the well-known one, which another client could take if the extension does not hold it.
-pub(crate) fn connect_to_extension() -> Result<(Connection, String), String> {
-    let Some((bus, owner)) = connect_to_service(BUS_NAME)? else {
-        return Err(
-            "the extension of the driver (GNOME Shell 50) is not enabled in GNOME Shell; it must be \
-             installed before the shell starts"
-                .into(),
-        );
-    };
-    // The window rects decide where the pointer goes, so only the shell is trusted to answer
-    let shell = connect_to_service(SHELL)?.map(|(_, shell_owner)| shell_owner);
-    if shell.as_deref() != Some(owner.as_str()) {
-        return Err(format!("{BUS_NAME} is not owned by GNOME Shell"));
-    }
-    Ok((bus, owner))
 }
 
 impl Backend for Mutter {
@@ -208,9 +184,14 @@ impl Mutter {
         B: serde::Serialize + zbus::zvariant::DynamicType,
         R: for<'de> zbus::zvariant::DynamicDeserialize<'de>,
     {
-        BusProxy::new(&self.bus, self.owner.as_str(), OBJECT_PATH, INTERFACE)
-            .and_then(|extension| extension.call(method, body))
-            .map_err(|e| WindowError::Failed(format!("the GNOME Shell extension failed: {e}")))
+        BusProxy::new(
+            &self.bus,
+            self.owner.as_str(),
+            EXTENSION_PATH,
+            EXTENSION_INTERFACE,
+        )
+        .and_then(|extension| extension.call(method, body))
+        .map_err(|e| WindowError::Failed(format!("the GNOME Shell extension failed: {e}")))
     }
 }
 

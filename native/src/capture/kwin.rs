@@ -1,46 +1,47 @@
-//! KWin: its screenshot service writes the raw image, and the helper encodes it as PNG. KWin 6.8 has
-//! `org.kde.KWin.ScreenShot3`, which hands the image over in a memfd; older versions have `ScreenShot2`, which writes it
-//! into a pipe that the caller gives. KWin 6.7 and older let a client use ScreenShot2 only through a desktop file that
-//! lists `org.kde.KWin.ScreenShot2` in `X-KDE-DBUS-Restricted-Interfaces`. Both need a compositor that renders to an
-//! image: OpenGL up to KWin 6.6, a render device after that.
+//! KWin: its screenshot service writes the raw image, and the helper encodes it as PNG. KWin that has
+//! `org.kde.KWin.ScreenShot3` (unreleased: the development line after 6.8) hands the image over in a memfd; every
+//! released KWin has `ScreenShot2`, which writes it into a pipe that the caller gives. KWin 6.7 and older let a client
+//! use ScreenShot2 only through a desktop file that lists `org.kde.KWin.ScreenShot2` in
+//! `X-KDE-DBUS-Restricted-Interfaces`. Both need a compositor that renders to an image: through an OpenGL context in
+//! every release up to 6.8.4, and on the development line also through a render device without one.
 
 use std::collections::HashMap;
 use std::fs::File;
-use std::io::Read;
+use std::io::{Read, Write};
 use std::os::fd::OwnedFd;
 use std::os::unix::fs::FileExt;
+use std::sync::mpsc::channel;
 use std::thread;
 
 use zbus::blocking::{Connection, Proxy as BusProxy};
 use zbus::zvariant::{OwnedValue, Value};
 
-use super::{Backend, CaptureError, Target};
-use crate::window::{connect_to_service, Rect};
+use super::{Backend, CaptureError, Target, BUS_TIMEOUT};
+use crate::compositor::{connect_to_kwin, Rect};
 
-const KWIN: &str = "org.kde.KWin";
 const PATH: &str = "/org/kde/KWin/ScreenShot2";
 const INTERFACE: &str = "org.kde.KWin.ScreenShot2";
 const PATH_3: &str = "/org/kde/KWin/ScreenShot3";
 const INTERFACE_3: &str = "org.kde.KWin.ScreenShot3";
-/// Pixels beyond this many are not read: 16384 x 16384 at 4 bytes each, far above any screen
-const MAX_IMAGE_BYTES: u64 = 1 << 30;
+/// The version of ScreenShot3 that the memfd path was written for
+const VERSION_3: u32 = 1;
+/// An image beyond this many bytes is not read: 256 MiB is 8K by 8K, or four 4K screens side by side with room to spare
+const MAX_IMAGE_BYTES: u64 = 256 << 20;
 
 struct Kwin {
     bus: Connection,
     /// The unique name of the KWin that was found, so that a program that takes the name later is not asked
     owner: String,
-    /// Whether KWin has ScreenShot3, which is then used
+    /// Whether KWin has the ScreenShot3 that this was written for, which is then used
     memfd: bool,
 }
 
 /// Connects to a running KWin
 pub fn connect() -> Result<Box<dyn Backend>, String> {
-    let Some((bus, owner)) = connect_to_service(KWIN)? else {
-        return Err("KWin is not running".into());
-    };
+    let (bus, owner) = connect_to_kwin(BUS_TIMEOUT)?;
     let memfd = BusProxy::new(&bus, owner.as_str(), PATH_3, INTERFACE_3)
         .and_then(|proxy| proxy.get_property::<u32>("Version"))
-        .is_ok();
+        .is_ok_and(|version| version == VERSION_3);
     Ok(Box::new(Kwin { bus, owner, memfd }))
 }
 
@@ -104,7 +105,10 @@ impl Kwin {
         let (reader, writer) = rustix::pipe::pipe()
             .map_err(|e| CaptureError::Failed(format!("cannot open a pipe: {e}")))?;
         // KWin writes while it answers, and a pipe holds little, so the reading goes on beside the call
-        let pipe = thread::spawn(move || read_all(reader));
+        let (sender, received) = channel();
+        thread::spawn(move || {
+            let _ = sender.send(read_all(reader));
+        });
         let proxy = self.proxy(PATH, INTERFACE)?;
         let writer = zbus::zvariant::OwnedFd::from(writer);
         // The pipe goes with the message, so the end of the image is the end of the data
@@ -121,11 +125,12 @@ impl Kwin {
             ),
             Target::Window(id) => proxy.call("CaptureWindow", &(id.as_str(), options, writer)),
         };
-        let data = pipe
-            .join()
-            .map_err(|_| CaptureError::Failed("reading the image failed".into()))?;
         let meta = called.map_err(|e| explain(e, target))?;
-        let data = data.map_err(|e| CaptureError::Failed(format!("cannot read the image: {e}")))?;
+        // The bus timeout does not apply to the pipe: a peer that keeps it open must not hold the helper
+        let data = received
+            .recv_timeout(BUS_TIMEOUT)
+            .map_err(|_| CaptureError::Failed("KWin did not finish the image".into()))?
+            .map_err(|e| CaptureError::Failed(format!("cannot read the image: {e}")))?;
         Ok((meta, data))
     }
 
@@ -135,7 +140,7 @@ impl Kwin {
         interface: &'static str,
     ) -> Result<BusProxy<'_>, CaptureError> {
         BusProxy::new(&self.bus, self.owner.as_str(), path, interface)
-            .map_err(|e| CaptureError::Failed(format!("cannot reach KWin: {e}")))
+            .map_err(|e| CaptureError::Disconnected(format!("cannot reach KWin: {e}")))
     }
 }
 
@@ -160,34 +165,27 @@ fn read_memfd(fd: OwnedFd) -> std::io::Result<Vec<u8>> {
 }
 
 fn explain(e: zbus::Error, target: &Target) -> CaptureError {
-    if let zbus::Error::MethodError(name, ..) = &e {
-        let name = name.as_str();
-        let message = if name.ends_with(".Error.NoAuthorized") {
-            Some(
-                "KWin does not let the helper take screenshots: up to KWin 6.7 a desktop file has to list \
-                 org.kde.KWin.ScreenShot2 in X-KDE-DBUS-Restricted-Interfaces",
-            )
-        } else if name.ends_with(".Error.Cancelled") {
-            Some(
-                "KWin cancelled the screenshot, which it does when it cannot render to an image: it needs \
-                 OpenGL, or a render device in KWin 6.8",
-            )
-        } else {
-            None
-        };
-        if let Some(message) = message {
-            return CaptureError::Unavailable(message.into());
-        }
-        if name.ends_with(".Error.InvalidWindow") {
-            if let Target::Window(id) = target {
-                return CaptureError::NotFound(format!("window {id} no longer exists"));
-            }
-        }
-        if name.ends_with(".Error.InvalidArea") {
-            return CaptureError::InvalidParams("the area is not inside the screen".into());
-        }
+    let zbus::Error::MethodError(name, ..) = &e else {
+        return CaptureError::Disconnected(format!("lost KWin: {e}"));
+    };
+    let name = name.as_str();
+    if name.ends_with(".Error.NoAuthorized") {
+        CaptureError::Unavailable(
+            "KWin does not let the helper take screenshots: up to KWin 6.7 a desktop file has to list \
+             org.kde.KWin.ScreenShot2 in X-KDE-DBUS-Restricted-Interfaces"
+                .into(),
+        )
+    } else if name.ends_with(".Error.Cancelled") {
+        CaptureError::Unavailable(
+            "KWin cancelled the screenshot, which it does when it cannot render to an image (it needs an OpenGL \
+             context) and for a window that is excluded from screenshots"
+                .into(),
+        )
+    } else if let (true, Target::Window(id)) = (name.ends_with(".Error.InvalidWindow"), target) {
+        CaptureError::NotFound(format!("window {id} no longer exists"))
+    } else {
+        CaptureError::Failed(format!("KWin failed to take the screenshot: {e}"))
     }
-    CaptureError::Failed(format!("KWin failed to take the screenshot: {e}"))
 }
 
 /// What KWin tells about the raw image that it wrote
@@ -235,22 +233,13 @@ const FORMAT_RGBX8888: u32 = 16;
 const FORMAT_RGBA8888: u32 = 17;
 const FORMAT_RGBA8888_PREMULTIPLIED: u32 = 18;
 
-/// Encodes the raw image as PNG
-fn encode(image: &Image, data: &[u8]) -> Result<Vec<u8>, CaptureError> {
-    let rgba = to_rgba(image, data)?;
-    let mut png = Vec::new();
-    let mut encoder = png::Encoder::new(&mut png, image.width, image.height);
-    encoder.set_color(png::ColorType::Rgba);
-    encoder.set_depth(png::BitDepth::Eight);
-    encoder
-        .write_header()
-        .and_then(|mut writer| writer.write_image_data(&rgba))
-        .map_err(|e| CaptureError::Failed(format!("cannot encode the image: {e}")))?;
-    Ok(png)
-}
+/// Turns the bytes of a pixel in memory order into straight RGBA
+type Convert = fn([u8; 4]) -> [u8; 4];
 
-/// @returns The pixels as straight RGBA, without the padding at the end of each row
-fn to_rgba(image: &Image, data: &[u8]) -> Result<Vec<u8>, CaptureError> {
+/// Encodes the raw image as PNG, row by row, so that no second copy of the picture is made. An image without
+/// transparency goes out as RGB, a quarter smaller, and the compression is the fast one: the helper answers nothing
+/// else while it encodes.
+fn encode(image: &Image, data: &[u8]) -> Result<Vec<u8>, CaptureError> {
     let (width, height, stride) = (
         image.width as usize,
         image.height as usize,
@@ -269,40 +258,71 @@ fn to_rgba(image: &Image, data: &[u8]) -> Result<Vec<u8>, CaptureError> {
             data.len()
         )));
     }
-    let convert: fn([u8; 4]) -> [u8; 4] = match image.format {
-        FORMAT_RGB32 => |[b, g, r, _]| [r, g, b, 255],
-        FORMAT_ARGB32 => |[b, g, r, a]| [r, g, b, a],
-        FORMAT_ARGB32_PREMULTIPLIED => |[b, g, r, a]| {
-            [
-                unpremultiply(r, a),
-                unpremultiply(g, a),
-                unpremultiply(b, a),
-                a,
-            ]
-        },
-        FORMAT_RGBX8888 => |[r, g, b, _]| [r, g, b, 255],
-        FORMAT_RGBA8888 => |pixel| pixel,
-        FORMAT_RGBA8888_PREMULTIPLIED => |[r, g, b, a]| {
-            [
-                unpremultiply(r, a),
-                unpremultiply(g, a),
-                unpremultiply(b, a),
-                a,
-            ]
-        },
+    let (convert, opaque): (Convert, bool) = match image.format {
+        FORMAT_RGB32 => (|[b, g, r, _]| [r, g, b, 255], true),
+        FORMAT_ARGB32 => (|[b, g, r, a]| [r, g, b, a], false),
+        FORMAT_ARGB32_PREMULTIPLIED => (
+            |[b, g, r, a]| {
+                [
+                    unpremultiply(r, a),
+                    unpremultiply(g, a),
+                    unpremultiply(b, a),
+                    a,
+                ]
+            },
+            false,
+        ),
+        FORMAT_RGBX8888 => (|[r, g, b, _]| [r, g, b, 255], true),
+        FORMAT_RGBA8888 => (|pixel| pixel, false),
+        FORMAT_RGBA8888_PREMULTIPLIED => (
+            |[r, g, b, a]| {
+                [
+                    unpremultiply(r, a),
+                    unpremultiply(g, a),
+                    unpremultiply(b, a),
+                    a,
+                ]
+            },
+            false,
+        ),
         other => {
             return Err(CaptureError::Failed(format!(
                 "KWin sent an image in the format {other}, which the helper cannot read"
             )))
         }
     };
-    let mut rgba = Vec::with_capacity(row * height);
-    for line in data[..size].chunks_exact(stride) {
-        for pixel in line[..row].as_chunks::<4>().0 {
-            rgba.extend_from_slice(&convert(*pixel));
+    let failed =
+        |e: &dyn std::fmt::Display| CaptureError::Failed(format!("cannot encode the image: {e}"));
+    let mut png = Vec::new();
+    let mut encoder = png::Encoder::new(&mut png, image.width, image.height);
+    encoder.set_color(if opaque {
+        png::ColorType::Rgb
+    } else {
+        png::ColorType::Rgba
+    });
+    encoder.set_depth(png::BitDepth::Eight);
+    encoder.set_compression(png::Compression::Fast);
+    let mut header = encoder.write_header().map_err(|e| failed(&e))?;
+    let mut writer = header.stream_writer().map_err(|e| failed(&e))?;
+    if image.format == FORMAT_RGBA8888 && stride == row {
+        writer.write_all(&data[..size]).map_err(|e| failed(&e))?;
+    } else {
+        let mut line = Vec::with_capacity(row);
+        for pixels in data[..size].chunks_exact(stride) {
+            line.clear();
+            for pixel in pixels[..row].as_chunks::<4>().0 {
+                let [r, g, b, a] = convert(*pixel);
+                line.extend_from_slice(&[r, g, b]);
+                if !opaque {
+                    line.push(a);
+                }
+            }
+            writer.write_all(&line).map_err(|e| failed(&e))?;
         }
     }
-    Ok(rgba)
+    writer.finish().map_err(|e| failed(&e))?;
+    drop(header);
+    Ok(png)
 }
 
 fn unpremultiply(channel: u8, alpha: u8) -> u8 {
@@ -328,77 +348,77 @@ mod tests {
         }
     }
 
+    /// Encodes the image and reads the PNG back
+    fn round_trip(image: &Image, data: &[u8]) -> (png::ColorType, Vec<u8>) {
+        let png = encode(image, data).unwrap();
+        let mut reader = png::Decoder::new(std::io::Cursor::new(png))
+            .read_info()
+            .unwrap();
+        let mut pixels = vec![0; reader.output_buffer_size()];
+        let info = reader.next_frame(&mut pixels).unwrap();
+        assert_eq!((info.width, info.height), (image.width, image.height));
+        pixels.truncate(info.buffer_size());
+        (info.color_type, pixels)
+    }
+
     #[test]
-    fn reads_bgra_as_rgba_and_drops_the_padding_of_a_row() {
+    fn reads_bgrx_as_rgb_and_drops_the_padding_of_a_row() {
         // Two pixels per row, a stride of 12 bytes: 4 bytes of padding
         let data = [
             1, 2, 3, 255, 4, 5, 6, 255, 0, 0, 0, 0, //
             7, 8, 9, 255, 10, 11, 12, 255, 0, 0, 0, 0,
         ];
-        let rgba = to_rgba(&image(2, 2, 12, FORMAT_RGB32), &data).unwrap();
-        assert_eq!(
-            rgba,
-            [3, 2, 1, 255, 6, 5, 4, 255, 9, 8, 7, 255, 12, 11, 10, 255]
-        );
+        let (color, pixels) = round_trip(&image(2, 2, 12, FORMAT_RGB32), &data);
+        assert_eq!(color, png::ColorType::Rgb);
+        assert_eq!(pixels, [3, 2, 1, 6, 5, 4, 9, 8, 7, 12, 11, 10]);
     }
 
     #[test]
     fn undoes_the_premultiplied_alpha() {
         let data = [64, 32, 16, 128, 9, 9, 9, 0];
-        let rgba = to_rgba(&image(2, 1, 8, FORMAT_ARGB32_PREMULTIPLIED), &data).unwrap();
-        assert_eq!(rgba, [32, 64, 128, 128, 0, 0, 0, 0]);
+        let (color, pixels) = round_trip(&image(2, 1, 8, FORMAT_ARGB32_PREMULTIPLIED), &data);
+        assert_eq!(color, png::ColorType::Rgba);
+        assert_eq!(pixels, [32, 64, 128, 128, 0, 0, 0, 0]);
     }
 
     #[test]
-    fn keeps_straight_and_opaque_formats() {
-        assert_eq!(
-            to_rgba(&image(1, 1, 4, FORMAT_RGBA8888), &[1, 2, 3, 4]).unwrap(),
-            [1, 2, 3, 4]
-        );
-        assert_eq!(
-            to_rgba(&image(1, 1, 4, FORMAT_RGBX8888), &[1, 2, 3, 0]).unwrap(),
-            [1, 2, 3, 255]
-        );
-        assert_eq!(
-            to_rgba(&image(1, 1, 4, FORMAT_ARGB32), &[3, 2, 1, 9]).unwrap(),
-            [1, 2, 3, 9]
-        );
+    fn keeps_straight_formats_and_makes_opaque_ones_rgb() {
+        let (color, pixels) = round_trip(&image(1, 1, 4, FORMAT_RGBA8888), &[1, 2, 3, 4]);
+        assert_eq!((color, pixels), (png::ColorType::Rgba, vec![1, 2, 3, 4]));
+        let (color, pixels) = round_trip(&image(1, 1, 4, FORMAT_RGBX8888), &[1, 2, 3, 0]);
+        assert_eq!((color, pixels), (png::ColorType::Rgb, vec![1, 2, 3]));
+        let (color, pixels) = round_trip(&image(1, 1, 4, FORMAT_ARGB32), &[3, 2, 1, 9]);
+        assert_eq!((color, pixels), (png::ColorType::Rgba, vec![1, 2, 3, 9]));
+    }
+
+    #[test]
+    fn writes_straight_pixels_without_padding_as_they_are_and_with_padding_row_by_row() {
+        let (_, plain) = round_trip(&image(2, 1, 8, FORMAT_RGBA8888), &[1, 2, 3, 4, 5, 6, 7, 8]);
+        assert_eq!(plain, [1, 2, 3, 4, 5, 6, 7, 8]);
+        let padded = [1, 2, 3, 4, 0, 0, 0, 0, 5, 6, 7, 8, 0, 0, 0, 0];
+        let (_, rows) = round_trip(&image(1, 2, 8, FORMAT_RGBA8888), &padded);
+        assert_eq!(rows, [1, 2, 3, 4, 5, 6, 7, 8]);
     }
 
     #[test]
     fn refuses_what_does_not_fit_the_description() {
         assert!(
-            to_rgba(&image(2, 2, 8, FORMAT_RGB32), &[0; 15]).is_err(),
+            encode(&image(2, 2, 8, FORMAT_RGB32), &[0; 15]).is_err(),
             "too little data"
         );
         assert!(
-            to_rgba(&image(2, 1, 4, FORMAT_RGB32), &[0; 8]).is_err(),
+            encode(&image(2, 1, 4, FORMAT_RGB32), &[0; 8]).is_err(),
             "stride below a row"
         );
         assert!(
-            to_rgba(&image(0, 1, 4, FORMAT_RGB32), &[0; 4]).is_err(),
+            encode(&image(0, 1, 4, FORMAT_RGB32), &[0; 4]).is_err(),
             "no width"
         );
         assert!(
-            to_rgba(&image(1, 1, 4, 99), &[0; 4]).is_err(),
+            encode(&image(1, 1, 4, 99), &[0; 4]).is_err(),
             "unknown format"
         );
-        assert!(to_rgba(&image(u32::MAX, u32::MAX, u32::MAX, FORMAT_RGB32), &[]).is_err());
-    }
-
-    #[test]
-    fn encodes_a_png_that_reads_back() {
-        let png = encode(
-            &image(2, 1, 8, FORMAT_RGBA8888),
-            &[1, 2, 3, 255, 4, 5, 6, 255],
-        )
-        .unwrap();
-        let decoder = png::Decoder::new(std::io::Cursor::new(png));
-        let mut reader = decoder.read_info().unwrap();
-        let mut pixels = vec![0; reader.output_buffer_size()];
-        let info = reader.next_frame(&mut pixels).unwrap();
-        assert_eq!((info.width, info.height), (2, 1));
-        assert_eq!(pixels, [1, 2, 3, 255, 4, 5, 6, 255]);
+        assert!(encode(&image(u32::MAX, u32::MAX, u32::MAX, FORMAT_RGB32), &[]).is_err());
     }
 
     #[test]

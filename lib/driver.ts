@@ -29,7 +29,7 @@ import {
 } from './commands/element.js';
 import {execute} from './commands/execute.js';
 import {findElOrEls} from './commands/find.js';
-import {getElementScreenshot, getScreenshot, linuxWindowScreenshot} from './commands/screenshot.js';
+import {getElementScreenshot, getScreenshot, linuxTakeWindowScreenshot} from './commands/screenshot.js';
 import {getPageSource} from './commands/source.js';
 import {
   fullScreenWindow,
@@ -252,7 +252,7 @@ Object.assign(LinuxDriver.prototype, {
   // screenshot
   getScreenshot,
   getElementScreenshot,
-  linuxWindowScreenshot,
+  linuxTakeWindowScreenshot,
   // source
   getPageSource,
   // window

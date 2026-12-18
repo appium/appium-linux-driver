@@ -7,7 +7,7 @@ export const executeMethodMap = {
     params: {optional: ['elementId', 'x', 'y', 'deltaX', 'deltaY', 'duration']},
   },
   'linux: windowScreenshot': {
-    command: 'linuxWindowScreenshot',
+    command: 'linuxTakeWindowScreenshot',
     params: {},
   },
   'linux: listApplications': {

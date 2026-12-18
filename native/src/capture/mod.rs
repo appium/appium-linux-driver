@@ -7,16 +7,18 @@ mod kwin;
 #[cfg(target_os = "linux")]
 mod mutter;
 
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use base64::Engine;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use crate::window::Rect;
+use crate::compositor::{Lazy, Rect, RETRY_AFTER};
 
-/// How long a failed connection is not tried again
-const RETRY_AFTER: Duration = Duration::from_secs(5);
+/// How long one call to the compositor may take. A screenshot is one call that renders and encodes the picture, and has
+/// to end within the 30 s that the driver allows.
+#[cfg(target_os = "linux")]
+const BUS_TIMEOUT: Duration = Duration::from_secs(20);
 /// The largest side of an area; no screen is larger, and it keeps the arithmetic of a backend safe
 const MAX_SIDE: i32 = 100_000;
 
@@ -29,7 +31,10 @@ pub enum CaptureError {
     InvalidParams(String),
     /// The window does not exist (anymore)
     NotFound(String),
+    /// The compositor refused or failed the request, which says nothing about the next one
     Failed(String),
+    /// The connection to the compositor is gone or broken: the backend is dropped and connected again after a pause
+    Disconnected(String),
 }
 
 /// What a screenshot shows
@@ -51,12 +56,9 @@ trait Backend {
 
 type Connector = Box<dyn Fn() -> Result<Box<dyn Backend>, String>>;
 
-/// Owns the backend, which is connected on first use and again after a call failed
+/// Owns the backend, which is connected on first use and again after the connection was lost
 pub struct Capture {
-    backend: Option<Box<dyn Backend>>,
-    connect: Connector,
-    failure: Option<(Instant, String)>,
-    retry_after: Duration,
+    backend: Lazy<dyn Backend>,
 }
 
 #[derive(Deserialize)]
@@ -73,10 +75,7 @@ impl Capture {
 
     fn with_connector(connect: Connector, retry_after: Duration) -> Self {
         Self {
-            backend: None,
-            connect,
-            failure: None,
-            retry_after,
+            backend: Lazy::new(connect, retry_after),
         }
     }
 
@@ -115,40 +114,18 @@ impl Capture {
         }
     }
 
-    /// Runs an operation on the backend. A failure drops the connection, which may be the cause (KWin restarted, the
-    /// bus went away), so that a call after the pause connects again.
+    /// Runs an operation on the backend. Only a lost connection drops it: what the compositor reports for a request, such
+    /// as an area outside the screen, says nothing about the next screenshot.
     fn run<T>(
         &mut self,
         op: impl FnOnce(&mut dyn Backend) -> Result<T, CaptureError>,
     ) -> Result<T, CaptureError> {
-        let backend = self.backend()?;
-        let result = op(backend.as_mut());
-        if let Err(CaptureError::Failed(message) | CaptureError::Unavailable(message)) = &result {
-            self.failure = Some((Instant::now(), message.clone()));
-            self.backend = None;
+        let backend = self.backend.get().map_err(CaptureError::Unavailable)?;
+        let result = op(backend);
+        if let Err(CaptureError::Disconnected(message)) = &result {
+            self.backend.lose(message.clone());
         }
         result
-    }
-
-    fn backend(&mut self) -> Result<&mut Box<dyn Backend>, CaptureError> {
-        if self.backend.is_none() {
-            if let Some((at, message)) = &self.failure {
-                if at.elapsed() < self.retry_after {
-                    return Err(CaptureError::Unavailable(message.clone()));
-                }
-            }
-            match (self.connect)() {
-                Ok(backend) => {
-                    self.failure = None;
-                    self.backend = Some(backend);
-                }
-                Err(message) => {
-                    self.failure = Some((Instant::now(), message.clone()));
-                    return Err(CaptureError::Unavailable(message));
-                }
-            }
-        }
-        Ok(self.backend.as_mut().expect("connected above"))
     }
 }
 
@@ -180,7 +157,9 @@ fn validate_area(area: &Rect) -> Result<(), CaptureError> {
         ));
     }
     let fits = |start: i32, size: i32| {
-        start.abs() <= MAX_SIDE && size <= MAX_SIDE && start.checked_add(size).is_some()
+        start.unsigned_abs() <= MAX_SIDE as u32
+            && size <= MAX_SIDE
+            && start.checked_add(size).is_some()
     };
     if !fits(area.x, area.width) || !fits(area.y, area.height) {
         return Err(CaptureError::InvalidParams(format!(
@@ -252,6 +231,7 @@ mod tests {
             Err(CaptureError::InvalidParams(_)) => "invalid",
             Err(CaptureError::NotFound(_)) => "gone",
             Err(CaptureError::Failed(_)) => "failed",
+            Err(CaptureError::Disconnected(_)) => "disconnected",
         }
     }
 
@@ -358,6 +338,83 @@ mod tests {
         assert_eq!(
             code(capture.call("capture.screenshot", &Value::Null)),
             "unavailable"
+        );
+    }
+
+    type Results = Rc<RefCell<Vec<Result<Vec<u8>, CaptureError>>>>;
+
+    /// Answers the requests with the results in turn
+    struct Scripted {
+        results: Results,
+    }
+
+    impl Backend for Scripted {
+        fn name(&self) -> &'static str {
+            "scripted"
+        }
+        fn screenshot(&mut self, _target: &Target) -> Result<Vec<u8>, CaptureError> {
+            self.results.borrow_mut().remove(0)
+        }
+    }
+
+    fn scripted(results: Vec<Result<Vec<u8>, CaptureError>>) -> (Capture, Rc<RefCell<u32>>) {
+        let results = Rc::new(RefCell::new(results));
+        let connects = Rc::new(RefCell::new(0));
+        let counted = connects.clone();
+        let capture = Capture::with_connector(
+            Box::new(move || {
+                *counted.borrow_mut() += 1;
+                Ok(Box::new(Scripted {
+                    results: results.clone(),
+                }) as Box<dyn Backend>)
+            }),
+            Duration::from_secs(60),
+        );
+        (capture, connects)
+    }
+
+    #[test]
+    fn keeps_the_connection_when_the_compositor_refuses_a_request() {
+        let (mut capture, connects) = scripted(vec![
+            Err(CaptureError::Failed(
+                "the area is not inside the screen".into(),
+            )),
+            Err(CaptureError::Unavailable("cancelled".into())),
+            Ok(vec![1]),
+        ]);
+        assert_eq!(
+            code(capture.call("capture.screenshot", &Value::Null)),
+            "failed"
+        );
+        assert_eq!(
+            code(capture.call("capture.screenshot", &Value::Null)),
+            "unavailable"
+        );
+        assert_eq!(code(capture.call("capture.screenshot", &Value::Null)), "ok");
+        assert_eq!(*connects.borrow(), 1);
+    }
+
+    #[test]
+    fn drops_the_connection_when_it_is_lost_and_answers_unavailable_during_the_pause() {
+        let (mut capture, connects) = scripted(vec![Err(CaptureError::Disconnected(
+            "the bus is gone".into(),
+        ))]);
+        assert_eq!(
+            code(capture.call("capture.screenshot", &Value::Null)),
+            "disconnected"
+        );
+        let again = capture.call("capture.screenshot", &Value::Null);
+        assert!(matches!(&again, Err(CaptureError::Unavailable(m)) if m == "the bus is gone"));
+        assert_eq!(*connects.borrow(), 1);
+    }
+
+    #[test]
+    fn takes_an_area_at_the_smallest_integer_as_invalid() {
+        let log = Log::default();
+        let params = json!({"area": {"x": i32::MIN, "y": 0, "width": 5, "height": 5}});
+        assert_eq!(
+            code(capture(&log).call("capture.screenshot", &params)),
+            "invalid"
         );
     }
 }

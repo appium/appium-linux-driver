@@ -3,9 +3,8 @@
 
 use zbus::blocking::{Connection, Proxy as BusProxy};
 
-use super::{Backend, CaptureError, Target};
-use crate::window::mutter::{connect_to_extension, INTERFACE, OBJECT_PATH};
-use crate::window::Rect;
+use super::{Backend, CaptureError, Target, BUS_TIMEOUT};
+use crate::compositor::{connect_to_extension, Rect, EXTENSION_INTERFACE, EXTENSION_PATH};
 
 const ERROR_NO_SUCH_WINDOW: &str = "io.appium.LinuxDriver.Error.NoSuchWindow";
 
@@ -17,7 +16,7 @@ struct Mutter {
 
 /// Connects to the extension of a running gnome-shell
 pub fn connect() -> Result<Box<dyn Backend>, String> {
-    let (bus, owner) = connect_to_extension()?;
+    let (bus, owner) = connect_to_extension(BUS_TIMEOUT)?;
     Ok(Box::new(Mutter { bus, owner }))
 }
 
@@ -27,8 +26,15 @@ impl Backend for Mutter {
     }
 
     fn screenshot(&mut self, target: &Target) -> Result<Vec<u8>, CaptureError> {
-        let proxy = BusProxy::new(&self.bus, self.owner.as_str(), OBJECT_PATH, INTERFACE)
-            .map_err(|e| CaptureError::Failed(format!("the GNOME Shell extension failed: {e}")))?;
+        let proxy = BusProxy::new(
+            &self.bus,
+            self.owner.as_str(),
+            EXTENSION_PATH,
+            EXTENSION_INTERFACE,
+        )
+        .map_err(|e| {
+            CaptureError::Disconnected(format!("cannot reach the GNOME Shell extension: {e}"))
+        })?;
         let called = match target {
             // A width of 0 means the whole screen
             Target::Screen => proxy.call("Screenshot", &(0, 0, 0, 0)),
@@ -50,7 +56,10 @@ impl Backend for Mutter {
             zbus::Error::MethodError(name, message, _) if name.as_str() == ERROR_NO_SUCH_WINDOW => {
                 CaptureError::NotFound(message.unwrap_or_else(|| "the window is gone".into()))
             }
-            e => CaptureError::Failed(format!("the GNOME Shell extension failed: {e}")),
+            e @ zbus::Error::MethodError(..) => {
+                CaptureError::Failed(format!("the GNOME Shell extension failed: {e}"))
+            }
+            e => CaptureError::Disconnected(format!("lost the GNOME Shell extension: {e}")),
         })
     }
 }

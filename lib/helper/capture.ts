@@ -5,12 +5,12 @@ import {ERROR_INTERNAL} from './protocol.js';
 import {convertToDriverError} from './request.js';
 import type {HelperRequester} from './request.js';
 
-/** An area of the screen in logical pixels */
-export interface ScreenArea {
-  x: number;
-  y: number;
-  width: number;
-  height: number;
+/** What a screenshot shows: the screen if both are left out */
+export interface ScreenshotTarget {
+  /** A part of the screen, in logical pixels */
+  area?: {x: number; y: number; width: number; height: number};
+  /** A window, by its id from the compositor */
+  window?: string;
 }
 
 /** Screenshots through the native helper. The helper's errors are reported as W3C driver errors */
@@ -26,9 +26,9 @@ export class HelperCapture {
    * @throws {errors.NoSuchWindowError} If the window is gone
    * @throws {errors.UnableToCaptureScreen} If the compositor failed, e.g. the area is outside the screen
    */
-  async screenshot(target: {area?: ScreenArea; window?: string} = {}): Promise<string> {
+  async screenshot(target: ScreenshotTarget = {}): Promise<string> {
     try {
-      const result = await this.helper.request<{png?: unknown}>('capture.screenshot', target);
+      const result = await this.helper.request<{png?: unknown}>('capture.screenshot', {...target});
       if (typeof result?.png !== 'string' || !result.png) {
         throw new errors.UnableToCaptureScreen('The native helper returned no image');
       }

@@ -11,6 +11,8 @@ export const WINDOW_PROTOCOL = 3;
 export const POINTER_PROTOCOL = 4;
 /** The first protocol with `input.scroll` */
 export const SCROLL_PROTOCOL = 5;
+/** The first protocol with `capture.screenshot` */
+export const CAPTURE_PROTOCOL = 6;
 
 /** A request from the driver to the helper */
 export interface HelperRequest {
@@ -48,6 +50,3 @@ export interface HelperInfo {
   version: string;
   protocol: number;
 }
-
-/** The first protocol with `capture.screenshot` */
-export const CAPTURE_PROTOCOL = 6;

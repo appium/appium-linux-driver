@@ -5,57 +5,20 @@
 #[cfg(target_os = "linux")]
 mod kwin;
 #[cfg(target_os = "linux")]
-pub(crate) mod mutter;
+mod mutter;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::time::{Duration, Instant};
 
-/// How long a failed connection is not tried again
-const RETRY_AFTER: Duration = Duration::from_secs(5);
+use crate::compositor::{Lazy, RETRY_AFTER};
 
 /// How long one call to a service on the session bus may take. A request of a backend makes several calls, and has to
 /// end well within the 30 s that the driver allows.
 #[cfg(target_os = "linux")]
 const BUS_TIMEOUT: Duration = Duration::from_secs(3);
 
-/// Connects to the session bus and looks for the owner of a service
-///
-/// @returns The connection and the unique name of the owner, or `None` if nobody owns the name
-#[cfg(target_os = "linux")]
-pub(crate) fn connect_to_service(
-    name: &str,
-) -> Result<Option<(zbus::blocking::Connection, String)>, String> {
-    use zbus::blocking::connection::Builder;
-    use zbus::blocking::{Connection, Proxy};
-
-    let bus: Connection = Builder::session()
-        .and_then(|builder| builder.method_timeout(BUS_TIMEOUT).build())
-        .map_err(|e| format!("cannot connect to the session bus: {e}"))?;
-    let ask = |e: zbus::Error| format!("cannot ask the session bus: {e}");
-    let dbus = Proxy::new(
-        &bus,
-        "org.freedesktop.DBus",
-        "/org/freedesktop/DBus",
-        "org.freedesktop.DBus",
-    )
-    .map_err(ask)?;
-    let running: bool = dbus.call("NameHasOwner", &(name,)).map_err(ask)?;
-    if !running {
-        return Ok(None);
-    }
-    let owner: String = dbus.call("GetNameOwner", &(name,)).map_err(ask)?;
-    Ok(Some((bus, owner)))
-}
-
-/// A position and size in logical pixels of the compositor space
-#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Rect {
-    pub x: i32,
-    pub y: i32,
-    pub width: i32,
-    pub height: i32,
-}
+pub use crate::compositor::Rect;
 
 /// A top-level window as the compositor sees it
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -181,10 +144,7 @@ type Connector = Box<dyn Fn() -> Result<Box<dyn Backend>, String>>;
 
 /// Owns the backend, which is connected on first use and again after a call failed
 pub struct Windows {
-    backend: Option<Box<dyn Backend>>,
-    connect: Connector,
-    failure: Option<(Instant, String)>,
-    retry_after: Duration,
+    backend: Lazy<dyn Backend>,
 }
 
 #[derive(Deserialize)]
@@ -200,10 +160,7 @@ impl Windows {
 
     fn with_connector(connect: Connector, retry_after: Duration) -> Self {
         Self {
-            backend: None,
-            connect,
-            failure: None,
-            retry_after,
+            backend: Lazy::new(connect, retry_after),
         }
     }
 
@@ -234,35 +191,13 @@ impl Windows {
         &mut self,
         op: impl FnOnce(&mut dyn Backend) -> Result<T, WindowError>,
     ) -> Result<T, WindowError> {
-        let backend = self.backend()?;
-        let result = op(backend.as_mut());
+        let backend = self.backend.get().map_err(WindowError::Unavailable)?;
+        let result = op(backend);
         // A channel that is broken stays so for a while, and is not worth a script (and a scan) per request
         if let Err(WindowError::Failed(message) | WindowError::Unavailable(message)) = &result {
-            self.failure = Some((Instant::now(), message.clone()));
-            self.backend = None;
+            self.backend.lose(message.clone());
         }
         result
-    }
-
-    fn backend(&mut self) -> Result<&mut Box<dyn Backend>, WindowError> {
-        if self.backend.is_none() {
-            if let Some((at, message)) = &self.failure {
-                if at.elapsed() < self.retry_after {
-                    return Err(WindowError::Unavailable(message.clone()));
-                }
-            }
-            match (self.connect)() {
-                Ok(backend) => {
-                    self.failure = None;
-                    self.backend = Some(backend);
-                }
-                Err(message) => {
-                    self.failure = Some((Instant::now(), message.clone()));
-                    return Err(WindowError::Unavailable(message));
-                }
-            }
-        }
-        Ok(self.backend.as_mut().expect("connected above"))
     }
 }
 

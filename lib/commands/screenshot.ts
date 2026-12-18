@@ -7,7 +7,7 @@ declare module '../driver.js' {
   interface LinuxDriver {
     getScreenshot(): Promise<string>;
     getElementScreenshot(elementId: string): Promise<string>;
-    linuxWindowScreenshot(): Promise<string>;
+    linuxTakeWindowScreenshot(): Promise<string>;
   }
 }
 
@@ -28,7 +28,7 @@ export async function getScreenshot(this: LinuxDriver): Promise<string> {
  * @param elementId - The element to take
  * @returns The picture as base64 of a PNG
  * @throws {errors.StaleElementReferenceError} If the element no longer exists
- * @throws {errors.UnableToCaptureScreen} If the element has no size, or is not inside the screen
+ * @throws {errors.UnableToCaptureScreen} If the element has no size, or (on GNOME) is not entirely inside the screen
  * @throws {errors.UnsupportedOperationError} If the session has no way to take screenshots or to place the window
  */
 export async function getElementScreenshot(this: LinuxDriver, elementId: string): Promise<string> {
@@ -59,7 +59,7 @@ export async function getElementScreenshot(this: LinuxDriver, elementId: string)
  *   compositor from the others of the application
  * @throws {errors.UnableToCaptureScreen} If the compositor failed, e.g. the window is minimized
  */
-export async function linuxWindowScreenshot(this: LinuxDriver): Promise<string> {
+export async function linuxTakeWindowScreenshot(this: LinuxDriver): Promise<string> {
   const {id} = await this.getCompositorWindow();
   return await this.helper.screenshot({window: id});
 }

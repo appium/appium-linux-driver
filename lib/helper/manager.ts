@@ -2,7 +2,7 @@ import type {AppiumLogger} from '@appium/types';
 import {errors} from 'appium/driver.js';
 
 import {HelperCapture} from './capture.js';
-import type {ScreenArea} from './capture.js';
+import type {ScreenshotTarget} from './capture.js';
 import {HelperClient, resolveHelperPath} from './client.js';
 import {HelperInput} from './input.js';
 import {CAPTURE_PROTOCOL, INPUT_PROTOCOL, POINTER_PROTOCOL, SCROLL_PROTOCOL, WINDOW_PROTOCOL} from './protocol.js';
@@ -133,7 +133,7 @@ export class HelperManager {
    * @throws {errors.NoSuchWindowError} If the window of a window screenshot is gone
    * @throws {errors.UnableToCaptureScreen} If the compositor failed to take it
    */
-  async screenshot(target: {area?: ScreenArea; window?: string} = {}): Promise<string> {
+  async screenshot(target: ScreenshotTarget = {}): Promise<string> {
     return await new HelperCapture(await this.acquire(CAPTURE_PROTOCOL)).screenshot(target);
   }
 
