@@ -77,7 +77,7 @@ appium driver run linux configure-kde-session        # `-- --restore` removes th
 
 It writes `~/.local/share/applications/appium-linux-helper.desktop`, whose `Exec` is the resolved path of the helper
 (`APPIUM_LINUX_HELPER`, the build in `native/target/release` or the prebuilt one; `--helper <path>` names another).
-KWin reads it on the next request, so the session need not restart. Run the script again when the helper moves, such
+KWin reads it on the next request, so the session need not restart. `appium driver doctor linux` checks that it is in place and names the script if not. Run the script again when the helper moves, such
 as after an upgrade of the driver. Every program that runs that executable gets the same trust, so use it on a session
 that runs nothing untrusted. Unlike the GNOME script, it changes no setting of the desktop: the screen corners of a
 default Plasma do nothing, and animations did not get in the way of the tests.

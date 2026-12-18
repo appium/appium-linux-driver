@@ -1,6 +1,6 @@
 import {execFile} from 'node:child_process';
 import {constants} from 'node:fs';
-import {access, readFile, stat} from 'node:fs/promises';
+import {access, readFile, realpath, stat} from 'node:fs/promises';
 import {promisify} from 'node:util';
 
 const exec = promisify(execFile);
@@ -21,6 +21,8 @@ export interface Probe {
   isWritableDirectory(path: string): Promise<boolean>;
   /** @returns Whether the path exists */
   exists(path: string): Promise<boolean>;
+  /** @returns The path with the links resolved, or null if it does not exist */
+  realpath(path: string): Promise<string | null>;
 }
 
 /** The probe of the host that Appium runs on */
@@ -52,6 +54,9 @@ export const systemProbe: Probe = {
       () => true,
       () => false,
     );
+  },
+  async realpath(path) {
+    return await realpath(path).catch(() => null);
   },
 };
 

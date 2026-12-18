@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import {describe, it} from 'node:test';
 
+import {parseDesktopEntry, parseExecProgram} from '../../lib/doctor/desktop-file.js';
 import type {Probe} from '../../lib/doctor/probe.js';
 import * as sessionChecks from '../../lib/doctor/session-checks.js';
 import {
@@ -8,6 +9,7 @@ import {
   OptionalEnvironmentCheck,
   OptionalGnomeExtensionCheck,
   OptionalGnomeSessionCheck,
+  OptionalKdeAuthorizationCheck,
   OptionalSessionChannelsCheck,
 } from '../../lib/doctor/session-checks.js';
 import {
@@ -37,6 +39,7 @@ function createProbe({env = {}, commands = {}, files = {}, directories = []}: Ho
     readText: async (path) => files[path] ?? null,
     isWritableDirectory: async (path) => directories.includes(path),
     exists: async (path) => directories.includes(path) || path in files,
+    realpath: async (path) => (directories.includes(path) || path in files ? path : null),
   };
 }
 
@@ -50,6 +53,7 @@ describe('doctor session checks', () => {
       'OptionalEnvironmentCheck',
       'OptionalGnomeExtensionCheck',
       'OptionalGnomeSessionCheck',
+      'OptionalKdeAuthorizationCheck',
       'OptionalSessionChannelsCheck',
     ]);
   });
@@ -366,6 +370,94 @@ describe('doctor session checks', () => {
     it('has nothing to add when both are off', async () => {
       const result = await runCheck({[corners]: 'false', [animations]: 'false'});
       assert.equal(result.message, 'Hot corners: off; animations: off');
+    });
+  });
+  describe('desktop files', () => {
+    it('reads the keys of the entry group and the program of Exec', () => {
+      const entry = parseDesktopEntry('[Other]\nExec=no\n[Desktop Entry]\n# Exec=comment\nExec=/a b/c\nName = N\n');
+      assert.deepEqual(entry, {Exec: '/a b/c', Name: 'N'});
+      assert.deepEqual(parseDesktopEntry(null), {});
+      assert.equal(parseExecProgram('/usr/bin/x --flag'), '/usr/bin/x');
+      assert.equal(parseExecProgram('"/my dir/x" --flag'), '/my dir/x');
+      assert.equal(parseExecProgram('"/a\\"b\\\\c%%"'), '/a"b\\c%');
+      assert.equal(parseExecProgram(undefined), null);
+    });
+  });
+
+  describe('OptionalKdeAuthorizationCheck', () => {
+    const HELPER = '/opt/appium-linux-helper';
+    const FILE = '/home/tester/.local/share/applications/appium-linux-helper.desktop';
+    const GRANTS = [
+      'X-KDE-DBUS-Restricted-Interfaces=org.kde.KWin.ScreenShot2',
+      'X-KDE-Wayland-Interfaces=org_kde_kwin_fake_input',
+    ];
+    const entry = (...lines: string[]) => `[Desktop Entry]\nType=Application\n${lines.join('\n')}\n`;
+    const runCheck = (host: Host, helper: string | null = HELPER) =>
+      new OptionalKdeAuthorizationCheck(
+        createProbe({
+          ...host,
+          env: {XDG_CURRENT_DESKTOP: 'KDE', HOME: '/home/tester', ...host.env},
+          commands: {'kwin_wayland --version': 'kwin 6.6.6', ...host.commands},
+          files: {[HELPER]: '', ...host.files},
+        }),
+        () => helper,
+      ).diagnose();
+
+    it('skips a session that is not KDE, and finds a headless KWin by its process', async () => {
+      assert.match((await runCheck({env: {XDG_CURRENT_DESKTOP: 'GNOME'}})).message, /not KDE/);
+      const headless = await runCheck({
+        env: {XDG_CURRENT_DESKTOP: ''},
+        commands: {'pgrep -u 1000 -x kwin_wayland': '4242'},
+      });
+      assert.match(headless.message, /no desktop file/);
+    });
+
+    it('needs nothing in a session for tests, and nothing from KWin 6.8 on', async () => {
+      const permissive = {KWIN_WAYLAND_NO_PERMISSION_CHECKS: '1', KWIN_SCREENSHOT_NO_PERMISSION_CHECKS: '1'};
+      assert.match((await runCheck({env: permissive})).message, /without permission checks/);
+      const recent = await runCheck({commands: {'kwin_wayland --version': 'kwin 6.8.0'}});
+      assert.equal(recent.ok, true);
+      assert.match(recent.message, /needs no desktop file/);
+    });
+
+    it('is skipped without a helper', async () => {
+      const result = await runCheck({}, null);
+      assert.equal(result.ok, true);
+      assert.match(result.message, /no native helper/);
+    });
+
+    it('fails when the desktop file is missing, and the fix names the driver script', async () => {
+      const result = await runCheck({});
+      assert.equal(result.ok, false);
+      assert.match(result.message, new RegExp(`no desktop file '${FILE}'`));
+      const check = new OptionalKdeAuthorizationCheck(createProbe({}));
+      assert.equal(check.hasAutofix(), false);
+      assert.match(await check.fix(), /appium driver run linux configure-kde-session/);
+    });
+
+    it('fails when the file runs another program, or lacks a grant', async () => {
+      const other = await runCheck({files: {[FILE]: entry('Exec=/usr/bin/other', ...GRANTS)}});
+      assert.equal(other.ok, false);
+      assert.match(other.message, /runs \/usr\/bin\/other, not the helper at '\/opt\/appium-linux-helper'/);
+      const lacking = await runCheck({files: {[FILE]: entry(`Exec=${HELPER}`, GRANTS[0])}});
+      assert.equal(lacking.ok, false);
+      assert.match(lacking.message, /X-KDE-Wayland-Interfaces does not list org_kde_kwin_fake_input/);
+      assert.doesNotMatch(lacking.message, /X-KDE-DBUS-Restricted-Interfaces/);
+    });
+
+    it('passes for the file that the script writes, with or without quotes around the path', async () => {
+      for (const exec of [`Exec=${HELPER}`, `Exec="${HELPER}"`, `Exec=${HELPER} --flag`]) {
+        const result = await runCheck({files: {[FILE]: entry(exec, ...GRANTS)}});
+        assert.equal(result.ok, true, `${exec}: ${result.message}`);
+      }
+    });
+
+    it('takes the file from XDG_DATA_HOME', async () => {
+      const result = await runCheck({
+        env: {XDG_DATA_HOME: '/data'},
+        files: {'/data/applications/appium-linux-helper.desktop': entry(`Exec=${HELPER}`, ...GRANTS)},
+      });
+      assert.equal(result.ok, true);
     });
   });
 });

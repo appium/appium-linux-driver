@@ -6,6 +6,7 @@ import {console as cliConsole, doctor} from 'appium/support.js';
 
 import {HelperClient, HelperRequestError, resolveHelperPath} from '../helper/index.js';
 import {getModuleRoot} from '../utils/index.js';
+import {parseDesktopEntry, parseExecProgram} from './desktop-file.js';
 import {systemProbe} from './probe.js';
 import type {Probe} from './probe.js';
 import {OptionalSessionCheck} from './session-check.js';
@@ -21,11 +22,20 @@ const KWIN_ANY_CHARACTER = [6, 5, 90];
 /** The first KWin whose `fake_input` takes a keysym (version 6), though it only types those of the layout */
 const KWIN_LAYOUT_CHARACTERS = [6, 5, 0];
 const INSTALL_EXTENSION = 'appium driver run linux install-gnome-extension';
+const CONFIGURE_KDE = 'appium driver run linux configure-kde-session';
+const HELPER_DESKTOP_FILE = 'appium-linux-helper.desktop';
+/** The first KWin that gives screenshots to every client and restricts input only for sandboxed ones */
+const KWIN_UNRESTRICTED = [6, 8, 0];
+/** What the desktop file of the helper has to ask for, as `configure-kde-session` writes it */
+const KDE_GRANTS = {
+  'X-KDE-DBUS-Restricted-Interfaces': 'org.kde.KWin.ScreenShot2',
+  'X-KDE-Wayland-Interfaces': 'org_kde_kwin_fake_input',
+};
 /** Above the longest that the helper itself waits for the compositor (20 s), so that its own error comes first */
 const CHANNEL_TIMEOUT_MS = 25_000;
 
 // Appium runs the checks in the order of the export names of this module, which is why they are named as they are:
-// the compositor, the environment, GNOME, and last the channels, which show the result of all of them.
+// the compositor, the environment, GNOME, KDE, and last the channels, which show the result of all of them.
 
 /** Reads the version of the compositor of the session, and tells what the driver can do with it */
 export class OptionalCompositorCheck extends OptionalSessionCheck {
@@ -235,6 +245,74 @@ export class OptionalGnomeSessionCheck extends OptionalSessionCheck {
 }
 /** Instance registered in the driver's doctor checks */
 export const optionalGnomeSessionCheck = new OptionalGnomeSessionCheck();
+
+/** Checks that KWin trusts the helper with screenshots and input, which it does up to 6.7 only through a desktop file */
+export class OptionalKdeAuthorizationCheck extends OptionalSessionCheck {
+  constructor(
+    probe: Probe = systemProbe,
+    private readonly findHelper: () => string | null = resolveHelperPath,
+  ) {
+    super(probe);
+  }
+
+  /** Runs the check; it only reads, and says what to run when the file is missing */
+  async diagnose(): Promise<DoctorCheckResult> {
+    if (!(await this.isKde())) {
+      return doctor.okOptional('Skipped: the session is not KDE');
+    }
+    const {env} = this.probe;
+    if (env.KWIN_WAYLAND_NO_PERMISSION_CHECKS === '1' && env.KWIN_SCREENSHOT_NO_PERMISSION_CHECKS === '1') {
+      return doctor.okOptional('KWin of this session runs without permission checks, as a session for tests does');
+    }
+    const version = parseKWinVersion(await this.probe.run('kwin_wayland', ['--version']));
+    if (version && isSameOrNewer(version, KWIN_UNRESTRICTED)) {
+      return doctor.okOptional('KWin 6.8 or newer needs no desktop file for the helper');
+    }
+    const helper = this.findHelper();
+    const resolved = helper ? await this.probe.realpath(helper) : null;
+    if (!resolved) {
+      return doctor.okOptional('Skipped: there is no native helper to authorize (see the native helper check)');
+    }
+    const home = env.HOME || os.homedir();
+    const file = path.join(
+      env.XDG_DATA_HOME || path.join(home, '.local', 'share'),
+      'applications',
+      HELPER_DESKTOP_FILE,
+    );
+    const text = await this.probe.readText(file);
+    if (text === null) {
+      return doctor.nokOptional(
+        `KWin gives the helper no screenshots and no input: there is no desktop file '${file}'`,
+      );
+    }
+    const entry = parseDesktopEntry(text);
+    const program = parseExecProgram(entry.Exec);
+    const problems: string[] = [];
+    if (!program || (await this.probe.realpath(program)) !== resolved) {
+      problems.push(`it runs ${program ?? 'no program'}, not the helper at '${resolved}'`);
+    }
+    for (const [key, value] of Object.entries(KDE_GRANTS)) {
+      if (!entry[key]?.split(/[;,]/).includes(value)) {
+        problems.push(`${key} does not list ${value}`);
+      }
+    }
+    return problems.length > 0
+      ? doctor.nokOptional(
+          `KWin gives the helper no screenshots or input, since in '${file}' ${problems.join(' and ')}`,
+        )
+      : doctor.okOptional(`The desktop file '${file}' lets KWin give the helper screenshots and input`);
+  }
+
+  /** @returns What the user should do; the desktop file belongs to the user, so the doctor leaves it to them */
+  async fix(): Promise<string> {
+    return (
+      `Run ${cliConsole.styleText('bold', CONFIGURE_KDE)} in the session; it writes the desktop file for the helper ` +
+      `(${cliConsole.styleText('bold', '-- --restore')} removes it again). Every program that runs the helper gets the trust`
+    );
+  }
+}
+/** Instance registered in the driver's doctor checks */
+export const optionalKdeAuthorizationCheck = new OptionalKdeAuthorizationCheck();
 
 /** What a helper request answers; the part that the channel check reads */
 export interface ChannelHelper {

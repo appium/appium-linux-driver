@@ -21,6 +21,7 @@ check is active, see below.
 | Session environment | `XDG_RUNTIME_DIR` is a directory that you may write to, and the session bus can be found |
 | GNOME extension | On GNOME: the [extension](../guides/windows.md#gnome-shell-extension) is installed, the same as the one of the driver, listed for this shell version and enabled |
 | GNOME session | On GNOME: whether hot corners and animations are on, which a [session that nobody sits at](../guides/headless-sessions.md) wants off |
+| KDE authorization | On KDE with KWin up to 6.7: the desktop file that lets KWin give the helper screenshots and input exists and names this helper. If not, it says to run `appium driver run linux configure-kde-session`; the doctor does not write the file itself, since it belongs to your desktop |
 | Session channels | Starts the helper and asks the compositor for input, the windows, a one-pixel screenshot and the clipboard, and shows the backend of each or why it is not available. This opens the input channel, takes a real screenshot and asks the owner of the clipboard for its data; the text is not shown. On KDE the window listing loads and unloads a KWin script. Each request may take up to 25 s |
 
 ## "DBUS_SESSION_BUS_ADDRESS is not set"
