@@ -19,7 +19,7 @@ The compositor gives clients no way to read the screen, so the native helper ask
 
 - **GNOME (Mutter)** through the [extension of the driver](windows.md#gnome-shell-extension), which takes the picture
   inside GNOME Shell. The screenshot service of GNOME Shell itself refuses every client but a few of its own. An
-  extension that was installed before screenshots were added does not have the method: run `appium driver run linux configure-gnome-session`
+  extension that was installed before screenshots were added does not have the method: run `appium driver run linux configure-gnome-session -- --keep-settings`
   again and log in again, or the command fails with `unsupported operation` and says so.
 - **KDE (KWin)** through its screenshot service, the `org.kde.KWin.ScreenShot2` interface that every KWin 6 has. The
   development version of KWin (the line after 6.8, not released yet) also has `org.kde.KWin.ScreenShot3`, which hands the

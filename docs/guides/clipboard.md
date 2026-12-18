@@ -28,6 +28,6 @@ focus, unless the compositor lets it do so:
   to 6.3), which KWin offers to every program (from KWin 6.8 on not to sandboxed ones). No setup is needed.
 - **GNOME (Mutter)** has no such protocol, so the clipboard goes through the [extension of the driver](windows.md#gnome-shell-extension),
   which reads and sets it inside GNOME Shell. An extension that was installed before the clipboard was added does not
-  have the methods: run `appium driver run linux configure-gnome-session` again and log in again, or the command fails with `unsupported operation` and says so.
+  have the methods: run `appium driver run linux configure-gnome-session -- --keep-settings` again and log in again, or the command fails with `unsupported operation` and says so.
 
 The clipboard needs the [native helper](../getting-started/index.md) in a version that has it (protocol 7).

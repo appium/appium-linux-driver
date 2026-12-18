@@ -33,7 +33,7 @@ things in a session that nobody sits at:
 - **Hot corners and animations switched off**, because a pointer that starts at the top left corner opens the overview,
   which swallows the first click, and windows that still animate are hit at the wrong place. The same driver script,
   `appium driver run linux configure-gnome-session`, sets both (`-- --restore` removes the extension and gives them
-  their defaults back). They are settings of the user, so run it in the session that is meant for automation.
+  their defaults back; `-- --keep-extension` changes only the settings). They are settings of the user, so run it in the session that is meant for automation.
 - `APPIUM_LINUX_FOCUS_NEW_WINDOWS=1` in the environment of the shell, which makes the extension focus every new
   window, since the shell leaves windows unfocused that nobody opened.
 

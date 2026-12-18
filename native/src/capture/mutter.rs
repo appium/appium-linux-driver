@@ -60,7 +60,7 @@ impl Backend for Mutter {
             (Fault::Refused, zbus::Error::MethodError(name, message, _)) => match name.as_str() {
                 n if n.ends_with("UnknownMethod") => CaptureError::Unavailable(
                     "the GNOME Shell extension of the driver is too old for screenshots; run \
-                         `appium driver run linux configure-gnome-session` again and log in again"
+                         `appium driver run linux configure-gnome-session -- --keep-settings` again and log in again"
                         .into(),
                 ),
                 ERROR_NO_SUCH_WINDOW => CaptureError::NotFound(

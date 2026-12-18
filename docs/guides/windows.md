@@ -70,12 +70,13 @@ and gives the settings their defaults back. The script takes these options after
 
 | Option | Effect |
 |--|--|
-| `--restore` | Undoes it: removes the extension and resets hot corners and animations |
-| `--keep-settings` | Leaves hot corners and animations alone, for a desktop that you also use by hand; the extension is still enabled |
+| `--restore` | Undoes it: removes the extension and resets hot corners and animations (each part with the option of its own: `--keep-settings`, `--keep-extension`) |
+| `--keep-settings` | Leaves hot corners and animations alone, for a desktop that you also use by hand; the extension is still installed and enabled |
+| `--keep-extension` | Leaves the extension alone and changes only hot corners and animations; with `--restore` it gives them back and keeps the extension |
 | `--files-only` | Only copies or removes the files of the extension, and changes no setting, neither the enabled extensions nor hot corners and animations; enable it yourself, for example with `gnome-extensions enable windows@linux-driver.appium.io` |
 | `--dir <path>` | Uses this extensions directory instead of the one of the user; a relative path counts from the directory of your shell |
 
-The extension also serves while the screen is locked. If GNOME Shell has user extensions disabled (`disable-user-extensions`), the script warns, since the shell will not load it then.
+The two parts are independent: if one fails, for example because the schema of the settings is missing in a minimal container, the other still runs, and the script exits with an error. The extension also serves while the screen is locked. If GNOME Shell has user extensions disabled (`disable-user-extensions`), the script warns, since the shell will not load it then.
 
 While it is enabled, any program on the session bus of the user can read and move the windows of the user, take
 screenshots of the screen and read and set the clipboard, which is what the extension is for; do not enable it in a session that runs untrusted programs. Without the extension the

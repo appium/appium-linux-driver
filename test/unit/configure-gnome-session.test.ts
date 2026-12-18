@@ -134,17 +134,70 @@ describe('configure-gnome-session script', {skip: process.platform === 'win32'},
     assert.deepEqual(await getEnabledExtensions(), [OTHER]);
   });
 
-  it('fails when the settings of GNOME are not there, and goes on without gsettings', async () => {
-    await writeFile(path.join(dir, 'no-schema'), '');
-    const failed = await run();
-    assert.equal(failed.code, 1);
-    assert.match(failed.stderr, /configure-gnome-session: gsettings .* failed: No such schema/);
-    assert.ok(!failed.stdout.includes('Log out'), 'it asks for a log out although the extension will not load');
+  it('runs the other part when one fails, and exits with an error', async () => {
+    await writeFile(path.join(dir, 'no-interface-schema'), '');
+    const noSettings = await run();
+    assert.equal(noSettings.code, 1);
+    assert.match(
+      noSettings.stderr,
+      /configure-gnome-session: gsettings .* failed: No such schema 'org.gnome.desktop.interface'/,
+    );
+    assert.deepEqual(await getEnabledExtensions(), [OTHER, uuid]);
+    assert.ok(await hasFile(path.join(extensions, uuid, 'metadata.json')));
+    assert.match(noSettings.stdout, /Log out and in again/);
+
+    await rm(path.join(dir, 'no-interface-schema'));
+    await rm(path.join(extensions), {recursive: true, force: true});
+    await writeFile(path.join(dir, 'no-shell-schema'), '');
+    const noShell = await run();
+    assert.equal(noShell.code, 1);
+    assert.match(noShell.stderr, /gsettings .* failed: No such schema 'org.gnome.shell'/);
+    assert.ok(await hasFile(path.join(extensions, uuid, 'metadata.json')), 'the files are copied before it is enabled');
+    assert.ok(!noShell.stdout.includes('Log out'), 'it asks for a log out although the extension will not load');
+    assert.ok((await readCalls()).includes(SET_ANIMATIONS), 'the settings are changed although the extension failed');
+  });
+
+  it('restores the extension although the settings fail, and the settings although the extension fails', async () => {
+    await run();
+    await writeFile(path.join(dir, 'no-interface-schema'), '');
+    const restored = await run('--restore');
+    assert.equal(restored.code, 1);
+    assert.ok(!(await hasFile(path.join(extensions, uuid))));
+    assert.deepEqual(await getEnabledExtensions(), [OTHER]);
+    await rm(path.join(dir, 'no-interface-schema'));
+    await run();
+    await writeFile(path.join(dir, 'no-shell-schema'), '');
+    assert.equal((await run('--restore')).code, 1);
+    assert.ok((await readCalls()).includes('reset org.gnome.desktop.interface enable-hot-corners'));
+  });
+
+  it('changes only the settings with --keep-extension, and gives them back without the extension', async () => {
+    await run('--keep-extension');
+    assert.ok(!(await hasFile(path.join(extensions, uuid))));
+    assert.deepEqual(await getEnabledExtensions(), [OTHER]);
+    assert.ok((await readCalls()).includes(SET_HOT_CORNERS));
+    await run();
+    const restored = await run('--restore', '--keep-extension');
+    assert.equal(restored.code, 0);
+    assert.ok(await hasFile(path.join(extensions, uuid)), 'the extension is gone');
+    assert.deepEqual(await getEnabledExtensions(), [OTHER, uuid]);
+    assert.ok((await readCalls()).includes('reset org.gnome.desktop.interface enable-animations'));
+  });
+
+  it('removes only the extension with --restore --keep-settings', async () => {
+    await run();
+    await rm(path.join(dir, 'calls'));
+    await run('--restore', '--keep-settings');
+    assert.ok(!(await readCalls()).some((c) => c.startsWith('reset')));
+    assert.ok(!(await hasFile(path.join(extensions, uuid))));
+  });
+
+  it('goes on without gsettings, and says so on stderr, where a build log keeps it', async () => {
     await rm(path.join(bin, 'gsettings'));
     const missing = await run();
     assert.equal(missing.code, 0);
-    assert.match(missing.stdout, /gsettings is not available, so hot corners and animations are left as they are/);
-    assert.match(missing.stdout, /gsettings is not available, so the extension is not enabled/);
+    assert.match(missing.stderr, /gsettings is not available, so hot corners and animations are left as they are/);
+    assert.match(missing.stderr, /gsettings is not available, so the extension is not enabled/);
   });
 
   it('warns when the user extensions are disabled in the shell', async () => {
@@ -187,11 +240,14 @@ describe('configure-gnome-session script', {skip: process.platform === 'win32'},
 /**
  * Answers `get` with the file named like the key (the default if there is none: on for the hot corners and the
  * animations, off for the rest), writes the value of `set` to it, removes it on `reset`, and records every call; it
- * fails like a host without the schema when the file `no-schema` exists. Only builtins and /bin/rm: the PATH is just the stubs.
+ * fails like a host without the schema when the file `no-schema` (any schema), `no-interface-schema` or
+ * `no-shell-schema` exists. Only builtins and /bin/rm: the PATH is just the stubs.
  */
 const GSETTINGS = `
 echo "$@" >> "$DIR/calls"
-if [ -e "$DIR/no-schema" ]; then echo "No such schema 'org.gnome.shell'" >&2; exit 1; fi
+if [ -e "$DIR/no-schema" ]; then echo "No such schema '$2'" >&2; exit 1; fi
+if [ "$2" = org.gnome.desktop.interface ] && [ -e "$DIR/no-interface-schema" ]; then echo "No such schema '$2'" >&2; exit 1; fi
+if [ "$2" = org.gnome.shell ] && [ -e "$DIR/no-shell-schema" ]; then echo "No such schema '$2'" >&2; exit 1; fi
 case "$1" in
   get)
     if [ -e "$DIR/$3" ]; then read -r line < "$DIR/$3"; echo "$line"

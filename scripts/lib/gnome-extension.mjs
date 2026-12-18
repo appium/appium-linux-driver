@@ -86,7 +86,9 @@ async function setEnabled(enable) {
     current = await gsettings('get', 'org.gnome.shell', 'enabled-extensions');
   } catch (e) {
     if (e instanceof GsettingsMissingError) {
-      log('gsettings is not available, so the extension is not enabled. Enable it with `gnome-extensions enable`.');
+      process.stderr.write(
+        'gsettings is not available, so the extension is not enabled. Enable it with `gnome-extensions enable`.\n',
+      );
       return;
     }
     throw e;
