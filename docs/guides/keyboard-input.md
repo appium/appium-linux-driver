@@ -29,7 +29,8 @@ and a call has one such source, since there is one mouse. `pointerDown` and `poi
 middle, right, back, forward; a higher number is `unsupported operation`); a press of a button that is down and a
 release of one that is up do nothing. `pointerMove` takes numbers `x` and `y` (fractions are passed on), an optional
 `duration` in milliseconds and an `origin`. A move over time goes in steps of about 16 ms, positioned by the elapsed
-time, so a slow compositor gets fewer steps and the move still ends on time:
+time, so a slow compositor gets fewer steps and the move still ends on time. The steps are whole pixels and a step that
+stays where the pointer is is not sent; the last one is the exact target:
 
 | `origin` | The move counts from |
 |--|--|
@@ -51,9 +52,11 @@ down, at most 1,000,000 each), an optional `duration` in milliseconds and an `or
 element; `pointer` is `invalid argument` for a wheel. The pointer goes to the position first, in the way of a pointer
 move, because the compositor turns the wheel under the pointer, and it stays there. The deltas are sent as smooth
 (pixel) scrolling. A scroll over a duration goes in the steps of a pointer move, and the sum of the steps is the
-delta. How far the content moves for a delta is up to the toolkit and its settings: GTK 4 scrolls by what it is sent,
+delta; a step below 1/256 px, which KWin would round away, is carried to the next, and a delta over 100,000 px
+on an axis is sent in several requests. How far the content moves for a delta is up to the toolkit and its settings: GTK 4 scrolls by what it is sent,
 others may scale it. A call has one wheel source, and the wheel needs the window origin like the pointer
-([Mouse](#mouse)).
+([Mouse](#mouse)). The pointer and the wheel are one mouse, so a move or scroll over time cannot share a tick with
+another action that moves the pointer (`unsupported operation`); a scroll over time can run next to a button press or a pause.
 
 `linux: scroll` ([Execute methods](../reference/execute-methods.md#linux-scroll)) does the same with one call.
 

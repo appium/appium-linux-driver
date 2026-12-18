@@ -1,7 +1,7 @@
 import {errors} from 'appium/driver.js';
-import {util} from 'appium/support.js';
 
 import {MAX_BUTTON, readDuration} from './limits.js';
+import {readElementOrigin} from './origin.js';
 import type {PointerAction, PointerOrigin} from './types.js';
 
 /**
@@ -68,21 +68,15 @@ export function validatePointerAction(type: string, action: Record<string, unkno
   }
 }
 
-/**
- * @param origin - The `origin` of a pointer move or a wheel scroll as the client sent it
- * @param allowPointer - Whether the origin may be the pointer, which a wheel scroll does not count from
- * @returns The origin, `viewport` if there is none
- * @throws {errors.InvalidArgumentError} If it is not viewport, pointer (if allowed) or an element
- */
-export function readOrigin(origin: unknown, allowPointer = true): PointerOrigin {
-  if (origin === undefined || origin === 'viewport' || (allowPointer && origin === 'pointer')) {
+function readOrigin(origin: unknown): PointerOrigin {
+  if (origin === undefined || origin === 'viewport' || origin === 'pointer') {
     return origin ?? 'viewport';
   }
-  const element = typeof origin === 'object' && origin !== null ? util.unwrapElement(origin as never) : null;
-  if (typeof element !== 'string' || !element) {
+  const element = readElementOrigin(origin);
+  if (!element) {
     throw new errors.InvalidArgumentError(
-      `The origin '${JSON.stringify(origin)}' is not ${allowPointer ? 'viewport, pointer' : 'viewport'} or an element`,
+      `The origin '${JSON.stringify(origin)}' is not viewport, pointer or an element`,
     );
   }
-  return {element};
+  return element;
 }

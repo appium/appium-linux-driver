@@ -64,6 +64,53 @@ describe('W3C wheel actions', () => {
     );
   });
 
+  it('splits a scroll into requests that the helper takes, which add up to the delta', async () => {
+    const helper = createHelper();
+    const driver = createDriver(helper);
+    await driver.performActions(buildWheelActions({type: 'scroll', x: 0, y: 0, deltaX: -250_000, deltaY: 900_000}));
+    const scrolls = getInputRequests(helper)
+      .filter((r) => r.startsWith('input.scroll'))
+      .map((r) => r.split(' ').slice(1).map(Number));
+    assert.equal(scrolls.length, 9);
+    assert.ok(scrolls.every(([dx, dy]) => Math.abs(dx) <= 100_000 && Math.abs(dy) <= 100_000));
+    const sum = scrolls.reduce(([x, y], [dx, dy]) => [x + dx, y + dy], [0, 0]);
+    assert.ok(Math.abs(sum[0] + 250_000) < 1e-6 && Math.abs(sum[1] - 900_000) < 1e-6, `scrolled ${sum}`);
+  });
+
+  it('splits the steps of a scroll over time too', async () => {
+    const helper = createHelper();
+    const driver = createDriver(helper);
+    await driver.performActions(
+      buildWheelActions({type: 'scroll', x: 0, y: 0, deltaX: 0, deltaY: 1_000_000, duration: 100}),
+    );
+    const scrolls = getInputRequests(helper)
+      .filter((r) => r.startsWith('input.scroll'))
+      .map((r) => Number(r.split(' ')[2]));
+    assert.ok(
+      scrolls.every((dy) => dy <= 100_000),
+      `a request had ${Math.max(...scrolls)}`,
+    );
+    assert.ok(Math.abs(scrolls.reduce((a, b) => a + b, 0) - 1_000_000) < 1e-3);
+  });
+
+  it('carries a step that is too small for the compositor to the next one', async () => {
+    const helper = createHelper();
+    const driver = createDriver(helper);
+    // 0.02 px over 120 ms is 8 steps of 0.0025 px, below the 1/256 px that KWin keeps: they go in pairs, and add up
+    await driver.performActions(
+      buildWheelActions({type: 'scroll', x: 0, y: 0, deltaX: 0, deltaY: 0.02, duration: 120}),
+    );
+    const scrolls = getInputRequests(helper)
+      .filter((r) => r.startsWith('input.scroll'))
+      .map((r) => Number(r.split(' ')[2]));
+    assert.ok(scrolls.length >= 1 && scrolls.length <= 5, `${scrolls.length} requests, not fewer than the 8 steps`);
+    assert.ok(Math.abs(scrolls.reduce((a, b) => a + b, 0) - 0.02) < 1e-9);
+    assert.ok(
+      scrolls.slice(0, -1).every((dy) => dy >= 1 / 256),
+      'a step below 1/256 px was sent',
+    );
+  });
+
   it('does not scroll when there is nothing to scroll by', async () => {
     const helper = createHelper();
     const driver = createDriver(helper);
@@ -116,6 +163,44 @@ describe('W3C wheel actions', () => {
       );
     }
     assert.deepEqual(helper.requests, []);
+  });
+
+  it('refuses a move or scroll over time next to another that moves the pointer in the same tick', async () => {
+    const helper = createHelper();
+    const driver = createDriver(helper);
+    const timedScroll = {type: 'scroll', x: 0, y: 0, deltaX: 0, deltaY: 50, duration: 100};
+    const timedMove = {type: 'pointerMove', x: 5, y: 5, duration: 100};
+    for (const [wheel, pointer] of [
+      [timedScroll, {type: 'pointerMove', x: 5, y: 5}],
+      [{...timedScroll, duration: 0}, timedMove],
+      [timedScroll, timedMove],
+    ]) {
+      await assert.rejects(
+        async () => await driver.performActions([...buildWheelActions(wheel), ...buildMouseActions(pointer)]),
+        (e: Error) => e instanceof errors.UnsupportedOperationError && /same tick/.test(e.message),
+      );
+    }
+    assert.deepEqual(helper.requests, []);
+  });
+
+  it('runs a scroll over time next to a pointer press, and moves that take no time one after the other', async () => {
+    const helper = createHelper();
+    const driver = createDriver(helper);
+    const scroll = {type: 'scroll', x: 0, y: 0, deltaX: 0, deltaY: 50};
+    await driver.performActions([
+      ...buildWheelActions({...scroll, duration: 50}, {type: 'pause'}),
+      ...buildMouseActions({type: 'pointerDown', button: 0}, {type: 'pointerMove', x: 9, y: 9}),
+    ]);
+    await driver.performActions([
+      ...buildWheelActions(scroll),
+      ...buildMouseActions({type: 'pointerMove', x: 3, y: 3}),
+    ]);
+    assert.deepEqual(
+      getInputRequests(helper)
+        .filter((r) => r.startsWith('input.pointerMove'))
+        .slice(-2),
+      ['input.pointerMove 100 50', 'input.pointerMove 103 53'],
+    );
   });
 
   it('accepts one wheel, and one pointer next to it', async () => {

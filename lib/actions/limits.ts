@@ -10,6 +10,10 @@ export const MAX_ACTIONS = 10_000;
 export const MAX_SOURCES = 32;
 /** The most pixels that one scroll action moves on an axis */
 export const MAX_SCROLL_PX = 1_000_000;
+/** The most pixels that one request to the helper scrolls on an axis, as the helper allows; a scroll is split into requests */
+export const MAX_SCROLL_REQUEST_PX = 100_000;
+/** The smallest scroll step that the compositors keep: KWin takes 1/256 of a pixel, so less would be rounded away */
+export const MIN_SCROLL_STEP_PX = 1 / 256;
 /** The mouse buttons of W3C: left, middle, right, back, forward */
 export const MAX_BUTTON = 4;
 

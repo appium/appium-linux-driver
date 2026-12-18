@@ -76,11 +76,9 @@ describe('W3C wheel actions', {timeout: TEST_TIMEOUT}, () => {
     await scroll({type: 'scroll', x: 180, y: 200, deltaX: 0, deltaY: -200});
     await readSettledOffset();
     await scroll({type: 'scroll', x: 180, y: 200, deltaX: 0, deltaY: 200, duration: 400});
-    // The app shows whole pixels, so the steps of a long scroll can round the sum by one
-    assert.ok(
-      Math.abs((await readSettledOffset()).y - atOnce) <= 2,
-      `ended at ${(await readOffset()).y}, not ${atOnce}`,
-    );
+    // GTK rounds each smooth step, so many small steps can end a few pixels short of one big step
+    const ended = (await readSettledOffset()).y;
+    assert.ok(Math.abs(ended - atOnce) <= atOnce * 0.02, `ended at ${ended}, not near ${atOnce}`);
   });
 
   it('scrolls at an element', async () => {

@@ -1,6 +1,7 @@
 import {setTimeout as delay} from 'node:timers/promises';
 
 import type {HelperManager} from '../helper/index.js';
+import {MAX_SCROLL_REQUEST_PX, MIN_SCROLL_STEP_PX} from './limits.js';
 import type {PointerAction, PointerMoveAction, WheelAction} from './types.js';
 
 /** A position on the screen, in logical pixels */
@@ -112,27 +113,41 @@ export class MouseRun {
     }
   }
 
+  /** Moves in whole pixels, ending exactly on the target, and leaves out a step that stays where the pointer is */
   private async glideTo(target: Point, durationMs: number): Promise<void> {
     const from = this.host.pointerAt ?? (await this.getWindowOrigin());
     await this.runOverTime(durationMs, async (done) => {
-      await this.moveTo({x: from.x + (target.x - from.x) * done, y: from.y + (target.y - from.y) * done});
+      const next =
+        done >= 1
+          ? target
+          : {x: Math.round(from.x + (target.x - from.x) * done), y: Math.round(from.y + (target.y - from.y) * done)};
+      const at = this.host.pointerAt;
+      if (!at || at.x !== next.x || at.y !== next.y) {
+        await this.moveTo(next);
+      }
     });
   }
 
+  /** Scrolls in steps, and carries what is too little for the compositor to the next one; the last step sends it all */
   private async scrollOver({deltaX, deltaY, duration}: WheelAction): Promise<void> {
     let sentX = 0;
     let sentY = 0;
     await this.runOverTime(duration, async (done) => {
       const [x, y] = [deltaX * done, deltaY * done];
       const [stepX, stepY] = [x - sentX, y - sentY];
+      if (done < 1 && Math.abs(stepX) < MIN_SCROLL_STEP_PX && Math.abs(stepY) < MIN_SCROLL_STEP_PX) {
+        return;
+      }
       [sentX, sentY] = [x, y];
       await this.scrollBy(stepX, stepY);
     });
   }
 
+  /** Scrolls in requests that the helper takes: none is longer than `MAX_SCROLL_REQUEST_PX` on an axis */
   private async scrollBy(deltaX: number, deltaY: number): Promise<void> {
-    if (deltaX !== 0 || deltaY !== 0) {
-      await this.host.helper.scroll(deltaX, deltaY);
+    const requests = Math.ceil(Math.max(Math.abs(deltaX), Math.abs(deltaY)) / MAX_SCROLL_REQUEST_PX);
+    for (let request = 0; request < requests; request++) {
+      await this.host.helper.scroll(deltaX / requests, deltaY / requests);
     }
   }
 

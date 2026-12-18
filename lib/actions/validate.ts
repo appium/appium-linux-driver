@@ -57,6 +57,7 @@ export function validateSequences(actions: ActionSequence[]): Sequence[] {
   if (totalMs > MAX_TOTAL_PAUSE_MS) {
     throw new errors.InvalidArgumentError(`The pauses add up to ${totalMs} ms, more than ${MAX_TOTAL_PAUSE_MS} ms`);
   }
+  checkMouseOverlap(sequences);
   return sequences;
 }
 
@@ -66,6 +67,25 @@ export function getDuration(action: Sequence['actions'][number] | undefined): nu
     return action.duration ?? 0;
   }
   return action?.type === 'pointerMove' || action?.type === 'scroll' ? action.duration : 0;
+}
+
+/**
+ * The pointer and the wheel are one mouse: a move or scroll over time in the same tick as another action that moves
+ * the pointer would drag it to and fro, and the wheel would turn under whichever window it is over at the time.
+ */
+function checkMouseOverlap(sequences: Sequence[]): void {
+  const ticks = Math.max(0, ...sequences.map((s) => s.actions.length));
+  for (let tick = 0; tick < ticks; tick++) {
+    const moving = sequences
+      .filter((s) => s.type === 'pointer' || s.type === 'wheel')
+      .map((s) => s.actions[tick])
+      .filter((a) => a?.type === 'pointerMove' || a?.type === 'scroll');
+    if (moving.length > 1 && moving.some((a) => getDuration(a) > 0)) {
+      throw new errors.UnsupportedOperationError(
+        'A pointer move or scroll over time cannot run in the same tick as another that moves the pointer',
+      );
+    }
+  }
 }
 
 function validateSequence(sequence: ActionSequence): Sequence {

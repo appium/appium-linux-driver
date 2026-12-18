@@ -1,8 +1,8 @@
 import {errors} from 'appium/driver.js';
 
 import {MAX_SCROLL_PX, readDuration} from './limits.js';
+import {readElementOrigin} from './origin.js';
 import type {WheelAction} from './types.js';
-import {readOrigin} from './validate-pointer.js';
 
 /**
  * @param type - The type of the action
@@ -30,7 +30,7 @@ export function validateWheelAction(type: string, action: Record<string, unknown
     deltaX,
     deltaY,
     duration: readDuration(action.duration, 'scroll') ?? 0,
-    origin: readOrigin(action.origin, false) as WheelAction['origin'],
+    origin: readOrigin(action.origin),
   };
 }
 
@@ -40,4 +40,15 @@ function readNumber(action: Record<string, unknown>, name: string): number {
     throw new errors.InvalidArgumentError(`A scroll needs a number ${name}, got '${JSON.stringify(value)}'`);
   }
   return value;
+}
+
+function readOrigin(origin: unknown): WheelAction['origin'] {
+  if (origin === undefined || origin === 'viewport') {
+    return origin ?? 'viewport';
+  }
+  const element = readElementOrigin(origin);
+  if (!element) {
+    throw new errors.InvalidArgumentError(`The origin '${JSON.stringify(origin)}' is not viewport or an element`);
+  }
+  return element;
 }

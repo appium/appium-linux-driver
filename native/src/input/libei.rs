@@ -238,7 +238,8 @@ impl Libei {
             EiEvent::SeatAdded(seat) => seat.seat.bind_capabilities(
                 DeviceCapability::Keyboard
                     | DeviceCapability::PointerAbsolute
-                    | DeviceCapability::Button,
+                    | DeviceCapability::Button
+                    | DeviceCapability::Scroll,
             ),
             EiEvent::DeviceAdded(added) => self.devices.push(Tracked {
                 device: added.device,
@@ -482,6 +483,15 @@ impl Backend for Libei {
     }
 
     fn scroll(&mut self, dx: f64, dy: f64) -> Result<(), BackendError> {
+        // A device without the interface would take the frame and scroll nothing, which must not look like success
+        if !self
+            .find(DeviceCapability::Scroll)
+            .is_some_and(|device| device.interface::<ei::Scroll>().is_some())
+        {
+            return Err(BackendError::Failed(
+                "the input device of the compositor cannot scroll".into(),
+            ));
+        }
         self.emulate(DeviceCapability::Scroll, Held::Same, |device| {
             if let Some(scroll) = device.interface::<ei::Scroll>() {
                 scroll.scroll(dx as f32, dy as f32);

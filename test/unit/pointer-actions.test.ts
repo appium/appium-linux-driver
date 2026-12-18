@@ -69,6 +69,27 @@ describe('W3C pointer actions', () => {
     );
   });
 
+  it('sends no request for a move over time that stays where the pointer is', async () => {
+    const helper = createHelper();
+    const driver = createDriver(helper);
+    await driver.performActions(buildMouseActions({type: 'pointerMove', x: 20, y: 20}));
+    await driver.performActions(buildMouseActions({type: 'pointerMove', x: 0, y: 0, origin: 'pointer', duration: 120}));
+    assert.deepEqual(getInputRequests(helper), ['input.pointerMove 120 70']);
+  });
+
+  it('moves in whole pixels and ends on the exact target', async () => {
+    const helper = createHelper();
+    const driver = createDriver(helper);
+    await driver.performActions(buildMouseActions({type: 'pointerMove', x: 0, y: 0}));
+    await driver.performActions(buildMouseActions({type: 'pointerMove', x: 10.5, y: 3.25, duration: 120}));
+    const moves = getInputRequests(helper)
+      .slice(1)
+      .map((r) => r.split(' ').slice(1).map(Number));
+    assert.deepEqual(moves.at(-1), [110.5, 53.25]);
+    assert.ok(moves.slice(0, -1).every(([x, y]) => Number.isInteger(x) && Number.isInteger(y)));
+    assert.equal(new Set(moves.map((m) => m.join())).size, moves.length, 'a position was sent twice');
+  });
+
   it('runs a move that takes time together with the pauses and keys of the same tick', async () => {
     const helper = createHelper();
     const driver = createDriver(helper);

@@ -26,7 +26,7 @@ model {
       metadata { paths 'lib/locators/**' }
     }
     actions = component 'actions' {
-      description 'W3C actions: checking of the action sequences and the run of a pointer source, independent of the driver (it gets the session through a host interface)'
+      description 'W3C actions: checking of the action sequences and the run of the mouse (the pointer and wheel sources), independent of the driver (it gets the session through a host interface)'
       metadata { paths 'lib/actions/**' }
     }
     helper = component 'helper' {

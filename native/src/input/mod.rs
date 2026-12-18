@@ -269,7 +269,7 @@ struct ScrollParams {
     dy: f64,
 }
 
-/// The most that one `input.scroll` request scrolls on an axis, in pixels; a longer scroll is sent in parts
+/// The most that one `input.scroll` request scrolls on an axis, in pixels; the driver sends a longer scroll in parts
 const MAX_SCROLL: f64 = 100_000.0;
 
 #[derive(Deserialize)]

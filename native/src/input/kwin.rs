@@ -341,9 +341,12 @@ impl Backend for Kwin {
     }
 
     fn scroll(&mut self, dx: f64, dy: f64) -> Result<(), BackendError> {
-        // Like a press, a scroll goes to the window under the pointer, which has to have seen the pointer arrive
-        if let Some(wait) = self.last_motion.and_then(|at| settle_wait(at.elapsed())) {
-            sleep(wait);
+        // Like a press, a scroll goes to the window under the pointer, which has to have seen the pointer arrive;
+        // only the first step after a move waits, the steps that follow find the pointer at rest
+        if let Some(at) = self.last_motion.take() {
+            if let Some(wait) = settle_wait(at.elapsed()) {
+                sleep(wait);
+            }
         }
         self.send(|fake_input| {
             if dy != 0.0 {
