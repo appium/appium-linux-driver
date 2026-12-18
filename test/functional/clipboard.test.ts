@@ -17,10 +17,8 @@ const decodeBase64 = (text: string) => Buffer.from(text, 'base64').toString('utf
 // The headless session runs GNOME Shell with the extension of the driver, which reads and sets the clipboard
 describe('clipboard on GNOME Shell', {timeout: TEST_TIMEOUT}, () => {
   let driver: Browser;
-  const set = async (text: string, contentType?: string) =>
-    await driver.executeScript('linux: setClipboard', [
-      {content: encodeBase64(text), ...(contentType && {contentType})},
-    ]);
+  const set = async (text: string) =>
+    await driver.executeScript('linux: setClipboard', [{content: encodeBase64(text)}]);
   const get = async () => decodeBase64((await driver.executeScript('linux: getClipboard', [{}])) as string);
 
   beforeEach(async () => {
@@ -48,10 +46,5 @@ describe('clipboard on GNOME Shell', {timeout: TEST_TIMEOUT}, () => {
     const text = 'x'.repeat(500 * 1024);
     await set(text);
     assert.equal(await get(), text);
-  });
-
-  it('refuses a content type that it does not support', async () => {
-    await assert.rejects(async () => await set('x', 'image'), /not supported/);
-    await assert.rejects(async () => await set('x', 'video'), /not known/);
   });
 });

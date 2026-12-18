@@ -2,8 +2,8 @@
 title: Clipboard
 ---
 
-`linux: setClipboard` and `linux: getClipboard` set and read the text of the clipboard of the session, with the same
-parameters as the `macos:` methods of the Mac2 driver (see [execute methods](../reference/execute-methods.md#linux-setclipboard)).
+`linux: setClipboard` and `linux: getClipboard` set and read the text of the clipboard of the session, like the
+`macos:` methods of the Mac2 driver (see [execute methods](../reference/execute-methods.md#linux-setclipboard)).
 The content is base64 of UTF-8 text. Only the regular clipboard is used, not the primary selection of the mouse.
 
 ```python
@@ -18,8 +18,6 @@ text = base64.b64decode(driver.execute_script('linux: getClipboard', {})).decode
   `unknown error`; one that holds no text (an image, for example) reads as an empty string.
 - Only these text types count as text, on both compositors: `text/plain;charset=utf-8`, `UTF8_STRING`, `text/plain`
   and `STRING`. A clipboard that offers HTML or a file list (`text/uri-list`) but none of them reads as empty.
-- `image` and `url` are content types of other drivers that are not supported yet; they fail with
-  `unsupported operation`, and any other type with `invalid argument`.
 - Reading asks the program that owns the clipboard, which hands it over only when it runs and answers. A program that is
   stuck makes the command fail with `unknown error` after 8 seconds.
 

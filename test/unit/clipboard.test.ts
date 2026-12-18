@@ -27,7 +27,7 @@ describe('clipboard', () => {
   it('reads an empty clipboard as an empty string and sets an empty text', async () => {
     const helper = createHelper();
     const driver = createDriver(helper);
-    assert.equal(await driver.linuxGetClipboard('plaintext'), '');
+    assert.equal(await driver.linuxGetClipboard(), '');
     await driver.linuxSetClipboard('');
     assert.equal(helper.clipboard, '');
   });
@@ -55,16 +55,6 @@ describe('clipboard', () => {
     }
     await driver.linuxSetClipboard(encodeBase64('x'.repeat(1 << 20)));
     assert.equal(helper.requests.length, 1);
-  });
-
-  it('tells a content type that is not known from one that is not supported yet', async () => {
-    const driver = createDriver(createHelper());
-    await assert.rejects(async () => await driver.linuxGetClipboard('video'), errors.InvalidArgumentError);
-    await assert.rejects(async () => await driver.linuxGetClipboard('image'), errors.UnsupportedOperationError);
-    await assert.rejects(
-      async () => await driver.linuxSetClipboard(encodeBase64('x'), 'url'),
-      errors.UnsupportedOperationError,
-    );
   });
 
   it('reports a session without a clipboard channel as unsupported', async () => {

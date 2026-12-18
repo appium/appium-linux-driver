@@ -12,11 +12,11 @@ export const executeMethodMap = {
   },
   'linux: getClipboard': {
     command: 'linuxGetClipboard',
-    params: {optional: ['contentType']},
+    params: {},
   },
   'linux: setClipboard': {
     command: 'linuxSetClipboard',
-    params: {required: ['content'], optional: ['contentType']},
+    params: {required: ['content']},
   },
   'linux: listApplications': {
     command: 'linuxListApplications',

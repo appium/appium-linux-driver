@@ -30,15 +30,11 @@ Sets the text of the clipboard. Needs the native helper. See [Clipboard](../guid
 | Parameter | Meaning |
 |--|--|
 | `content` | The text as base64 of UTF-8, at most 1 MiB once decoded. Required |
-| `contentType` | `plaintext`, the default. `image` and `url` are not supported yet |
 
 ## linux: getClipboard
 
-Returns the text of the clipboard as base64 of UTF-8, an empty string if it holds no text. Needs the native helper.
-
-| Parameter | Meaning |
-|--|--|
-| `contentType` | `plaintext`, the default |
+Returns the text of the clipboard as base64 of UTF-8, an empty string if it holds no text. Takes no parameters. Needs
+the native helper.
 
 ## linux: listApplications
 
