@@ -134,7 +134,8 @@ pub fn connect() -> Result<Box<dyn Backend>, String> {
     // pointer_motion_absolute needs version 3, keyboard_key version 4 and keyboard_keysym version 6
     let fake_input: OrgKdeKwinFakeInput = globals.bind(&qh, 4..=6, ()).map_err(|_| {
         "org_kde_kwin_fake_input is not offered: the compositor is not KWin, or KWin does not permit this client \
-         (set KWIN_WAYLAND_NO_PERMISSION_CHECKS=1 for it, or list the interface in the client's desktop file)"
+         (set KWIN_WAYLAND_NO_PERMISSION_CHECKS=1 for it, or list the interface in the client's desktop file: \
+         `appium driver run linux configure-kde-session` writes it)"
             .to_string()
     })?;
     fake_input.authenticate(CLIENT_NAME.into(), "UI test automation".into());

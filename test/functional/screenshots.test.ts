@@ -1,18 +1,17 @@
 import assert from 'node:assert/strict';
-import {afterEach, beforeEach, describe, it} from 'node:test';
+import {afterEach, before, beforeEach, describe, it} from 'node:test';
 import {inflateSync} from 'node:zlib';
 
 import {remote} from 'webdriverio';
 import type {Browser} from 'webdriverio';
 
-import {HOST, PORT, TEST_APP, TEST_TIMEOUT} from '../utils.js';
+import {HOST, PORT, TEST_APP, TEST_TIMEOUT, readScreenSize} from '../utils.js';
 
 const CAPS = {
   platformName: 'linux',
   'appium:automationName': 'Linux',
   'appium:appPath': TEST_APP,
 };
-const [SCREEN_WIDTH, SCREEN_HEIGHT] = (process.env.VIRTUAL_MONITOR ?? '1280x800').split('x').map(Number);
 
 /** Reads the size from the header of a PNG, and how many different byte values its pixels hold */
 function readPng(base64: string): {width: number; height: number; values: number} {
@@ -36,6 +35,11 @@ function readPng(base64: string): {width: number; height: number; values: number
 // The headless session runs GNOME Shell with the extension of the driver, which takes the pictures inside the shell
 describe('screenshots on GNOME Shell', {timeout: TEST_TIMEOUT}, () => {
   let driver: Browser;
+  let screen: {width: number; height: number};
+
+  before(async () => {
+    screen = await readScreenSize();
+  });
 
   beforeEach(async () => {
     driver = await remote({hostname: HOST, port: PORT, capabilities: CAPS, logLevel: 'error'});
@@ -47,7 +51,7 @@ describe('screenshots on GNOME Shell', {timeout: TEST_TIMEOUT}, () => {
 
   it('takes the whole screen, with the application on it', async () => {
     const png = readPng(await driver.takeScreenshot());
-    assert.deepEqual([png.width, png.height], [SCREEN_WIDTH, SCREEN_HEIGHT]);
+    assert.deepEqual([png.width, png.height], [screen.width, screen.height]);
     assert.ok(png.values > 16, `the picture has ${png.values} different values: is it blank?`);
   });
 
@@ -77,8 +81,8 @@ describe('screenshots on GNOME Shell', {timeout: TEST_TIMEOUT}, () => {
   });
 
   it('takes the part of a window that is on the screen', async () => {
-    const rect = await driver.setWindowRect(SCREEN_WIDTH - 200, 100, 500, 400);
+    const rect = await driver.setWindowRect(screen.width - 200, 100, 500, 400);
     const png = readPng((await driver.executeScript('linux: windowScreenshot', [])) as string);
-    assert.deepEqual([png.width, png.height], [SCREEN_WIDTH - rect.x, rect.height]);
+    assert.deepEqual([png.width, png.height], [screen.width - rect.x, rect.height]);
   });
 });

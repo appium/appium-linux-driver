@@ -63,10 +63,24 @@ Install `kwin-common` as well, which holds KWin's plugins. KWin needs the `SYS_N
 
 Input goes through KWin's `org_kde_kwin_fake_input` protocol. KWin 6.0 to 6.7 offers that protocol only to a
 trusted client, so the helper reports that the interface is not offered otherwise. A session that is started for tests
-sets `KWIN_WAYLAND_NO_PERMISSION_CHECKS=1`, as the script does (and `KWIN_SCREENSHOT_NO_PERMISSION_CHECKS=1` for screenshots, which KWin 6.0 to 6.7 restricts the same way). A desktop session of a user is not set up that way, and
-a client is trusted there only through a desktop file that lists `org_kde_kwin_fake_input` in
-`X-KDE-Wayland-Interfaces`. Later KWin versions drop the variable and restrict only sandboxed clients. Attaching to a
-session of a user without that desktop file needs the RemoteDesktop portal, which is not implemented yet.
+sets `KWIN_WAYLAND_NO_PERMISSION_CHECKS=1`, as the script does (and `KWIN_SCREENSHOT_NO_PERMISSION_CHECKS=1` for screenshots, which KWin 6.0 to 6.7 restricts the same way). Later KWin versions drop the variable and restrict only sandboxed clients.
+
+### A KDE desktop session
+
+A desktop session of a user is not set up that way. KWin trusts a program there only through its desktop file, which
+has to list `org_kde_kwin_fake_input` in `X-KDE-Wayland-Interfaces` (input) and `org.kde.KWin.ScreenShot2` in
+`X-KDE-DBUS-Restricted-Interfaces` (screenshots). The driver script writes that file for the helper:
+
+```bash
+appium driver run linux configure-kde-session        # `-- --restore` removes the file again
+```
+
+It writes `~/.local/share/applications/appium-linux-helper.desktop`, whose `Exec` is the resolved path of the helper
+(`APPIUM_LINUX_HELPER`, the build in `native/target/release` or the prebuilt one; `--helper <path>` names another).
+KWin reads it on the next request, so the session need not restart. Run the script again when the helper moves, such
+as after an upgrade of the driver. Every program that runs that executable gets the same trust, so use it on a session
+that runs nothing untrusted. Unlike the GNOME script, it changes no setting of the desktop: the screen corners of a
+default Plasma do nothing, and animations did not get in the way of the tests.
 
 The first window of a headless KWin session is centered on the screen, as in Mutter. Qt clients miss a click
 that follows a pointer move within about 100 ms, so the helper waits before a press.

@@ -230,7 +230,8 @@ fn explain(e: &zbus::Error, target: &Target) -> CaptureError {
         CaptureError::Unavailable(
             "KWin does not let the helper take screenshots: up to KWin 6.7 a desktop file has to list \
              org.kde.KWin.ScreenShot2 in X-KDE-DBUS-Restricted-Interfaces, or KWIN_SCREENSHOT_NO_PERMISSION_CHECKS=1 \
-             has to be set in the environment of KWin"
+             has to be set in the environment of KWin (`appium driver run linux configure-kde-session` writes the \
+             desktop file)"
                 .into(),
         )
     } else if name.ends_with(".Error.Cancelled") {

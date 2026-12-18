@@ -27,6 +27,13 @@ check is active, see below.
 
 Appium was started outside the desktop session. Start it from the session, or under `dbus-run-session`.
 
+## KDE: "KWin does not let the helper take screenshots" or "org_kde_kwin_fake_input is not offered"
+
+Up to KWin 6.7, KWin gives screenshots and input only to a program whose desktop file asks for them. Run
+`appium driver run linux configure-kde-session` in the session; it writes that file for the helper, and KWin reads it
+on the next request. Run it again after the helper moved, for instance with an upgrade of the driver. See
+[Headless Sessions](../guides/headless-sessions.md#a-kde-desktop-session).
+
 ## "did not appear on the AT-SPI bus"
 
 The app crashed, is slow, or does not expose accessibility. Use `linux: listApplications` to see what is

@@ -40,6 +40,20 @@ docker/run-in-docker.sh 'npm install && dbus-run-session -- scripts/ci/headless-
 That command builds everything from a clean copy of the sources each time. To work on the driver or the helper, use the
 development container below.
 
+To test against a real session, with the compositor drawing on a GPU, use a Linux VM that has a KDE or a GNOME desktop
+logged in (a VM of VirtualBox with 3D acceleration worked). Install Node.js, Rust, the GTK demos, KCalc and GNOME
+Calculator, copy the sources over, and run the tests from an SSH shell with the environment of the session
+(`XDG_RUNTIME_DIR`, `WAYLAND_DISPLAY`, `DBUS_SESSION_BUS_ADDRESS`, `XDG_CURRENT_DESKTOP`, `APPIUM_LINUX_HELPER`):
+
+```bash
+appium driver run linux configure-kde-session   # KDE: once, for the helper you test with
+npm run kde-test                                # KDE
+appium driver run linux install-gnome-extension && appium driver run linux configure-gnome-session   # GNOME: then log in again
+scripts/ci/run-e2e.sh                           # GNOME
+```
+
+The tests read the size of the screen from the session, so a VM window of any size works.
+
 ## Developing on macOS
 
 The driver talks to the accessibility bus and the native helper to the compositor, so both need Linux. The TypeScript

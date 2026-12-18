@@ -27,8 +27,10 @@ The compositor gives clients no way to read the screen, so the native helper ask
   context up to and including 6.8: without it KWin cancels the screenshot, and the driver reports `unsupported operation`
   with that reason. Only the development version can also render without one, and there KWin does not report a failed copy of the image (the memfd stays empty), which comes out as a black picture. Up to KWin 6.7 KWin also lets only a
   program with a desktop file that lists `org.kde.KWin.ScreenShot2` in `X-KDE-DBUS-Restricted-Interfaces` use the
-  service, unless `KWIN_SCREENSHOT_NO_PERMISSION_CHECKS=1` is set in its environment (a session that is started for
-  tests can); 6.8 has no such restriction. This path is covered by unit tests only: the test containers have no OpenGL.
+  service (`appium driver run linux configure-kde-session` writes that file for the helper), unless
+  `KWIN_SCREENSHOT_NO_PERMISSION_CHECKS=1` is set in its environment (a session that is started for tests can); 6.8 has
+  no such restriction. The headless test containers have no OpenGL, so the tests skip there. In a KDE session of a
+  VirtualBox VM (KWin 6.6.6) they pass, both on `llvmpipe` and on VirtualBox's accelerated `SVGA3D`.
 
 ## Window screenshots
 
