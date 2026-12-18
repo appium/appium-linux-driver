@@ -15,6 +15,8 @@ export class FakeHelper {
   delayMs = 0;
   /** The windows that `window.list` returns and `window.update` changes, as the compositor would */
   windows: CompositorWindow[] = [];
+  /** The parameters of the `capture.screenshot` requests */
+  readonly screenshots: Record<string, unknown>[] = [];
   /** With a size, `input.pointerMove` refuses positions outside it, as the compositor would */
   screen: {width: number; height: number} | null = null;
 
@@ -30,6 +32,10 @@ export class FakeHelper {
     }
     if (this.failure) {
       throw this.failure;
+    }
+    if (method === 'capture.screenshot') {
+      this.screenshots.push(params);
+      return {backend: 'fake', png: 'iVBORw=='} as T;
     }
     if (method === 'window.list') {
       return {windows: this.windows.filter((w) => w.pid === params.pid)} as T;

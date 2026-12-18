@@ -4,7 +4,7 @@ Native sidecar of the driver. It owns everything that needs file descriptors, wh
 
 - **input**: libei (via the EIS socket from Mutter's `RemoteDesktop.ConnectToEIS` or the portal) and KWin's `org_kde_kwin_fake_input` Wayland protocol;
 - **window**: the geometry and state of the windows, through a script that KWin runs, and for Mutter through the GNOME Shell extension in `shell-extension/` (Mutter has no interface of its own for it);
-- **capture**: PipeWire streams (Mutter ScreenCast, portals).
+- **capture**: screenshots, through the GNOME Shell extension and KWin's ScreenShot2; PipeWire streams (screen recording) are planned.
 
 The driver starts it on demand and talks to it with newline-delimited JSON-RPC over stdio, see `lib/helper/protocol.ts`.
 ## Methods
@@ -21,6 +21,7 @@ The driver starts it on demand and talks to it with newline-delimited JSON-RPC o
 |`input.type`|`text`|Types the text: characters of the US layout by key codes (a Shift that `input.key` holds is left alone), the others by keysym as `unicode` of `input.info` allows. Nothing is typed if a character cannot be typed, or a key is held while a character beyond the layout would drop it; at most 10,000 characters|
 |`window.list`|`pid` (optional)|`{backend, windows}`: the windows of the process, transient ones (menus, tooltips) too, each with `id`, `pid`, `title`, `frame` (with decorations), `client` (the content area), `popup`, `minimized`, `fullscreen`, `maximized`. Needs KWin 6 or the GNOME Shell extension of the driver, else error -32001|
 |`window.update`|`id`, and any of `x`, `y`, `width`, `height`, `maximized`, `minimized`, `fullscreen`|Changes the window, waits until the application has followed or stopped changing (a size it refuses is not applied), and answers `{window}` as it is then. Error -32002 if the window is gone|
+|`capture.screenshot`|`area` (optional: `x`, `y`, `width`, `height`)|`{backend, png}`: the screen, or the area of it in logical pixels, as base64 of a PNG. Needs the GNOME Shell extension of the driver, or KWin with a desktop file that lists `org.kde.KWin.ScreenShot2` and a compositor that renders to an image, else error -32001. Error -32603 if the compositor fails, e.g. an area outside the screen. Needs protocol 6|
 
 Input goes through the first backend that the session offers:
 
@@ -41,7 +42,7 @@ Without either, the helper answers with the error code `-32001` that names what 
 5 seconds; a lost connection is opened again on the next call. A key or button that is held keeps its libei device
 emulating until it is released, so that holding and dragging work across requests. A request line is limited to
 1 MiB. Other platforms than Linux build the helper without the input backends. The RemoteDesktop portal (for a user's
-Plasma or GNOME session) and `capture.*` (PipeWire) are planned.
+Plasma or GNOME session) and screen recording (PipeWire) are planned.
 
 ## Prebuilt binaries
 

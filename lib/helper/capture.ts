@@ -1,0 +1,41 @@
+import {errors} from 'appium/driver.js';
+
+import {HelperRequestError} from './client.js';
+import {ERROR_INTERNAL} from './protocol.js';
+import {convertToDriverError} from './request.js';
+import type {HelperRequester} from './request.js';
+
+/** An area of the screen in logical pixels */
+export interface ScreenArea {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+/** Screenshots through the native helper. The helper's errors are reported as W3C driver errors */
+export class HelperCapture {
+  constructor(private readonly helper: HelperRequester) {}
+
+  /**
+   * @param area - The part of the screen to take; the whole screen if left out
+   * @returns The picture as base64 of a PNG
+   * @throws {errors.UnsupportedOperationError} If the session has no way to take screenshots
+   * @throws {errors.InvalidArgumentError} If the area has no size
+   * @throws {errors.UnableToCaptureScreen} If the compositor failed, e.g. the area is outside the screen
+   */
+  async screenshot(area?: ScreenArea): Promise<string> {
+    try {
+      const result = await this.helper.request<{png?: unknown}>('capture.screenshot', area ? {area} : {});
+      if (typeof result?.png !== 'string' || !result.png) {
+        throw new errors.UnableToCaptureScreen('The native helper returned no image');
+      }
+      return result.png;
+    } catch (e) {
+      if (e instanceof HelperRequestError && e.code === ERROR_INTERNAL) {
+        throw new errors.UnableToCaptureScreen(e.message);
+      }
+      throw convertToDriverError(e);
+    }
+  }
+}

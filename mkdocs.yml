@@ -43,6 +43,7 @@ nav:
       - guides/headless-sessions.md
       - guides/keyboard-input.md
       - guides/locator-performance.md
+      - guides/screenshots.md
       - guides/windows.md
   - Troubleshooting: troubleshooting/index.md
   - contributing.md

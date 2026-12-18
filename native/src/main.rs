@@ -1,9 +1,10 @@
 //! Native helper of appium-linux-driver.
 //!
 //! Speaks newline-delimited JSON-RPC on stdin/stdout (see `lib/helper/protocol.ts`); logs go to stderr.
-//! Input injection (libei, KWin's `fake_input`) lives in `input` and window geometry (KWin scripting) in `window`;
-//! screen capture (PipeWire) is planned. Input and capture hand out file descriptors, which Node.js cannot receive.
+//! Input injection (libei, KWin's `fake_input`) lives in `input`, window geometry (KWin scripting) in `window` and
+//! screenshots in `capture`. Input and capture hand out file descriptors, which Node.js cannot receive.
 
+mod capture;
 mod input;
 mod window;
 
@@ -11,10 +12,11 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::io::{self, BufRead, Read, Write};
 
+use capture::{Capture, CaptureError};
 use input::{Input, InputError};
 use window::{WindowError, Windows};
 
-const PROTOCOL_VERSION: u32 = 5;
+const PROTOCOL_VERSION: u32 = 6;
 const ERROR_METHOD_NOT_FOUND: i32 = -32601;
 const ERROR_INVALID_PARAMS: i32 = -32602;
 const ERROR_INTERNAL: i32 = -32603;
@@ -47,7 +49,12 @@ struct Response {
     error: Option<RpcError>,
 }
 
-fn handle(input: &mut Input, windows: &mut Windows, req: &Request) -> Result<Value, RpcError> {
+fn handle(
+    input: &mut Input,
+    windows: &mut Windows,
+    capture: &mut Capture,
+    req: &Request,
+) -> Result<Value, RpcError> {
     match req.method.as_str() {
         "ping" => Ok(json!({ "pong": true })),
         "version" => {
@@ -95,7 +102,26 @@ fn handle(input: &mut Input, windows: &mut Windows, req: &Request) -> Result<Val
                 },
             })
         }
-        // Reserved namespace: `capture.*` (PipeWire)
+        method if capture::handles(method) => {
+            capture.call(method, &req.params).map_err(|e| match e {
+                CaptureError::Unavailable(message) => RpcError {
+                    code: ERROR_UNAVAILABLE,
+                    message,
+                },
+                CaptureError::MethodNotFound(message) => RpcError {
+                    code: ERROR_METHOD_NOT_FOUND,
+                    message,
+                },
+                CaptureError::InvalidParams(message) => RpcError {
+                    code: ERROR_INVALID_PARAMS,
+                    message,
+                },
+                CaptureError::Failed(message) => RpcError {
+                    code: ERROR_INTERNAL,
+                    message,
+                },
+            })
+        }
         other => Err(RpcError {
             code: ERROR_METHOD_NOT_FOUND,
             message: format!("method '{other}' is not implemented"),
@@ -104,12 +130,17 @@ fn handle(input: &mut Input, windows: &mut Windows, req: &Request) -> Result<Val
 }
 
 /// Processes one input line and returns the response line, if any
-fn process_line(input: &mut Input, windows: &mut Windows, line: &str) -> Option<String> {
+fn process_line(
+    input: &mut Input,
+    windows: &mut Windows,
+    capture: &mut Capture,
+    line: &str,
+) -> Option<String> {
     if line.trim().is_empty() {
         return None;
     }
     let response = match serde_json::from_str::<Request>(line) {
-        Ok(req) => match handle(input, windows, &req) {
+        Ok(req) => match handle(input, windows, capture, &req) {
             Ok(result) => Response {
                 id: req.id,
                 result: Some(result),
@@ -185,10 +216,11 @@ fn main() {
     let mut stdout = io::stdout().lock();
     let mut input = Input::new();
     let mut windows = Windows::new();
+    let mut capture = Capture::new();
     let mut buf = Vec::new();
     loop {
         let out = match read_line(&mut stdin, &mut buf) {
-            Ok(Line::Text(line)) => process_line(&mut input, &mut windows, &line),
+            Ok(Line::Text(line)) => process_line(&mut input, &mut windows, &mut capture, &line),
             Ok(Line::TooLong) => Some(too_long_response()),
             Ok(Line::Eof) | Err(_) => break,
         };
@@ -210,8 +242,11 @@ mod tests {
     fn run(line: &str) -> Value {
         let mut input = Input::new();
         let mut windows = Windows::new();
-        serde_json::from_str(&process_line(&mut input, &mut windows, line).expect("a response"))
-            .unwrap()
+        let mut capture = Capture::new();
+        serde_json::from_str(
+            &process_line(&mut input, &mut windows, &mut capture, line).expect("a response"),
+        )
+        .unwrap()
     }
 
     #[test]
@@ -262,8 +297,22 @@ mod tests {
 
     #[test]
     fn rejects_unknown_methods() {
-        let v = run(r#"{"id":3,"method":"capture.screenshot"}"#);
+        let v = run(r#"{"id":3,"method":"nope"}"#);
         assert_eq!(v["error"]["code"], ERROR_METHOD_NOT_FOUND);
+    }
+
+    #[test]
+    fn reports_an_unknown_capture_method_as_not_found() {
+        let v = run(r#"{"id":7,"method":"capture.nope"}"#);
+        assert_eq!(v["error"]["code"], ERROR_METHOD_NOT_FOUND);
+    }
+
+    #[test]
+    fn reports_an_invalid_capture_area() {
+        let v = run(
+            r#"{"id":8,"method":"capture.screenshot","params":{"area":{"x":0,"y":0,"width":0,"height":5}}}"#,
+        );
+        assert_eq!(v["error"]["code"], ERROR_INVALID_PARAMS);
     }
 
     #[test]
@@ -274,6 +323,12 @@ mod tests {
 
     #[test]
     fn ignores_blank_lines() {
-        assert!(process_line(&mut Input::new(), &mut Windows::new(), "  ").is_none());
+        assert!(process_line(
+            &mut Input::new(),
+            &mut Windows::new(),
+            &mut Capture::new(),
+            "  "
+        )
+        .is_none());
     }
 }

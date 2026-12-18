@@ -5,6 +5,9 @@ import Shell from 'gi://Shell';
 import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
+Gio._promisify(Shell.Screenshot.prototype, 'screenshot', 'screenshot_finish');
+Gio._promisify(Shell.Screenshot.prototype, 'screenshot_area', 'screenshot_area_finish');
+
 export default class WindowsExtension extends Extension {
   enable() {
     this._sources = new Set();
@@ -73,6 +76,24 @@ export default class WindowsExtension extends Extension {
     return JSON.stringify({window: describe(window)});
   }
 
+  /** The screen, or the area of it if `width` is above 0, as PNG bytes; the shell's own service refuses other clients */
+  async ScreenshotAsync([x, y, width, height], invocation) {
+    try {
+      const [screenWidth, screenHeight] = global.display.get_size();
+      const whole = width <= 0 || height <= 0;
+      if (!whole && (x < 0 || y < 0 || x + width > screenWidth || y + height > screenHeight)) {
+        throw new Error(`the area ${width}x${height} at ${x},${y} is not inside the screen of ${screenWidth}x${screenHeight}`);
+      }
+      const stream = Gio.MemoryOutputStream.new_resizable();
+      const screenshot = new Shell.Screenshot();
+      await (whole ? screenshot.screenshot(false, stream) : screenshot.screenshot_area(x, y, width, height, stream));
+      stream.close(null);
+      invocation.return_value(new GLib.Variant('(ay)', [stream.steal_as_bytes().toArray()]));
+    } catch (e) {
+      invocation.return_dbus_error('io.appium.LinuxDriver.Error', String(e?.message ?? e));
+    }
+  }
+
   /** The shell may take the focus back while a window is still coming up, so it is asked for a few times */
   _focusWhenReady(window, attempt = 0) {
     const gone = !window.get_compositor_private();
@@ -97,6 +118,11 @@ const INTERFACE = `
     <method name="List"><arg type="s" direction="out" name="windows"/></method>
     <method name="Get"><arg type="s" direction="in" name="id"/><arg type="s" direction="out" name="window"/></method>
     <method name="Update"><arg type="s" direction="in" name="change"/><arg type="s" direction="out" name="window"/></method>
+    <method name="Screenshot">
+      <arg type="i" direction="in" name="x"/><arg type="i" direction="in" name="y"/>
+      <arg type="i" direction="in" name="width"/><arg type="i" direction="in" name="height"/>
+      <arg type="ay" direction="out" name="png"/>
+    </method>
   </interface>
 </node>`;
 

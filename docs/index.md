@@ -22,7 +22,7 @@ please visit [the Appium documentation](https://appium.io).
 !!! warning "Early development"
 
     The driver is being built. Element lookup, page source, element attributes and AT-SPI actions
-    work. Pointer and keyboard input, screenshots and screen recording need the native helper, which is
+    work. Pointer and keyboard input and screenshots need the native helper, which is
     not implemented yet. See the [Overview](./overview.md#status).
 
 ## Explore the Documentation

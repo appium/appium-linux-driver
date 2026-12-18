@@ -5,7 +5,7 @@
 #[cfg(target_os = "linux")]
 mod kwin;
 #[cfg(target_os = "linux")]
-mod mutter;
+pub(crate) mod mutter;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -23,7 +23,9 @@ const BUS_TIMEOUT: Duration = Duration::from_secs(3);
 ///
 /// @returns The connection and the unique name of the owner, or `None` if nobody owns the name
 #[cfg(target_os = "linux")]
-fn connect_to_service(name: &str) -> Result<Option<(zbus::blocking::Connection, String)>, String> {
+pub(crate) fn connect_to_service(
+    name: &str,
+) -> Result<Option<(zbus::blocking::Connection, String)>, String> {
     use zbus::blocking::connection::Builder;
     use zbus::blocking::{Connection, Proxy};
 

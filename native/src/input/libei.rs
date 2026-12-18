@@ -484,9 +484,9 @@ impl Backend for Libei {
 
     fn scroll(&mut self, dx: f64, dy: f64) -> Result<(), BackendError> {
         // A device without the interface would take the frame and scroll nothing, which must not look like success
-        if !self
+        if self
             .find(DeviceCapability::Scroll)
-            .is_some_and(|device| device.interface::<ei::Scroll>().is_some())
+            .is_none_or(|device| device.interface::<ei::Scroll>().is_none())
         {
             return Err(BackendError::Failed(
                 "the input device of the compositor cannot scroll".into(),

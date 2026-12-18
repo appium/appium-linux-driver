@@ -1,0 +1,71 @@
+import assert from 'node:assert/strict';
+import {afterEach, beforeEach, describe, it} from 'node:test';
+import {inflateSync} from 'node:zlib';
+
+import {remote} from 'webdriverio';
+import type {Browser} from 'webdriverio';
+
+import {HOST, PORT, TEST_APP, TEST_TIMEOUT} from '../utils.js';
+
+const CAPS = {
+  platformName: 'linux',
+  'appium:automationName': 'Linux',
+  'appium:appPath': TEST_APP,
+};
+const [SCREEN_WIDTH, SCREEN_HEIGHT] = (process.env.VIRTUAL_MONITOR ?? '1280x800').split('x').map(Number);
+
+/** Reads the size from the header of a PNG, and how many different byte values its pixels hold */
+function readPng(base64: string): {width: number; height: number; values: number} {
+  const png = Buffer.from(base64, 'base64');
+  assert.deepEqual([...png.subarray(0, 8)], [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a], 'not a PNG');
+  const data: Buffer[] = [];
+  for (let at = 8; at < png.length;) {
+    const length = png.readUInt32BE(at);
+    if (png.toString('latin1', at + 4, at + 8) === 'IDAT') {
+      data.push(png.subarray(at + 8, at + 8 + length));
+    }
+    at += 12 + length;
+  }
+  return {
+    width: png.readUInt32BE(16),
+    height: png.readUInt32BE(20),
+    values: new Set(inflateSync(Buffer.concat(data))).size,
+  };
+}
+
+// The headless session runs GNOME Shell with the extension of the driver, which takes the pictures inside the shell
+describe('screenshots on GNOME Shell', {timeout: TEST_TIMEOUT}, () => {
+  let driver: Browser;
+
+  beforeEach(async () => {
+    driver = await remote({hostname: HOST, port: PORT, capabilities: CAPS, logLevel: 'error'});
+  });
+
+  afterEach(async () => {
+    await driver.deleteSession();
+  });
+
+  it('takes the whole screen, with the application on it', async () => {
+    const png = readPng(await driver.takeScreenshot());
+    assert.deepEqual([png.width, png.height], [SCREEN_WIDTH, SCREEN_HEIGHT]);
+    assert.ok(png.values > 16, `the picture has ${png.values} different values: is it blank?`);
+  });
+
+  it('takes the area that an element covers', async () => {
+    const button = await driver.$('~calc_7_button');
+    const rect = await button.getElementRect(button.elementId);
+    const png = readPng(await driver.takeElementScreenshot(button.elementId));
+    // The area takes in every pixel that the element touches
+    assert.ok(Math.abs(png.width - rect.width) <= 1 && Math.abs(png.height - rect.height) <= 1, JSON.stringify(rect));
+    assert.ok(png.values > 4, 'the picture of the button is blank');
+  });
+
+  it('takes the element that moved with its window', async () => {
+    const button = await driver.$('~calc_7_button');
+    const before = readPng(await driver.takeElementScreenshot(button.elementId));
+    await driver.setWindowRect(60, 40, null, null);
+    const after = readPng(await driver.takeElementScreenshot(button.elementId));
+    assert.deepEqual([after.width, after.height], [before.width, before.height]);
+    assert.ok(after.values > 4, 'the picture of the button is blank after the move');
+  });
+});

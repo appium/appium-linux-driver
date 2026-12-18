@@ -14,8 +14,8 @@ use super::{
 };
 
 const BUS_NAME: &str = "io.appium.LinuxDriver.Windows";
-const OBJECT_PATH: &str = "/io/appium/LinuxDriver/Windows";
-const INTERFACE: &str = "io.appium.LinuxDriver.Windows";
+pub(crate) const OBJECT_PATH: &str = "/io/appium/LinuxDriver/Windows";
+pub(crate) const INTERFACE: &str = "io.appium.LinuxDriver.Windows";
 /// The service of the shell itself, which the extension runs in
 const SHELL: &str = "org.gnome.Shell";
 /// How often a window that follows a change is looked at; the extension has no signal for it
@@ -39,10 +39,19 @@ struct Mutter {
 }
 
 /// Connects to the extension of a running gnome-shell
-pub fn connect() -> Result<Box<dyn Backend>, String> {
+pub(super) fn connect() -> Result<Box<dyn Backend>, String> {
+    let (bus, owner) = connect_to_extension()?;
+    Ok(Box::new(Mutter { bus, owner }))
+}
+
+/// Finds the extension and checks that GNOME Shell owns it
+///
+/// @returns The connection and the unique name of the shell that serves the extension. Calls go to that name, not to
+/// the well-known one, which another client could take if the extension does not hold it.
+pub(crate) fn connect_to_extension() -> Result<(Connection, String), String> {
     let Some((bus, owner)) = connect_to_service(BUS_NAME)? else {
         return Err(
-            "the windows extension of the driver (GNOME Shell 50) is not enabled in GNOME Shell; it must be \
+            "the extension of the driver (GNOME Shell 50) is not enabled in GNOME Shell; it must be \
              installed before the shell starts"
                 .into(),
         );
@@ -52,7 +61,7 @@ pub fn connect() -> Result<Box<dyn Backend>, String> {
     if shell.as_deref() != Some(owner.as_str()) {
         return Err(format!("{BUS_NAME} is not owned by GNOME Shell"));
     }
-    Ok(Box::new(Mutter { bus, owner }))
+    Ok((bus, owner))
 }
 
 impl Backend for Mutter {

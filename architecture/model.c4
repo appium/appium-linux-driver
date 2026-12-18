@@ -30,7 +30,7 @@ model {
       metadata { paths 'lib/actions/**' }
     }
     helper = component 'helper' {
-      description 'Client of the native sidecar (JSON-RPC over stdio), the keyboard and mouse input that goes through it and the window geometry that it reads and changes'
+      description 'Client of the native sidecar (JSON-RPC over stdio), the keyboard and mouse input that goes through it, the window geometry that it reads and changes and the screenshots that it takes'
       metadata { paths 'lib/helper/**' }
     }
     doctor = component 'doctor' {
