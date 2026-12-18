@@ -59,7 +59,7 @@ dbus-run-session -- scripts/ci/headless-kwin.sh <command...>
 ```
 
 Install `kwin-common` as well, which holds KWin's plugins. KWin needs the `SYS_NICE` capability in a container
-(`--cap-add=SYS_NICE`). Screenshots on KDE need OpenGL compositing and are not available in GPU-less containers; see [Screenshots](screenshots.md).
+(`--cap-add=SYS_NICE`). Screenshots on KDE need KWin to render to an image (OpenGL, or a render device from KWin 6.8) and are not available in GPU-less containers; see [Screenshots](screenshots.md).
 
 Input goes through KWin's `org_kde_kwin_fake_input` protocol. KWin 6.0 to 6.7 offers that protocol only to a
 trusted client, so the helper reports that the interface is not offered otherwise. A session that is started for tests

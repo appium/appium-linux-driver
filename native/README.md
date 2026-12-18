@@ -4,7 +4,7 @@ Native sidecar of the driver. It owns everything that needs file descriptors, wh
 
 - **input**: libei (via the EIS socket from Mutter's `RemoteDesktop.ConnectToEIS` or the portal) and KWin's `org_kde_kwin_fake_input` Wayland protocol;
 - **window**: the geometry and state of the windows, through a script that KWin runs, and for Mutter through the GNOME Shell extension in `shell-extension/` (Mutter has no interface of its own for it);
-- **capture**: screenshots, through the GNOME Shell extension and KWin's ScreenShot2; PipeWire streams (screen recording) are planned.
+- **capture**: screenshots, through the GNOME Shell extension and KWin's ScreenShot3 (ScreenShot2 before KWin 6.8); PipeWire streams (screen recording) are planned.
 
 The driver starts it on demand and talks to it with newline-delimited JSON-RPC over stdio, see `lib/helper/protocol.ts`.
 ## Methods
@@ -21,7 +21,7 @@ The driver starts it on demand and talks to it with newline-delimited JSON-RPC o
 |`input.type`|`text`|Types the text: characters of the US layout by key codes (a Shift that `input.key` holds is left alone), the others by keysym as `unicode` of `input.info` allows. Nothing is typed if a character cannot be typed, or a key is held while a character beyond the layout would drop it; at most 10,000 characters|
 |`window.list`|`pid` (optional)|`{backend, windows}`: the windows of the process, transient ones (menus, tooltips) too, each with `id`, `pid`, `title`, `frame` (with decorations), `client` (the content area), `popup`, `minimized`, `fullscreen`, `maximized`. Needs KWin 6 or the GNOME Shell extension of the driver, else error -32001|
 |`window.update`|`id`, and any of `x`, `y`, `width`, `height`, `maximized`, `minimized`, `fullscreen`|Changes the window, waits until the application has followed or stopped changing (a size it refuses is not applied), and answers `{window}` as it is then. Error -32002 if the window is gone|
-|`capture.screenshot`|`area` (optional: `x`, `y`, `width`, `height`)|`{backend, png}`: the screen, or the area of it in logical pixels, as base64 of a PNG. Needs the GNOME Shell extension of the driver, or KWin with a desktop file that lists `org.kde.KWin.ScreenShot2` and a compositor that renders to an image, else error -32001. Error -32603 if the compositor fails, e.g. an area outside the screen. Needs protocol 6|
+|`capture.screenshot`|`area` (`x`, `y`, `width`, `height`) or `window` (an id of `window.list`), or neither|`{backend, png}`: the screen, the area of it in logical pixels, or the window with its decorations, as base64 of a PNG. KWin takes the window itself; Mutter takes the part of the screen that it covers. Needs the GNOME Shell extension of the driver, or KWin that renders to an image (and up to KWin 6.7 a desktop file that lists `org.kde.KWin.ScreenShot2`), else error -32001. Error -32002 if the window is gone, -32603 if the compositor fails, e.g. an area outside the screen. Needs protocol 6|
 
 Input goes through the first backend that the session offers:
 

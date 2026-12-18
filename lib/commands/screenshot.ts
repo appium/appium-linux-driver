@@ -7,6 +7,7 @@ declare module '../driver.js' {
   interface LinuxDriver {
     getScreenshot(): Promise<string>;
     getElementScreenshot(elementId: string): Promise<string>;
+    linuxWindowScreenshot(): Promise<string>;
   }
 }
 
@@ -44,5 +45,21 @@ export async function getElementScreenshot(this: LinuxDriver, elementId: string)
   if (!(width > 0 && height > 0)) {
     throw new errors.UnableToCaptureScreen('The element has no size on the screen');
   }
-  return await this.helper.screenshot({x, y, width, height});
+  return await this.helper.screenshot({area: {x, y, width, height}});
+}
+
+/**
+ * Takes a screenshot of the current window, with its decorations. KDE (KWin) takes the window itself, so what covers
+ * it on the screen is not in the picture; on GNOME the part of the screen that the window covers is taken, so a window
+ * above it shows.
+ *
+ * @returns The picture as base64 of a PNG
+ * @throws {errors.NoSuchWindowError} If the window is gone
+ * @throws {errors.UnsupportedOperationError} If the session has no way to take screenshots or to tell the window of the
+ *   compositor from the others of the application
+ * @throws {errors.UnableToCaptureScreen} If the compositor failed, e.g. the window is minimized
+ */
+export async function linuxWindowScreenshot(this: LinuxDriver): Promise<string> {
+  const {id} = await this.getCompositorWindow();
+  return await this.helper.screenshot({window: id});
 }

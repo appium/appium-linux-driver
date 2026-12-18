@@ -16,6 +16,13 @@ one `scroll` action. Needs the native helper.
 | `deltaX`, `deltaY` | Pixels to scroll to the right and down; negative values scroll left and up. Default `0` |
 | `duration` | How long the scroll takes, in milliseconds. Default `0`: at once |
 
+## linux: windowScreenshot
+
+Takes a screenshot of the current window with its decorations and returns it as a base64 PNG. See
+[Screenshots](../guides/screenshots.md#window-screenshots) for what is in the picture on each compositor. Takes no
+parameters. Needs the native helper and a window that the driver can tell from the others of the application, as the
+window commands do.
+
 ## linux: listApplications
 
 Lists the applications registered on the accessibility bus. Useful to see why attaching fails.

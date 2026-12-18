@@ -1,4 +1,4 @@
-//! Screen capture: takes a screenshot of the screen, or of an area of it, through the compositor. Wayland gives
+//! Screen capture: takes a screenshot of the screen, of an area of it or of a window, through the compositor. Wayland gives
 //! clients no way to read the screen, so each compositor has its own channel: the ScreenShot2 service of KWin, and for
 //! Mutter the extension of the driver (Shell's own screenshot service refuses every client but a few of its own).
 
@@ -27,14 +27,26 @@ pub enum CaptureError {
     Unavailable(String),
     MethodNotFound(String),
     InvalidParams(String),
+    /// The window does not exist (anymore)
+    NotFound(String),
     Failed(String),
+}
+
+/// What a screenshot shows
+#[derive(Debug, Clone, PartialEq)]
+pub enum Target {
+    Screen,
+    Area(Rect),
+    /// A window of the compositor, by the id of `window.list`: with its decorations, and what covers it on the screen
+    /// only if the compositor cannot take the window by itself
+    Window(String),
 }
 
 /// A compositor-specific capture channel
 trait Backend {
     fn name(&self) -> &'static str;
-    /// @returns The screen, or the area of it, as a PNG image
-    fn screenshot(&mut self, area: Option<Rect>) -> Result<Vec<u8>, CaptureError>;
+    /// @returns The target as a PNG image
+    fn screenshot(&mut self, target: &Target) -> Result<Vec<u8>, CaptureError>;
 }
 
 type Connector = Box<dyn Fn() -> Result<Box<dyn Backend>, String>>;
@@ -51,6 +63,7 @@ pub struct Capture {
 #[serde(deny_unknown_fields)]
 struct ScreenshotParams {
     area: Option<Rect>,
+    window: Option<String>,
 }
 
 impl Capture {
@@ -72,11 +85,24 @@ impl Capture {
         match method {
             "capture.screenshot" => {
                 let p: ScreenshotParams = parse(params)?;
-                if let Some(area) = &p.area {
-                    validate(area)?;
-                }
+                let target = match (p.area, p.window) {
+                    (None, None) => Target::Screen,
+                    (Some(area), None) => {
+                        validate_area(&area)?;
+                        Target::Area(area)
+                    }
+                    (None, Some(id)) => {
+                        validate_window_id(&id)?;
+                        Target::Window(id)
+                    }
+                    (Some(_), Some(_)) => {
+                        return Err(CaptureError::InvalidParams(
+                            "an area and a window cannot be given together".into(),
+                        ))
+                    }
+                };
                 self.run(|backend| {
-                    let png = backend.screenshot(p.area)?;
+                    let png = backend.screenshot(&target)?;
                     Ok(json!({
                         "backend": backend.name(),
                         "png": base64::engine::general_purpose::STANDARD.encode(png),
@@ -131,7 +157,23 @@ pub fn handles(method: &str) -> bool {
     method.starts_with("capture.")
 }
 
-fn validate(area: &Rect) -> Result<(), CaptureError> {
+fn validate_window_id(id: &str) -> Result<(), CaptureError> {
+    // The id goes to the compositor as it is, so it must be a plain identifier like the ones that it hands out
+    let plain = !id.is_empty()
+        && id.len() <= 64
+        && id
+            .chars()
+            .all(|c| c.is_ascii_hexdigit() || matches!(c, '{' | '}' | '-'));
+    if plain {
+        Ok(())
+    } else {
+        Err(CaptureError::InvalidParams(format!(
+            "'{id}' is not a window id"
+        )))
+    }
+}
+
+fn validate_area(area: &Rect) -> Result<(), CaptureError> {
     if area.width < 1 || area.height < 1 {
         return Err(CaptureError::InvalidParams(
             "the width and height of the area must be at least 1".into(),
@@ -188,8 +230,8 @@ mod tests {
         fn name(&self) -> &'static str {
             "recorder"
         }
-        fn screenshot(&mut self, area: Option<Rect>) -> Result<Vec<u8>, CaptureError> {
-            self.log.borrow_mut().push(format!("screenshot {area:?}"));
+        fn screenshot(&mut self, target: &Target) -> Result<Vec<u8>, CaptureError> {
+            self.log.borrow_mut().push(format!("screenshot {target:?}"));
             Ok(vec![0x89, b'P', b'N', b'G'])
         }
     }
@@ -208,6 +250,7 @@ mod tests {
             Err(CaptureError::Unavailable(_)) => "unavailable",
             Err(CaptureError::MethodNotFound(_)) => "not found",
             Err(CaptureError::InvalidParams(_)) => "invalid",
+            Err(CaptureError::NotFound(_)) => "gone",
             Err(CaptureError::Failed(_)) => "failed",
         }
     }
@@ -221,7 +264,7 @@ mod tests {
             .unwrap();
         assert_eq!(result["backend"], "recorder");
         assert_eq!(result["png"], "iVBORw==");
-        assert_eq!(*log.borrow(), ["screenshot None"]);
+        assert_eq!(*log.borrow(), ["screenshot Screen"]);
     }
 
     #[test]
@@ -234,8 +277,39 @@ mod tests {
             .unwrap();
         assert_eq!(
             *log.borrow(),
-            ["screenshot Some(Rect { x: 10, y: -5, width: 300, height: 200 })"]
+            ["screenshot Area(Rect { x: 10, y: -5, width: 300, height: 200 })"]
         );
+    }
+
+    #[test]
+    fn takes_a_screenshot_of_a_window() {
+        let log = Log::default();
+        let params = json!({"window": "{6f1a-02}"});
+        capture(&log)
+            .call("capture.screenshot", &params)
+            .ok()
+            .unwrap();
+        assert_eq!(*log.borrow(), [r#"screenshot Window("{6f1a-02}")"#]);
+    }
+
+    #[test]
+    fn refuses_a_window_id_that_is_not_plain_or_given_with_an_area() {
+        let log = Log::default();
+        let mut capture = capture(&log);
+        for params in [
+            json!({"window": ""}),
+            json!({"window": "a b"}),
+            json!({"window": "x".repeat(10)}),
+            json!({"window": "a".repeat(65)}),
+            json!({"window": "1", "area": {"x": 0, "y": 0, "width": 5, "height": 5}}),
+        ] {
+            assert_eq!(
+                code(capture.call("capture.screenshot", &params)),
+                "invalid",
+                "{params}"
+            );
+        }
+        assert!(log.borrow().is_empty());
     }
 
     #[test]

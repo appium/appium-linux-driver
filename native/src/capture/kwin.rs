@@ -1,21 +1,27 @@
-//! KWin: its ScreenShot2 service writes the raw image into a pipe that the helper hands over, and the helper encodes
-//! it as PNG. KWin lets a client use the service only through a desktop file that lists
-//! `org.kde.KWin.ScreenShot2` in `X-KDE-DBUS-Restricted-Interfaces`, and needs a compositor that renders to an image.
+//! KWin: its screenshot service writes the raw image, and the helper encodes it as PNG. KWin 6.8 has
+//! `org.kde.KWin.ScreenShot3`, which hands the image over in a memfd; older versions have `ScreenShot2`, which writes it
+//! into a pipe that the caller gives. KWin 6.7 and older let a client use ScreenShot2 only through a desktop file that
+//! lists `org.kde.KWin.ScreenShot2` in `X-KDE-DBUS-Restricted-Interfaces`. Both need a compositor that renders to an
+//! image: OpenGL up to KWin 6.6, a render device after that.
 
 use std::collections::HashMap;
+use std::fs::File;
 use std::io::Read;
 use std::os::fd::OwnedFd;
+use std::os::unix::fs::FileExt;
 use std::thread;
 
 use zbus::blocking::{Connection, Proxy as BusProxy};
 use zbus::zvariant::{OwnedValue, Value};
 
-use super::{Backend, CaptureError};
+use super::{Backend, CaptureError, Target};
 use crate::window::{connect_to_service, Rect};
 
 const KWIN: &str = "org.kde.KWin";
 const PATH: &str = "/org/kde/KWin/ScreenShot2";
 const INTERFACE: &str = "org.kde.KWin.ScreenShot2";
+const PATH_3: &str = "/org/kde/KWin/ScreenShot3";
+const INTERFACE_3: &str = "org.kde.KWin.ScreenShot3";
 /// Pixels beyond this many are not read: 16384 x 16384 at 4 bytes each, far above any screen
 const MAX_IMAGE_BYTES: u64 = 1 << 30;
 
@@ -23,6 +29,8 @@ struct Kwin {
     bus: Connection,
     /// The unique name of the KWin that was found, so that a program that takes the name later is not asked
     owner: String,
+    /// Whether KWin has ScreenShot3, which is then used
+    memfd: bool,
 }
 
 /// Connects to a running KWin
@@ -30,7 +38,10 @@ pub fn connect() -> Result<Box<dyn Backend>, String> {
     let Some((bus, owner)) = connect_to_service(KWIN)? else {
         return Err("KWin is not running".into());
     };
-    Ok(Box::new(Kwin { bus, owner }))
+    let memfd = BusProxy::new(&bus, owner.as_str(), PATH_3, INTERFACE_3)
+        .and_then(|proxy| proxy.get_property::<u32>("Version"))
+        .is_ok();
+    Ok(Box::new(Kwin { bus, owner, memfd }))
 }
 
 impl Backend for Kwin {
@@ -38,69 +49,142 @@ impl Backend for Kwin {
         "kwin"
     }
 
-    fn screenshot(&mut self, area: Option<Rect>) -> Result<Vec<u8>, CaptureError> {
+    fn screenshot(&mut self, target: &Target) -> Result<Vec<u8>, CaptureError> {
+        // The window of the compositor as the frame rect has it: with the decorations, and without the shadow
+        let mut options: HashMap<&str, Value> = HashMap::new();
+        if matches!(target, Target::Window(_)) {
+            options.insert("include-decoration", Value::from(true));
+            options.insert("include-shadow", Value::from(false));
+        }
+        let (meta, data) = if self.memfd {
+            self.capture_to_memfd(target, options)?
+        } else {
+            self.capture_to_pipe(target, options)?
+        };
+        encode(&Image::from_reply(&meta)?, &data)
+    }
+}
+
+type Reply = (HashMap<String, OwnedValue>, Vec<u8>);
+
+impl Kwin {
+    /// ScreenShot3: the answer carries the memfd that holds the image
+    fn capture_to_memfd(
+        &self,
+        target: &Target,
+        options: HashMap<&str, Value>,
+    ) -> Result<Reply, CaptureError> {
+        let proxy = self.proxy(PATH_3, INTERFACE_3)?;
+        let called: Result<(zbus::zvariant::OwnedFd, HashMap<String, OwnedValue>), zbus::Error> =
+            match target {
+                Target::Screen => proxy.call("CaptureWorkspace", &(options,)),
+                Target::Area(Rect {
+                    x,
+                    y,
+                    width,
+                    height,
+                }) => proxy.call(
+                    "CaptureArea",
+                    &(*x, *y, *width as u32, *height as u32, options),
+                ),
+                Target::Window(id) => proxy.call("CaptureWindow", &(id.as_str(), options)),
+            };
+        let (fd, meta) = called.map_err(|e| explain(e, target))?;
+        let data = read_memfd(OwnedFd::from(fd))
+            .map_err(|e| CaptureError::Failed(format!("cannot read the image: {e}")))?;
+        Ok((meta, data))
+    }
+
+    /// ScreenShot2: the caller gives a pipe, and KWin writes the image into it while it answers
+    fn capture_to_pipe(
+        &self,
+        target: &Target,
+        options: HashMap<&str, Value>,
+    ) -> Result<Reply, CaptureError> {
         let (reader, writer) = rustix::pipe::pipe()
             .map_err(|e| CaptureError::Failed(format!("cannot open a pipe: {e}")))?;
         // KWin writes while it answers, and a pipe holds little, so the reading goes on beside the call
         let pipe = thread::spawn(move || read_all(reader));
-        let options: HashMap<&str, Value> = HashMap::new();
-        let proxy = BusProxy::new(&self.bus, self.owner.as_str(), PATH, INTERFACE)
-            .map_err(|e| CaptureError::Failed(format!("cannot reach KWin: {e}")))?;
+        let proxy = self.proxy(PATH, INTERFACE)?;
+        let writer = zbus::zvariant::OwnedFd::from(writer);
         // The pipe goes with the message, so the end of the image is the end of the data
-        let called: Result<HashMap<String, OwnedValue>, zbus::Error> = match area {
-            None => proxy.call(
-                "CaptureWorkspace",
-                &(options, zbus::zvariant::OwnedFd::from(writer)),
-            ),
-            Some(Rect {
+        let called: Result<HashMap<String, OwnedValue>, zbus::Error> = match target {
+            Target::Screen => proxy.call("CaptureWorkspace", &(options, writer)),
+            Target::Area(Rect {
                 x,
                 y,
                 width,
                 height,
             }) => proxy.call(
                 "CaptureArea",
-                &(
-                    x,
-                    y,
-                    width as u32,
-                    height as u32,
-                    options,
-                    zbus::zvariant::OwnedFd::from(writer),
-                ),
+                &(*x, *y, *width as u32, *height as u32, options, writer),
             ),
+            Target::Window(id) => proxy.call("CaptureWindow", &(id.as_str(), options, writer)),
         };
         let data = pipe
             .join()
             .map_err(|_| CaptureError::Failed("reading the image failed".into()))?;
-        let meta = called.map_err(explain)?;
+        let meta = called.map_err(|e| explain(e, target))?;
         let data = data.map_err(|e| CaptureError::Failed(format!("cannot read the image: {e}")))?;
-        encode(&Image::from_reply(&meta)?, &data)
+        Ok((meta, data))
+    }
+
+    fn proxy(
+        &self,
+        path: &'static str,
+        interface: &'static str,
+    ) -> Result<BusProxy<'_>, CaptureError> {
+        BusProxy::new(&self.bus, self.owner.as_str(), path, interface)
+            .map_err(|e| CaptureError::Failed(format!("cannot reach KWin: {e}")))
     }
 }
 
 fn read_all(reader: OwnedFd) -> std::io::Result<Vec<u8>> {
     let mut data = Vec::new();
-    std::fs::File::from(reader)
+    File::from(reader)
         .take(MAX_IMAGE_BYTES)
         .read_to_end(&mut data)?;
     Ok(data)
 }
 
-fn explain(e: zbus::Error) -> CaptureError {
+/// Reads the memfd from its start; KWin sized it to the image, and a position that it left in the shared file is not ours
+fn read_memfd(fd: OwnedFd) -> std::io::Result<Vec<u8>> {
+    let file = File::from(fd);
+    let size = file.metadata()?.len();
+    if size > MAX_IMAGE_BYTES {
+        return Err(std::io::Error::other(format!("the image has {size} bytes")));
+    }
+    let mut data = vec![0; size as usize];
+    file.read_exact_at(&mut data, 0)?;
+    Ok(data)
+}
+
+fn explain(e: zbus::Error, target: &Target) -> CaptureError {
     if let zbus::Error::MethodError(name, ..) = &e {
-        let message = match name.as_str() {
-            "org.kde.KWin.ScreenShot2.Error.NoAuthorized" => Some(
-                "KWin does not let the helper take screenshots: a desktop file has to list \
+        let name = name.as_str();
+        let message = if name.ends_with(".Error.NoAuthorized") {
+            Some(
+                "KWin does not let the helper take screenshots: up to KWin 6.7 a desktop file has to list \
                  org.kde.KWin.ScreenShot2 in X-KDE-DBUS-Restricted-Interfaces",
-            ),
-            "org.kde.KWin.ScreenShot2.Error.Cancelled" => Some(
-                "KWin cancelled the screenshot, which it does when it does not render to an image, \
-                 e.g. without OpenGL compositing",
-            ),
-            _ => None,
+            )
+        } else if name.ends_with(".Error.Cancelled") {
+            Some(
+                "KWin cancelled the screenshot, which it does when it cannot render to an image: it needs \
+                 OpenGL, or a render device in KWin 6.8",
+            )
+        } else {
+            None
         };
         if let Some(message) = message {
             return CaptureError::Unavailable(message.into());
+        }
+        if name.ends_with(".Error.InvalidWindow") {
+            if let Target::Window(id) = target {
+                return CaptureError::NotFound(format!("window {id} no longer exists"));
+            }
+        }
+        if name.ends_with(".Error.InvalidArea") {
+            return CaptureError::InvalidParams("the area is not inside the screen".into());
         }
     }
     CaptureError::Failed(format!("KWin failed to take the screenshot: {e}"))
@@ -315,6 +399,16 @@ mod tests {
         let info = reader.next_frame(&mut pixels).unwrap();
         assert_eq!((info.width, info.height), (2, 1));
         assert_eq!(pixels, [1, 2, 3, 255, 4, 5, 6, 255]);
+    }
+
+    #[test]
+    fn reads_a_memfd_from_its_start_whatever_position_it_has() {
+        use std::io::Write;
+        let fd = rustix::fs::memfd_create("test", rustix::fs::MemfdFlags::CLOEXEC).unwrap();
+        let mut file = File::from(fd);
+        file.write_all(&[1, 2, 3, 4, 5, 6]).unwrap();
+        // The position is at the end now, as it can be in a file that the writer shares
+        assert_eq!(read_memfd(OwnedFd::from(file)).unwrap(), [1, 2, 3, 4, 5, 6]);
     }
 
     #[test]

@@ -3,9 +3,11 @@
 
 use zbus::blocking::{Connection, Proxy as BusProxy};
 
-use super::{Backend, CaptureError};
+use super::{Backend, CaptureError, Target};
 use crate::window::mutter::{connect_to_extension, INTERFACE, OBJECT_PATH};
 use crate::window::Rect;
+
+const ERROR_NO_SUCH_WINDOW: &str = "io.appium.LinuxDriver.Error.NoSuchWindow";
 
 struct Mutter {
     bus: Connection,
@@ -24,29 +26,31 @@ impl Backend for Mutter {
         "mutter"
     }
 
-    fn screenshot(&mut self, area: Option<Rect>) -> Result<Vec<u8>, CaptureError> {
-        // No width means the whole screen
-        let Rect {
-            x,
-            y,
-            width,
-            height,
-        } = area.unwrap_or(Rect {
-            x: 0,
-            y: 0,
-            width: 0,
-            height: 0,
-        });
-        BusProxy::new(&self.bus, self.owner.as_str(), OBJECT_PATH, INTERFACE)
-            .and_then(|extension| extension.call("Screenshot", &(x, y, width, height)))
-            .map_err(|e| match e {
-                zbus::Error::MethodError(name, ..) if name.as_str().ends_with("UnknownMethod") => {
-                    CaptureError::Unavailable(
-                        "the GNOME Shell extension of the driver is too old for screenshots; install it again and restart the shell"
-                            .into(),
-                    )
-                }
-                e => CaptureError::Failed(format!("the GNOME Shell extension failed: {e}")),
-            })
+    fn screenshot(&mut self, target: &Target) -> Result<Vec<u8>, CaptureError> {
+        let proxy = BusProxy::new(&self.bus, self.owner.as_str(), OBJECT_PATH, INTERFACE)
+            .map_err(|e| CaptureError::Failed(format!("the GNOME Shell extension failed: {e}")))?;
+        let called = match target {
+            // A width of 0 means the whole screen
+            Target::Screen => proxy.call("Screenshot", &(0, 0, 0, 0)),
+            Target::Area(Rect {
+                x,
+                y,
+                width,
+                height,
+            }) => proxy.call("Screenshot", &(*x, *y, *width, *height)),
+            Target::Window(id) => proxy.call("ScreenshotWindow", &(id.as_str(),)),
+        };
+        called.map_err(|e| match e {
+            zbus::Error::MethodError(name, ..) if name.as_str().ends_with("UnknownMethod") => {
+                CaptureError::Unavailable(
+                    "the GNOME Shell extension of the driver is too old for screenshots; install it again and restart the shell"
+                        .into(),
+                )
+            }
+            zbus::Error::MethodError(name, message, _) if name.as_str() == ERROR_NO_SUCH_WINDOW => {
+                CaptureError::NotFound(message.unwrap_or_else(|| "the window is gone".into()))
+            }
+            e => CaptureError::Failed(format!("the GNOME Shell extension failed: {e}")),
+        })
     }
 }

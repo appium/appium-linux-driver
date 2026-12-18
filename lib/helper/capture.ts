@@ -18,15 +18,17 @@ export class HelperCapture {
   constructor(private readonly helper: HelperRequester) {}
 
   /**
-   * @param area - The part of the screen to take; the whole screen if left out
+   * @param target - The part of the screen to take (`{area}`), or the window to take (`{window}`, an id of the
+   *   compositor); the whole screen if left out
    * @returns The picture as base64 of a PNG
    * @throws {errors.UnsupportedOperationError} If the session has no way to take screenshots
    * @throws {errors.InvalidArgumentError} If the area has no size
+   * @throws {errors.NoSuchWindowError} If the window is gone
    * @throws {errors.UnableToCaptureScreen} If the compositor failed, e.g. the area is outside the screen
    */
-  async screenshot(area?: ScreenArea): Promise<string> {
+  async screenshot(target: {area?: ScreenArea; window?: string} = {}): Promise<string> {
     try {
-      const result = await this.helper.request<{png?: unknown}>('capture.screenshot', area ? {area} : {});
+      const result = await this.helper.request<{png?: unknown}>('capture.screenshot', target);
       if (typeof result?.png !== 'string' || !result.png) {
         throw new errors.UnableToCaptureScreen('The native helper returned no image');
       }

@@ -18,6 +18,8 @@ declare module '../driver.js' {
     minimizeWindow(): Promise<W3CRect>;
     fullScreenWindow(): Promise<W3CRect>;
     /** @internal */
+    getCompositorWindow(): Promise<CompositorWindow>;
+    /** @internal */
     getWindowOrigin(): Promise<{x: number; y: number}>;
     /** @internal */
     getElementWindowOrigin(elementId: string): Promise<{x: number; y: number}>;
@@ -150,6 +152,15 @@ export async function minimizeWindow(this: LinuxDriver): Promise<W3CRect> {
  */
 export async function fullScreenWindow(this: LinuxDriver): Promise<W3CRect> {
   return await changeWindow(this, {fullscreen: true, minimized: false});
+}
+
+/**
+ * @returns The window of the compositor that the current window of the application stands for
+ * @throws {errors.UnsupportedOperationError} If the session has no window channel, or the window cannot be told
+ *   from the others of the application
+ */
+export async function getCompositorWindow(this: LinuxDriver): Promise<CompositorWindow> {
+  return await locateWindow(this, await resolveCurrentWindow(this));
 }
 
 /**

@@ -68,4 +68,17 @@ describe('screenshots on GNOME Shell', {timeout: TEST_TIMEOUT}, () => {
     assert.deepEqual([after.width, after.height], [before.width, before.height]);
     assert.ok(after.values > 4, 'the picture of the button is blank after the move');
   });
+
+  it('takes the window with its frame', async () => {
+    const rect = await driver.setWindowRect(100, 60, 500, 700);
+    const png = readPng((await driver.executeScript('linux: windowScreenshot', [])) as string);
+    assert.deepEqual([png.width, png.height], [rect.width, rect.height]);
+    assert.ok(png.values > 16, 'the picture of the window is blank');
+  });
+
+  it('takes the part of a window that is on the screen', async () => {
+    const rect = await driver.setWindowRect(SCREEN_WIDTH - 200, 100, 500, 400);
+    const png = readPng((await driver.executeScript('linux: windowScreenshot', [])) as string);
+    assert.deepEqual([png.width, png.height], [SCREEN_WIDTH - rect.x, rect.height]);
+  });
 });

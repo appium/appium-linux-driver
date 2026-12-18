@@ -130,10 +130,11 @@ export class HelperManager {
    *
    * @returns The picture as base64 of a PNG
    * @throws {errors.UnsupportedOperationError} If the helper is not installed, too old, or the session has no capture channel
+   * @throws {errors.NoSuchWindowError} If the window of a window screenshot is gone
    * @throws {errors.UnableToCaptureScreen} If the compositor failed to take it
    */
-  async screenshot(area?: ScreenArea): Promise<string> {
-    return await new HelperCapture(await this.acquire(CAPTURE_PROTOCOL)).screenshot(area);
+  async screenshot(target: {area?: ScreenArea; window?: string} = {}): Promise<string> {
+    return await new HelperCapture(await this.acquire(CAPTURE_PROTOCOL)).screenshot(target);
   }
 
   /** Releases the keys and buttons that actions hold; does nothing if the helper is not running */

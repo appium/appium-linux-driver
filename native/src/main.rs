@@ -116,6 +116,10 @@ fn handle(
                     code: ERROR_INVALID_PARAMS,
                     message,
                 },
+                CaptureError::NotFound(message) => RpcError {
+                    code: ERROR_NOT_FOUND,
+                    message,
+                },
                 CaptureError::Failed(message) => RpcError {
                     code: ERROR_INTERNAL,
                     message,

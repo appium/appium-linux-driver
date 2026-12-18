@@ -4,7 +4,7 @@ import {describe, it} from 'node:test';
 import {errors} from 'appium/driver.js';
 
 import {HelperRequestError} from '../../lib/helper/client.js';
-import {CAPTURE_PROTOCOL, ERROR_INTERNAL, ERROR_UNAVAILABLE} from '../../lib/helper/protocol.js';
+import {CAPTURE_PROTOCOL, ERROR_INTERNAL, ERROR_NOT_FOUND, ERROR_UNAVAILABLE} from '../../lib/helper/protocol.js';
 import {FakeHelper} from '../helpers/fake-helper.js';
 import {createRef} from '../helpers/fake-transport.js';
 import {createDriver, createHelper} from '../helpers/mouse-session.js';
@@ -61,6 +61,35 @@ describe('screenshots', () => {
       async () => await driver.getElementScreenshot(elementOf(driver, '/item')),
       errors.UnsupportedOperationError,
     );
+  });
+
+  it('takes the current window by its id in the compositor', async () => {
+    const helper = createHelper();
+    const driver = createDriver(helper);
+    assert.equal(await driver.linuxWindowScreenshot(), 'iVBORw==');
+    assert.deepEqual(helper.screenshots, [{window: '{1}'}]);
+  });
+
+  it('takes the window that was selected', async () => {
+    const helper = createHelper();
+    const driver = createDriver(helper);
+    const handles = await driver.getWindowHandles();
+    await driver.setWindow(handles[1]);
+    await driver.linuxWindowScreenshot();
+    assert.deepEqual(helper.screenshots, [{window: '{2}'}]);
+  });
+
+  it('reports a window that is gone', async () => {
+    const helper = createHelper();
+    const request = helper.request.bind(helper);
+    helper.request = async (method, params) => {
+      if (method === 'capture.screenshot') {
+        throw new HelperRequestError('window {1} no longer exists', ERROR_NOT_FOUND);
+      }
+      return await request(method, params);
+    };
+    const driver = createDriver(helper);
+    await assert.rejects(async () => await driver.linuxWindowScreenshot(), errors.NoSuchWindowError);
   });
 
   it('reports a session without a capture channel as unsupported', async () => {

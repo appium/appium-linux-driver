@@ -6,6 +6,10 @@ export const executeMethodMap = {
     command: 'linuxScroll',
     params: {optional: ['elementId', 'x', 'y', 'deltaX', 'deltaY', 'duration']},
   },
+  'linux: windowScreenshot': {
+    command: 'linuxWindowScreenshot',
+    params: {},
+  },
   'linux: listApplications': {
     command: 'linuxListApplications',
     params: {},
