@@ -52,7 +52,7 @@ impl Capture {
 
     /// Runs a `capture.*` method
     pub fn call(&mut self, method: &str, params: &Value) -> Result<Value, CaptureError> {
-        // The request has this long from here, the connection to the compositor included
+        // The compositor, with its connection, has this long from here
         let deadline = Instant::now() + BUDGET;
         match method {
             "capture.screenshot" => {
@@ -113,8 +113,9 @@ pub fn handles(method: &str) -> bool {
     method.starts_with("capture.")
 }
 
-/// The time that a request has, which is less than the 30 s that the driver allows
-const BUDGET: Duration = Duration::from_secs(25);
+/// The time that the compositor has to answer a request. The encoding of the picture comes after it, and the driver
+/// gives up at 30 s, so this is well below that.
+const BUDGET: Duration = Duration::from_secs(20);
 /// How long one call to the compositor may take, and so the probes of a connection that does not answer. A call and
 /// the wait for the image after it share the `BUDGET`.
 #[cfg(target_os = "linux")]

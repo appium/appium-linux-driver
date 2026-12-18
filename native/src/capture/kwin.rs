@@ -82,9 +82,9 @@ impl Kwin {
     /// ScreenShot2: the caller gives a pipe, and KWin writes the image into it, on a thread of its own that goes on
     /// after the answer
     fn capture_to_pipe(&self, target: &Target, deadline: Instant) -> Result<Reply, CaptureError> {
-        let (reader, writer) = rustix::pipe::pipe()
+        let (reader, writer) = rustix::pipe::pipe_with(rustix::pipe::PipeFlags::CLOEXEC)
             .map_err(|e| CaptureError::Failed(format!("cannot open a pipe: {e}")))?;
-        // Only the reading end is made non-blocking: the writing end is shared with KWin, which expects to block
+        // Only the reading end is made non-blocking: the writing end is shared with KWin, which sets its own flags on it
         fcntl_setfl(
             &reader,
             fcntl_getfl(&reader).unwrap_or(OFlags::empty()) | OFlags::NONBLOCK,
@@ -185,10 +185,11 @@ fn read_pipe(
         }
         let mut fds = [PollFd::new(&reader, PollFlags::IN)];
         let wait = PIPE_POLL.min(deadline.saturating_duration_since(Instant::now()));
-        poll(
-            &mut fds,
-            Some(&rustix::time::Timespec::try_from(wait).unwrap_or_default()),
-        )?;
+        let timeout = rustix::time::Timespec::try_from(wait).unwrap_or_default();
+        match poll(&mut fds, Some(&timeout)) {
+            Err(rustix::io::Errno::INTR) => continue,
+            other => other?,
+        };
         match rustix::io::read(&reader, &mut chunk) {
             Ok(0) => return Ok(data),
             Ok(read) => {
