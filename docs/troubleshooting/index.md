@@ -9,18 +9,19 @@ appium driver doctor linux
 ```
 
 The required checks are Linux and the AT-SPI bus. The optional ones tell what the session offers, and a failure only
-means that a feature is not available. All of them only read; the helper check is the one that offers a fix, which
-builds the helper from source.
+means that a feature is not available. The diagnoses only read, with two exceptions: the doctor builds the helper from
+source by itself when the helper check fails (it runs `scripts/install.mjs` and needs Rust), and the session channels
+check is active, see below.
 
 | Check | What it shows |
 |--|--|
 | Native helper | The helper runs and speaks the protocol that the driver needs |
 | Display session | The session type and display |
-| Compositor | The version of GNOME Shell or KWin, and what it means: GNOME 45 for input and the versions that the extension lists (50 now) for the rest, KWin 6 for windows, 6.6 to type any character |
+| Compositor | The version of GNOME Shell or KWin, and what it means: GNOME 45 for input and the versions that the extension lists (50 now) for the rest, KWin 6 for windows, 6.5 for keysyms and 6.6 to type any character. These are the versions of the installed programs, and the running ones are older until you log in again after an upgrade |
 | Session environment | `XDG_RUNTIME_DIR` is a directory that you may write to, and the session bus can be found |
 | GNOME extension | On GNOME: the [extension](../guides/windows.md#gnome-shell-extension) is installed, the same as the one of the driver, listed for this shell version and enabled |
 | GNOME session | On GNOME: whether hot corners and animations are on, which a [session that nobody sits at](../guides/headless-sessions.md) wants off |
-| Session channels | Starts the helper and asks the compositor for input, the windows, a one-pixel screenshot and the clipboard, and shows the backend of each or why it is not available. This opens the input channel, takes a real screenshot and asks the owner of the clipboard for its data; the text is not shown |
+| Session channels | Starts the helper and asks the compositor for input, the windows, a one-pixel screenshot and the clipboard, and shows the backend of each or why it is not available. This opens the input channel, takes a real screenshot and asks the owner of the clipboard for its data; the text is not shown. On KDE the window listing loads and unloads a KWin script. Each request may take up to 25 s |
 
 ## "DBUS_SESSION_BUS_ADDRESS is not set"
 

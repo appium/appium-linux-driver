@@ -11,6 +11,8 @@ const answers = new Map<string, Promise<string | null>>();
 export interface Probe {
   /** The environment of the session */
   readonly env: NodeJS.ProcessEnv;
+  /** The id of the user that runs Appium, for the commands that look at processes */
+  readonly uid: string;
   /** @returns The output of the command, or null if it is not installed or fails */
   run(command: string, args: string[]): Promise<string | null>;
   /** @returns The content of the file, or null if it cannot be read */
@@ -24,6 +26,7 @@ export interface Probe {
 /** The probe of the host that Appium runs on */
 export const systemProbe: Probe = {
   env: process.env,
+  uid: String(process.getuid?.() ?? ''),
   async run(command, args) {
     // Several checks ask the same question, and a command that hangs should cost its time once
     const key = [command, ...args].join('\0');

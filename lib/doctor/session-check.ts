@@ -24,9 +24,11 @@ export abstract class OptionalSessionCheck implements IDoctorCheck {
     return true;
   }
 
-  /** Whether the session is GNOME; a headless one has no desktop name, so then it is whether GNOME Shell runs */
+  /** Whether the session is GNOME; a headless one has no desktop name, so then it is whether GNOME Shell runs for the user */
   protected async isGnome(): Promise<boolean> {
     const desktop = this.probe.env.XDG_CURRENT_DESKTOP;
-    return desktop ? /gnome/i.test(desktop) : (await this.probe.run('pgrep', ['-x', 'gnome-shell'])) !== null;
+    return desktop
+      ? /gnome/i.test(desktop)
+      : (await this.probe.run('pgrep', ['-u', this.probe.uid, '-x', 'gnome-shell'])) !== null;
   }
 }

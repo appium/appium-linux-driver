@@ -9,6 +9,7 @@ import {getModuleRoot} from '../utils/index.js';
 import {systemProbe} from './probe.js';
 import type {Probe} from './probe.js';
 import {OptionalSessionCheck} from './session-check.js';
+import {isSameOrNewer, parseGnomeShellVersion, parseKWinVersion, parseShellVersions} from './versions.js';
 
 /** The directory name and the id of the extension of the driver in GNOME Shell */
 const EXTENSION_UUID = 'windows@linux-driver.appium.io';
@@ -17,9 +18,11 @@ const GNOME_INPUT = 45;
 const KWIN_ALL_FEATURES = 6;
 /** The first KWin that types any character: 6.6, whose betas are tagged 6.5.90 (the helper uses the same) */
 const KWIN_ANY_CHARACTER = [6, 5, 90];
+/** The first KWin whose `fake_input` takes a keysym (version 6), though it only types those of the layout */
+const KWIN_LAYOUT_CHARACTERS = [6, 5, 0];
 const INSTALL_EXTENSION = 'appium driver run linux install-gnome-extension';
-/** A request that takes longer than this on a working compositor means that it is stuck */
-const CHANNEL_TIMEOUT_MS = 10_000;
+/** Above the longest that the helper itself waits for the compositor (20 s), so that its own error comes first */
+const CHANNEL_TIMEOUT_MS = 25_000;
 
 // Appium runs the checks in the order of the export names of this module, which is why they are named as they are:
 // the compositor, the environment, GNOME, and last the channels, which show the result of all of them.
@@ -48,7 +51,7 @@ export class OptionalCompositorCheck extends OptionalSessionCheck {
       }
     }
     if (!desktop || /kde|plasma/i.test(desktop)) {
-      const version = parseKWinVersion((await this.probe.run('kwin_wayland', ['--version'])) ?? undefined);
+      const version = parseKWinVersion(await this.probe.run('kwin_wayland', ['--version']));
       if (version) {
         found.push(describeKWin(version));
       } else {
@@ -63,7 +66,13 @@ export class OptionalCompositorCheck extends OptionalSessionCheck {
       );
     }
     const text = found.map((f) => f.text).join('; ');
-    return found.every((f) => f.supported) ? doctor.okOptional(text) : doctor.nokOptional(text);
+    // The versions are those of the installed programs; the helper goes by the running one, which an upgrade without a
+    // new login leaves older
+    return found.every((f) => f.supported)
+      ? doctor.okOptional(text)
+      : doctor.nokOptional(
+          `${text}. These are the installed programs; the running ones are older until you log in again after an upgrade`,
+        );
   }
 
   /** @returns What the user should do to make the check pass */
@@ -126,36 +135,45 @@ export class OptionalGnomeExtensionCheck extends OptionalSessionCheck {
     if (!(await this.isGnome())) {
       return doctor.okOptional('Skipped: the session is not GNOME');
     }
-    const installed = await this.readInstalled();
-    if (installed === null) {
+    const directory = await this.findInstalled();
+    if (directory === null) {
       return doctor.nokOptional(
         'The GNOME Shell extension of the driver is not installed; windows, screenshots and the clipboard need it',
       );
     }
-    const bundled = await this.probe.readText(path.join(this.bundledDirectory, 'extension.js'));
-    if (bundled !== null && installed !== bundled) {
+    // The shell reads the metadata of the installed copy, so that is the one that decides which versions it loads
+    const differs = async (file: string) => {
+      const bundled = await this.probe.readText(path.join(this.bundledDirectory, file));
+      return bundled !== null && bundled !== (await this.probe.readText(path.join(directory, file)));
+    };
+    if ((await differs('extension.js')) || (await differs('metadata.json'))) {
       return doctor.nokOptional(
         'The installed GNOME Shell extension differs from the one of the driver; install it again to get the current one',
       );
     }
     const shell = parseGnomeShellVersion(await this.probe.run('gnome-shell', ['--version']));
-    const listed = await readShellVersions(this.probe, this.bundledDirectory);
+    const listed = await readShellVersions(this.probe, directory);
     if (shell && listed && !listed.includes(shell)) {
       return doctor.nokOptional(
         `GNOME Shell ${shell} does not load the extension: it lists only the versions ${listed.join(', ')}`,
       );
     }
-    const [enabled, disabled] = await Promise.all([
-      this.probe.run('gsettings', ['get', 'org.gnome.shell', 'enabled-extensions']),
-      this.probe.run('gsettings', ['get', 'org.gnome.shell', 'disable-user-extensions']),
-    ]);
+    const [enabled, off, disabled] = await Promise.all(
+      ['enabled-extensions', 'disable-user-extensions', 'disabled-extensions'].map(
+        async (key) => await this.probe.run('gsettings', ['get', 'org.gnome.shell', key]),
+      ),
+    );
     if (enabled === null) {
       return doctor.okOptional('The extension is installed; gsettings is not available to tell whether it is enabled');
     }
     if (!enabled.includes(`'${EXTENSION_UUID}'`)) {
       return doctor.nokOptional('The GNOME Shell extension of the driver is installed but not enabled');
     }
-    if (disabled === 'true') {
+    // The shell drops what this list names, whatever the list of the enabled ones says
+    if (disabled?.includes(`'${EXTENSION_UUID}'`)) {
+      return doctor.nokOptional('The GNOME Shell extension of the driver is turned off (disabled-extensions)');
+    }
+    if (off === 'true') {
       return doctor.nokOptional(
         'GNOME Shell has user extensions disabled (disable-user-extensions), so it does not load the extension',
       );
@@ -170,19 +188,17 @@ export class OptionalGnomeExtensionCheck extends OptionalSessionCheck {
     return `Run ${cliConsole.styleText('bold', INSTALL_EXTENSION)}, then log out and in again: GNOME Shell loads extensions only when it starts`;
   }
 
-  /** @returns The `extension.js` of the first installation, the one of the user or a system-wide one; null if none */
-  private async readInstalled(): Promise<string | null> {
+  /** @returns The directory of the first installation, the one of the user or a system-wide one; null if none */
+  private async findInstalled(): Promise<string | null> {
     const {XDG_DATA_HOME: data, HOME: home, XDG_DATA_DIRS: dirs} = this.probe.env;
     const roots = [
       data || path.join(home || os.homedir(), '.local', 'share'),
       ...(dirs || '/usr/local/share:/usr/share').split(':').filter(Boolean),
     ];
     for (const root of roots) {
-      const found = await this.probe.readText(
-        path.join(root, 'gnome-shell', 'extensions', EXTENSION_UUID, 'extension.js'),
-      );
-      if (found !== null) {
-        return found;
+      const directory = path.join(root, 'gnome-shell', 'extensions', EXTENSION_UUID);
+      if (await this.probe.exists(path.join(directory, 'extension.js'))) {
+        return directory;
       }
     }
     return null;
@@ -255,10 +271,11 @@ export class OptionalSessionChannelsCheck extends OptionalSessionCheck {
     }
     const works: string[] = [];
     const fails: string[] = [];
+    const notAsked: string[] = [];
     try {
       for (const {name, method, params} of CHANNELS) {
         if (!helper.running) {
-          fails.push(`${name}: skipped, the helper stopped`);
+          notAsked.push(name);
           continue;
         }
         try {
@@ -278,7 +295,10 @@ export class OptionalSessionChannelsCheck extends OptionalSessionCheck {
     const summary = `Working: ${works.join(', ') || 'none'}`;
     return fails.length === 0
       ? doctor.okOptional(summary)
-      : doctor.nokOptional(`${summary}. Not working: ${fails.join('; ')}`);
+      : doctor.nokOptional(
+          `${summary}. Not working: ${fails.join('; ')}` +
+            (notAsked.length > 0 ? `. Not checked, since the helper stopped: ${notAsked.join(', ')}` : ''),
+        );
   }
 
   /** @returns What the user should do to make the check pass */
@@ -310,18 +330,6 @@ export class OptionalSessionChannelsCheck extends OptionalSessionCheck {
 /** Instance registered in the driver's doctor checks */
 export const optionalSessionChannelsCheck = new OptionalSessionChannelsCheck();
 
-/** @returns The major version of a `gnome-shell --version` output such as `GNOME Shell 50.1`, or null */
-export function parseGnomeShellVersion(output: string | null): number | null {
-  const major = /GNOME Shell (\d+)/.exec(output ?? '')?.[1];
-  return major ? Number(major) : null;
-}
-
-/** @returns The version of a `kwin_wayland --version` output such as `kwin 6.5.2` as [major, minor, patch], or null */
-export function parseKWinVersion(output: string | undefined): [number, number, number] | null {
-  const match = /(\d+)\.(\d+)(?:\.(\d+))?/.exec(output ?? '');
-  return match ? [Number(match[1]), Number(match[2]), Number(match[3] ?? 0)] : null;
-}
-
 /** The requests that show which compositor channel works: its name, the request and the parameters */
 const CHANNELS: {name: string; method: string; params: Record<string, unknown>}[] = [
   {name: 'input', method: 'input.info', params: {}},
@@ -338,15 +346,9 @@ interface Verdict {
   supported: boolean;
 }
 
-/** @returns The versions of GNOME Shell that the bundled extension lists, or null if its metadata cannot be read */
-async function readShellVersions(probe: Probe, bundledDirectory: string): Promise<number[] | null> {
-  try {
-    const metadata = JSON.parse((await probe.readText(path.join(bundledDirectory, 'metadata.json'))) ?? '');
-    const versions = (metadata['shell-version'] as unknown[]).map((v) => Number.parseInt(String(v), 10));
-    return versions.every(Number.isInteger) ? versions : null;
-  } catch {
-    return null;
-  }
+/** @returns The versions of GNOME Shell that the `metadata.json` in the directory lists, or null if it cannot be read */
+async function readShellVersions(probe: Probe, directory: string): Promise<number[] | null> {
+  return parseShellVersions(await probe.readText(path.join(directory, 'metadata.json')));
 }
 
 function describeGnome(major: number, listed: number[] | null): Verdict {
@@ -367,18 +369,12 @@ function describeKWin(version: [number, number, number]): Verdict {
   if (major < KWIN_ALL_FEATURES) {
     return {text: `${name}: the driver needs KWin ${KWIN_ALL_FEATURES} or newer`, supported: false};
   }
-  const types = isNewer(version, KWIN_ANY_CHARACTER) ? 'any character' : 'only the characters of the layout';
+  const types = isSameOrNewer(version, KWIN_ANY_CHARACTER)
+    ? 'any character'
+    : isSameOrNewer(version, KWIN_LAYOUT_CHARACTERS)
+      ? 'only the characters of the layout'
+      : 'only the characters of the US layout';
   return {text: `${name} (types ${types})`, supported: true};
-}
-
-/** @returns Whether the version is the same as or newer than the other, compared part by part */
-function isNewer(version: number[], other: number[]): boolean {
-  for (let i = 0; i < other.length; i++) {
-    if (version[i] !== other[i]) {
-      return version[i] > other[i];
-    }
-  }
-  return true;
 }
 
 function describeFailure(e: unknown): string {

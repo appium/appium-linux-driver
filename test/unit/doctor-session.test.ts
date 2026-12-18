@@ -9,9 +9,13 @@ import {
   OptionalGnomeExtensionCheck,
   OptionalGnomeSessionCheck,
   OptionalSessionChannelsCheck,
+} from '../../lib/doctor/session-checks.js';
+import {
+  isSameOrNewer,
   parseGnomeShellVersion,
   parseKWinVersion,
-} from '../../lib/doctor/session-checks.js';
+  parseShellVersions,
+} from '../../lib/doctor/versions.js';
 import {HelperRequestError} from '../../lib/helper/client.js';
 import {ERROR_UNAVAILABLE} from '../../lib/helper/protocol.js';
 
@@ -28,6 +32,7 @@ const METADATA = {'/bundle/metadata.json': JSON.stringify({'shell-version': ['50
 function createProbe({env = {}, commands = {}, files = {}, directories = []}: Host): Probe {
   return {
     env,
+    uid: '1000',
     run: async (command, args) => commands[[command, ...args].join(' ')] ?? null,
     readText: async (path) => files[path] ?? null,
     isWritableDirectory: async (path) => directories.includes(path),
@@ -55,7 +60,17 @@ describe('doctor session checks', () => {
       assert.equal(parseGnomeShellVersion('something else'), null);
       assert.deepEqual(parseKWinVersion('kwin 6.5.2'), [6, 5, 2]);
       assert.deepEqual(parseKWinVersion('kwin 6.6'), [6, 6, 0]);
-      assert.equal(parseKWinVersion(undefined), null);
+      assert.equal(parseKWinVersion(null), null);
+      assert.deepEqual(parseShellVersions('{"shell-version": ["50", "51"]}'), [50, 51]);
+      assert.equal(parseShellVersions('not json'), null);
+      assert.equal(parseShellVersions(null), null);
+    });
+
+    it('compares versions part by part, and the same version is not older', () => {
+      assert.equal(isSameOrNewer([6, 5, 90], [6, 5, 90]), true);
+      assert.equal(isSameOrNewer([6, 5, 89], [6, 5, 90]), false);
+      assert.equal(isSameOrNewer([6, 6, 0], [6, 5, 90]), true);
+      assert.equal(isSameOrNewer([7, 0, 0], [6, 5, 90]), true);
     });
   });
 
@@ -117,14 +132,16 @@ describe('doctor session checks', () => {
     });
 
     it('says what an older KWin cannot type, and counts the betas of 6.6 as 6.6', async () => {
-      const typing = async (version: string) =>
+      const readTyping = async (version: string) =>
         (await runCheck({env: {XDG_CURRENT_DESKTOP: 'KDE'}, commands: {'kwin_wayland --version': `kwin ${version}`}}))
           .message;
-      assert.match(await typing('6.5.2'), /only the characters of the layout/);
-      assert.match(await typing('6.5.89'), /only the characters of the layout/);
-      assert.match(await typing('6.5.90'), /any character/);
-      assert.match(await typing('6.6.0'), /any character/);
-      assert.match(await typing('7.0.0'), /any character/);
+      assert.match(await readTyping('6.4.5'), /only the characters of the US layout/);
+      assert.match(await readTyping('6.5.0'), /only the characters of the layout/);
+      assert.match(await readTyping('6.5.2'), /only the characters of the layout/);
+      assert.match(await readTyping('6.5.89'), /only the characters of the layout/);
+      assert.match(await readTyping('6.5.90'), /any character/);
+      assert.match(await readTyping('6.6.0'), /any character/);
+      assert.match(await readTyping('7.0.0'), /any character/);
     });
 
     it('fails for a KWin before 6', async () => {
@@ -143,6 +160,7 @@ describe('doctor session checks', () => {
       });
       assert.equal(other.ok, false);
       assert.match(other.message, /lists only 50/);
+      assert.match(other.message, /installed programs/);
       const old = await runCheck({
         env: {XDG_CURRENT_DESKTOP: 'GNOME'},
         commands: {'gnome-shell --version': 'GNOME Shell 44.0'},
@@ -223,10 +241,9 @@ describe('doctor session checks', () => {
       const result = await new OptionalSessionChannelsCheck(createProbe({}), start, 50).diagnose();
       assert.equal(result.ok, false);
       assert.match(result.message, /Working: input \(libei\)\./);
-      assert.match(
-        result.message,
-        /windows: no answer in 0\.05 s; screenshots: skipped, the helper stopped; clipboard: skipped/,
-      );
+      assert.match(result.message, /windows: no answer in 0\.05 s/);
+      assert.match(result.message, /Not checked, since the helper stopped: screenshots, clipboard/);
+      assert.doesNotMatch(result.message.split('. Not checked')[0], /screenshots/);
     });
 
     it('says that a helper that did not start is the problem', async () => {
@@ -246,7 +263,13 @@ describe('doctor session checks', () => {
     const env = {XDG_CURRENT_DESKTOP: 'GNOME', XDG_DATA_HOME: '/data'};
     const installed = '/data/gnome-shell/extensions/windows@linux-driver.appium.io/extension.js';
     const bundled = '/bundle/extension.js';
-    const current = {[installed]: 'v2', [bundled]: 'v2', ...METADATA};
+    const installedMetadata = '/data/gnome-shell/extensions/windows@linux-driver.appium.io/metadata.json';
+    const current = {
+      [installed]: 'v2',
+      [bundled]: 'v2',
+      ...METADATA,
+      [installedMetadata]: METADATA['/bundle/metadata.json'],
+    };
     const enabled = {'gsettings get org.gnome.shell enabled-extensions': "['windows@linux-driver.appium.io']"};
     const runCheck = (host: Host) => new OptionalGnomeExtensionCheck(createProbe(host), '/bundle').diagnose();
 
@@ -258,7 +281,13 @@ describe('doctor session checks', () => {
 
     it('finds a system-wide installation', async () => {
       const system = '/usr/share/gnome-shell/extensions/windows@linux-driver.appium.io/extension.js';
-      const result = await runCheck({env, files: {...METADATA, [bundled]: 'v2', [system]: 'v2'}, commands: enabled});
+      const files = {
+        ...METADATA,
+        [bundled]: 'v2',
+        [system]: 'v2',
+        [system.replace('extension.js', 'metadata.json')]: METADATA['/bundle/metadata.json'],
+      };
+      const result = await runCheck({env, files, commands: enabled});
       assert.equal(result.ok, true);
     });
 
@@ -270,6 +299,19 @@ describe('doctor session checks', () => {
       const result = await runCheck({env, files: {...current, [installed]: 'v1'}, commands: enabled});
       assert.equal(result.ok, false);
       assert.match(result.message, /differs from the one of the driver/);
+    });
+
+    it('fails when the installed metadata is older than the bundled one', async () => {
+      const files = {...current, '/bundle/metadata.json': '{"shell-version":["50","51"]}'};
+      const result = await runCheck({env, files, commands: enabled});
+      assert.equal(result.ok, false);
+      assert.match(result.message, /differs from the one of the driver/);
+    });
+
+    it('fails when the user turned it off', async () => {
+      const key = 'gsettings get org.gnome.shell disabled-extensions';
+      const commands = {...enabled, [key]: "['windows@linux-driver.appium.io']"};
+      assert.match((await runCheck({env, files: current, commands})).message, /turned off/);
     });
 
     it('fails when the shell is a version that the extension does not list', async () => {
@@ -304,7 +346,7 @@ describe('doctor session checks', () => {
     it('takes a session without a desktop name for GNOME when GNOME Shell runs', async () => {
       const bare = {XDG_DATA_HOME: '/data'};
       assert.match((await runCheck({env: bare, files: METADATA})).message, /Skipped/);
-      const result = await runCheck({env: bare, files: METADATA, commands: {'pgrep -x gnome-shell': ''}});
+      const result = await runCheck({env: bare, files: METADATA, commands: {'pgrep -u 1000 -x gnome-shell': ''}});
       assert.match(result.message, /not installed/);
     });
   });
