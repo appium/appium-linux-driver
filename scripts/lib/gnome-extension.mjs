@@ -39,6 +39,9 @@ async function install(options) {
     await setEnabled(true);
   }
   log('Log out and in again (GNOME Shell loads extensions when it starts) for the driver to see it.');
+  log(
+    'While it is enabled, any program on the session bus can read and move windows and take screenshots: do not enable it in a session that runs untrusted programs.',
+  );
 }
 
 async function uninstall(options) {

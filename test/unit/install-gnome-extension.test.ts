@@ -80,6 +80,12 @@ describe('install-gnome-extension and uninstall-gnome-extension scripts', () => 
     assert.ok(await hasFile(path.join(target, 'metadata.json')));
   });
 
+  it('tells what the extension lets any program on the session bus do', async () => {
+    const {stdout} = await run('install', '--dir', extensions, '--files-only');
+    assert.match(stdout, /any program on the session bus can read and move windows and take screenshots/);
+    assert.ok(!(await run('uninstall', '--dir', extensions, '--files-only')).stdout.includes('any program'));
+  });
+
   it('removes it again', async () => {
     await run('install', '--dir', extensions, '--files-only');
     assert.equal((await run('uninstall', '--dir', extensions, '--files-only')).code, 0);
