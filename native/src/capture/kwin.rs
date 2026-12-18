@@ -298,8 +298,8 @@ fn to_rgba(image: &Image, data: &[u8]) -> Result<Vec<u8>, CaptureError> {
     };
     let mut rgba = Vec::with_capacity(row * height);
     for line in data[..size].chunks_exact(stride) {
-        for pixel in line[..row].chunks_exact(4) {
-            rgba.extend_from_slice(&convert([pixel[0], pixel[1], pixel[2], pixel[3]]));
+        for pixel in line[..row].as_chunks::<4>().0 {
+            rgba.extend_from_slice(&convert(*pixel));
         }
     }
     Ok(rgba)
