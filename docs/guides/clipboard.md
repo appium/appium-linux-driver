@@ -16,16 +16,18 @@ text = base64.b64decode(driver.execute_script('linux: getClipboard', {})).decode
   helper starts on demand and runs until the session is deleted).
 - A text is at most 1 MiB and has no NUL character. A clipboard that holds a longer text fails to read with
   `unknown error`; one that holds no text (an image, for example) reads as an empty string.
+- Only these text types count as text, on both compositors: `text/plain;charset=utf-8`, `UTF8_STRING`, `text/plain`
+  and `STRING`. A clipboard that offers HTML or a file list (`text/uri-list`) but none of them reads as empty.
 - `image` and `url` are content types of other drivers that are not supported yet; they fail with
   `unsupported operation`, and any other type with `invalid argument`.
 - Reading asks the program that owns the clipboard, which hands it over only when it runs and answers. A program that is
-  stuck makes the command fail within 20 seconds with `unknown error`.
+  stuck makes the command fail with `unknown error`, after 20 seconds on KDE and 8 on GNOME.
 
 How the helper reaches the clipboard differs by compositor, since a Wayland client may read it only while it has the
 focus, unless the compositor lets it do so:
 
 - **KDE (KWin)** through the data-control protocol (`ext-data-control-v1` since KWin 6.4, `wlr-data-control-v1` in 6.0
-  to 6.3), which KWin offers to every program that is not sandboxed. No setup is needed.
+  to 6.3), which KWin offers to every program (from KWin 6.8 on not to sandboxed ones). No setup is needed.
 - **GNOME (Mutter)** has no such protocol, so the clipboard goes through the [extension of the driver](windows.md#gnome-shell-extension),
   which reads and sets it inside GNOME Shell. An extension that was installed before the clipboard was added does not
   have the methods: install it again and restart the shell, or the command fails with `unsupported operation` and says so.

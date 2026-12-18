@@ -9,9 +9,6 @@ declare module '../driver.js' {
   }
 }
 
-/** The types that mac2 and other drivers accept; only the first is supported */
-const KNOWN_TYPES = ['plaintext', 'image', 'url'];
-
 /**
  * Reads the text of the clipboard of the session. KDE (KWin) hands it over to the helper; GNOME does so through the
  * extension of the driver.
@@ -40,6 +37,11 @@ export async function linuxSetClipboard(this: LinuxDriver, content: string, cont
   await this.helper.setClipboardText(decodeText(content));
 }
 
+/** The types that mac2 and other drivers accept; only the first is supported */
+const KNOWN_TYPES = ['plaintext', 'image', 'url'];
+/** The longest text that the helper takes, in bytes of UTF-8 */
+const MAX_TEXT_BYTES = 1 << 20;
+
 function checkContentType(contentType: string): void {
   if (!KNOWN_TYPES.includes(contentType)) {
     throw new errors.InvalidArgumentError(
@@ -58,8 +60,16 @@ function decodeText(content: string): string {
   ) {
     throw new errors.InvalidArgumentError('The content must be base64');
   }
+  const bytes = Buffer.from(content, 'base64');
+  if (bytes.length > MAX_TEXT_BYTES) {
+    throw new errors.InvalidArgumentError(`The text is longer than ${MAX_TEXT_BYTES} bytes`);
+  }
+  if (bytes.includes(0)) {
+    throw new errors.InvalidArgumentError('The text contains a NUL character');
+  }
   try {
-    return new TextDecoder('utf-8', {fatal: true}).decode(Buffer.from(content, 'base64'));
+    // A leading U+FEFF is part of the text
+    return new TextDecoder('utf-8', {fatal: true, ignoreBOM: true}).decode(bytes);
   } catch {
     throw new errors.InvalidArgumentError('The content must be base64 of UTF-8 text');
   }

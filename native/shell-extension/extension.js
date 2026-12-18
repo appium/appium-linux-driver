@@ -109,11 +109,7 @@ export default class WindowsExtension extends Extension {
 
   /** The text of the clipboard, empty if it holds none; the owner of the clipboard has to hand it over */
   async GetClipboardTextAsync(_params, invocation) {
-    await this._answer(
-      invocation,
-      () => new Promise((resolve) => St.Clipboard.get_default().get_text(St.ClipboardType.CLIPBOARD, (_c, text) => resolve(text ?? ''))),
-      '(s)',
-    );
+    await this._answer(invocation, readClipboardText, '(s)');
   }
 
   SetClipboardText(text) {
@@ -199,6 +195,43 @@ function describe(w) {
 }
 
 class NoSuchWindow extends Error {}
+
+/** The text types that the clipboard is read as; the driver reads the same on KDE */
+const TEXT_TYPES = ['text/plain;charset=utf-8', 'UTF8_STRING', 'text/plain', 'STRING'];
+const MAX_TEXT_BYTES = 1 << 20;
+/** Less than the 10 s that the helper waits for an answer, so that no call stays open in the shell */
+const OWNER_TIMEOUT_SECONDS = 8;
+
+/** @returns The text of the clipboard, `''` if it offers no text; rejects if the owner fails to hand it over */
+function readClipboardText() {
+  const clipboard = St.Clipboard.get_default();
+  const offered = clipboard.get_mimetypes(St.ClipboardType.CLIPBOARD) ?? [];
+  if (!TEXT_TYPES.some((type) => offered.includes(type))) {
+    return Promise.resolve('');
+  }
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    const timer = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, OWNER_TIMEOUT_SECONDS, () => {
+      settled = true;
+      reject(new Error('the program that owns the clipboard did not hand it over in time'));
+      return GLib.SOURCE_REMOVE;
+    });
+    clipboard.get_text(St.ClipboardType.CLIPBOARD, (_clipboard, text) => {
+      if (settled) {
+        return;
+      }
+      settled = true;
+      GLib.source_remove(timer);
+      if (text == null) {
+        reject(new Error('the program that owns the clipboard did not hand over its text'));
+      } else if (new TextEncoder().encode(text).length > MAX_TEXT_BYTES) {
+        reject(new Error(`the clipboard holds more than ${MAX_TEXT_BYTES} bytes of text`));
+      } else {
+        resolve(text);
+      }
+    });
+  });
+}
 
 /** @returns The screen, or the area of it, as the bytes of a PNG */
 async function shoot(area) {

@@ -11,15 +11,17 @@ const CAPS = {
   'appium:automationName': 'Linux',
   'appium:appPath': TEST_APP,
 };
-const b64 = (text: string) => Buffer.from(text, 'utf8').toString('base64');
-const fromB64 = (text: string) => Buffer.from(text, 'base64').toString('utf8');
+const encodeBase64 = (text: string) => Buffer.from(text, 'utf8').toString('base64');
+const decodeBase64 = (text: string) => Buffer.from(text, 'base64').toString('utf8');
 
 // The headless session runs GNOME Shell with the extension of the driver, which reads and sets the clipboard
 describe('clipboard on GNOME Shell', {timeout: TEST_TIMEOUT}, () => {
   let driver: Browser;
   const set = async (text: string, contentType?: string) =>
-    await driver.executeScript('linux: setClipboard', [{content: b64(text), ...(contentType && {contentType})}]);
-  const get = async () => fromB64((await driver.executeScript('linux: getClipboard', [{}])) as string);
+    await driver.executeScript('linux: setClipboard', [
+      {content: encodeBase64(text), ...(contentType && {contentType})},
+    ]);
+  const get = async () => decodeBase64((await driver.executeScript('linux: getClipboard', [{}])) as string);
 
   beforeEach(async () => {
     driver = await remote({hostname: HOST, port: PORT, capabilities: CAPS, logLevel: 'error'});

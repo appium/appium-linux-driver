@@ -172,7 +172,8 @@ const MAX_LINE_BYTES: u64 = 8 << 20;
 
 enum Line {
     Text(String),
-    TooLong,
+    /// The id that the line starts with, 0 if it does not
+    TooLong(u64),
     Eof,
 }
 
@@ -187,6 +188,7 @@ fn read_line(reader: &mut impl BufRead, buf: &mut Vec<u8>) -> io::Result<Line> {
         return Ok(Line::Eof);
     }
     if buf.len() as u64 > MAX_LINE_BYTES && buf.last() != Some(&b'\n') {
+        let id = leading_id(buf);
         loop {
             buf.clear();
             let read = reader
@@ -197,14 +199,30 @@ fn read_line(reader: &mut impl BufRead, buf: &mut Vec<u8>) -> io::Result<Line> {
                 break;
             }
         }
-        return Ok(Line::TooLong);
+        return Ok(Line::TooLong(id));
     }
     Ok(Line::Text(String::from_utf8_lossy(buf).into_owned()))
 }
 
-fn too_long_response() -> String {
+/// The number of `{"id":<number>` at the start of a request line, which the driver writes first; 0 if there is none
+fn leading_id(line: &[u8]) -> u64 {
+    let digits = line
+        .strip_prefix(br#"{"id":"#)
+        .map(|rest| rest.iter().take_while(|b| b.is_ascii_digit()).count());
+    match digits {
+        Some(count @ 1..=19) => std::str::from_utf8(&line[6..6 + count])
+            .ok()
+            .and_then(|n| n.parse().ok())
+            .unwrap_or(0),
+        _ => 0,
+    }
+}
+
+/// The answer to a line that was too long to read. It carries the id of the request, so that the driver fails it at
+/// once instead of waiting for its timeout.
+fn too_long_response(id: u64) -> String {
     let response = Response {
-        id: 0,
+        id,
         result: None,
         error: Some(RpcError {
             code: ERROR_PARSE,
@@ -222,7 +240,7 @@ fn main() {
     loop {
         let out = match read_line(&mut stdin, &mut buf) {
             Ok(Line::Text(line)) => process_line(&mut domains, &line),
-            Ok(Line::TooLong) => Some(too_long_response()),
+            Ok(Line::TooLong(id)) => Some(too_long_response(id)),
             Ok(Line::Eof) | Err(_) => break,
         };
         if let Some(out) = out {
@@ -273,9 +291,30 @@ mod tests {
         let mut buf = Vec::new();
         let mut next = |reader: &mut io::Cursor<Vec<u8>>| read_line(reader, &mut buf).unwrap();
         assert!(matches!(next(&mut reader), Line::Text(t) if t == "first\n"));
-        assert!(matches!(next(&mut reader), Line::TooLong));
+        assert!(matches!(next(&mut reader), Line::TooLong(0)));
         assert!(matches!(next(&mut reader), Line::Text(t) if t == "second\n"));
         assert!(matches!(next(&mut reader), Line::Eof));
+    }
+
+    #[test]
+    fn answers_a_line_that_is_too_long_with_its_id() {
+        let long = "x".repeat(MAX_LINE_BYTES as usize + 10);
+        let data = format!("{{\"id\":42,\"method\":\"m\",\"params\":\"{long}\"}}\n");
+        let mut reader = io::Cursor::new(data.into_bytes());
+        let line = read_line(&mut reader, &mut Vec::new()).unwrap();
+        assert!(matches!(line, Line::TooLong(42)));
+        let v: Value = serde_json::from_str(&too_long_response(42)).unwrap();
+        assert_eq!(v["id"], 42);
+        assert_eq!(v["error"]["code"], ERROR_PARSE);
+    }
+
+    #[test]
+    fn reads_the_id_at_the_start_of_a_line() {
+        assert_eq!(leading_id(br#"{"id":7,"method":"x"}"#), 7);
+        assert_eq!(leading_id(br#"{"method":"x","id":7}"#), 0);
+        assert_eq!(leading_id(br#"{"id":-1}"#), 0);
+        assert_eq!(leading_id(br#"{"id":99999999999999999999}"#), 0);
+        assert_eq!(leading_id(b""), 0);
     }
 
     #[test]

@@ -13,15 +13,15 @@ import {
 import {FakeHelper} from '../helpers/fake-helper.js';
 import {createDriver, createHelper} from '../helpers/mouse-session.js';
 
-const b64 = (text: string) => Buffer.from(text, 'utf8').toString('base64');
+const encodeBase64 = (text: string) => Buffer.from(text, 'utf8').toString('base64');
 
 describe('clipboard', () => {
   it('sets the text from base64 and reads it back as base64', async () => {
     const helper = createHelper();
     const driver = createDriver(helper);
-    await driver.linuxSetClipboard(b64('héllo\nwörld ✓'));
+    await driver.linuxSetClipboard(encodeBase64('héllo\nwörld ✓'));
     assert.equal(helper.clipboard, 'héllo\nwörld ✓');
-    assert.equal(await driver.linuxGetClipboard(), b64('héllo\nwörld ✓'));
+    assert.equal(await driver.linuxGetClipboard(), encodeBase64('héllo\nwörld ✓'));
   });
 
   it('reads an empty clipboard as an empty string and sets an empty text', async () => {
@@ -41,11 +41,30 @@ describe('clipboard', () => {
     assert.deepEqual(helper.requests, []);
   });
 
+  it('keeps a leading byte order mark', async () => {
+    const helper = createHelper();
+    await createDriver(helper).linuxSetClipboard(encodeBase64('\uFEFFabc'));
+    assert.equal(helper.clipboard, '\uFEFFabc');
+  });
+
+  it('refuses a text that is too long or has a NUL character without asking the helper', async () => {
+    const helper = createHelper();
+    const driver = createDriver(helper);
+    for (const text of ['x'.repeat((1 << 20) + 1), 'a\0b']) {
+      await assert.rejects(async () => await driver.linuxSetClipboard(encodeBase64(text)), errors.InvalidArgumentError);
+    }
+    await driver.linuxSetClipboard(encodeBase64('x'.repeat(1 << 20)));
+    assert.equal(helper.requests.length, 1);
+  });
+
   it('tells a content type that is not known from one that is not supported yet', async () => {
     const driver = createDriver(createHelper());
     await assert.rejects(async () => await driver.linuxGetClipboard('video'), errors.InvalidArgumentError);
     await assert.rejects(async () => await driver.linuxGetClipboard('image'), errors.UnsupportedOperationError);
-    await assert.rejects(async () => await driver.linuxSetClipboard(b64('x'), 'url'), errors.UnsupportedOperationError);
+    await assert.rejects(
+      async () => await driver.linuxSetClipboard(encodeBase64('x'), 'url'),
+      errors.UnsupportedOperationError,
+    );
   });
 
   it('reports a session without a clipboard channel as unsupported', async () => {
@@ -56,7 +75,7 @@ describe('clipboard', () => {
   it('reports a text that the helper refuses as an invalid argument', async () => {
     const helper = new FakeHelper(new HelperRequestError('too long', ERROR_INVALID_PARAMS));
     await assert.rejects(
-      async () => await createDriver(helper).linuxSetClipboard(b64('x')),
+      async () => await createDriver(helper).linuxSetClipboard(encodeBase64('x')),
       errors.InvalidArgumentError,
     );
   });
