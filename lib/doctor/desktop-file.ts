@@ -1,4 +1,4 @@
-/** @returns The keys of the `[Desktop Entry]` group of a desktop file */
+/** @returns The keys of the `[Desktop Entry]` group of a desktop file, with the escapes of the values undone */
 export function parseDesktopEntry(text: string | null): Record<string, string> {
   const entry: Record<string, string> = {};
   let inEntry = false;
@@ -9,24 +9,38 @@ export function parseDesktopEntry(text: string | null): Record<string, string> {
     } else if (inEntry && !trimmed.startsWith('#')) {
       const at = trimmed.indexOf('=');
       if (at > 0) {
-        entry[trimmed.slice(0, at).trim()] = trimmed.slice(at + 1).trim();
+        entry[trimmed.slice(0, at).trim()] = unescapeValue(trimmed.slice(at + 1).trim());
       }
     }
   }
   return entry;
 }
 
-/** @returns The program of an `Exec` value: its first word, with the quoting of the desktop entry specification undone */
+/**
+ * @param exec - An `Exec` value as parsed by `parseDesktopEntry`
+ * @returns Its program, the first word, split as KWin does (QProcess::splitCommand): whitespace separates words, and
+ *   double quotes group them; a backslash and a percent sign mean nothing there
+ */
 export function parseExecProgram(exec: string | undefined): string | null {
   if (!exec) {
     return null;
   }
-  if (!exec.startsWith('"')) {
-    return exec.split(/\s/)[0].replace(/%%/g, '%') || null;
-  }
   let program = '';
-  for (let i = 1; i < exec.length && exec[i] !== '"'; i++) {
-    program += exec[i] === '\\' && i + 1 < exec.length ? exec[++i] : exec[i];
+  let quoted = false;
+  for (const char of exec.trimStart()) {
+    if (char === '"') {
+      quoted = !quoted;
+    } else if (!quoted && /\s/.test(char)) {
+      break;
+    } else {
+      program += char;
+    }
   }
-  return program.replace(/%%/g, '%');
+  return program || null;
+}
+
+/** The escapes of a value of a desktop file, as KConfig reads them: `\\`, `\s`, `\n`, `\t` and `\r` */
+function unescapeValue(value: string): string {
+  const escapes: Record<string, string> = {'\\': '\\', s: ' ', n: '\n', t: '\t', r: '\r'};
+  return value.replace(/\\(.)/g, (whole, char: string) => escapes[char] ?? whole);
 }
