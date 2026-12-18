@@ -17,6 +17,8 @@ export class FakeHelper {
   windows: CompositorWindow[] = [];
   /** The parameters of the `capture.screenshot` requests */
   readonly screenshots: Record<string, unknown>[] = [];
+  /** The text that `clipboard.setText` sets and `clipboard.getText` returns */
+  clipboard = '';
   /** With a size, `input.pointerMove` refuses positions outside it, as the compositor would */
   screen: {width: number; height: number} | null = null;
 
@@ -36,6 +38,13 @@ export class FakeHelper {
     if (method === 'capture.screenshot') {
       this.screenshots.push(params);
       return {backend: 'fake', png: 'iVBORw=='} as T;
+    }
+    if (method === 'clipboard.setText') {
+      this.clipboard = String(params.text);
+      return {backend: 'fake'} as T;
+    }
+    if (method === 'clipboard.getText') {
+      return {backend: 'fake', text: this.clipboard} as T;
     }
     if (method === 'window.list') {
       return {windows: this.windows.filter((w) => w.pid === params.pid)} as T;

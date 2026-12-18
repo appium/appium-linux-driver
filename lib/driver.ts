@@ -15,6 +15,7 @@ import {AtspiSession, SUPPORTED_STRATEGIES, WindowGoneError, launchApp, terminat
 import type {AppInfo, ObjectRef} from './atspi/index.js';
 import {linuxScroll, performActions, releaseActions} from './commands/actions.js';
 import {linuxListApplications} from './commands/applications.js';
+import {linuxGetClipboard, linuxSetClipboard} from './commands/clipboard.js';
 import {
   clear,
   click,
@@ -249,6 +250,9 @@ Object.assign(LinuxDriver.prototype, {
   execute,
   // find
   findElOrEls,
+  // clipboard
+  linuxGetClipboard,
+  linuxSetClipboard,
   // screenshot
   getScreenshot,
   getElementScreenshot,

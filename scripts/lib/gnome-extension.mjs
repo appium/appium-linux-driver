@@ -40,7 +40,7 @@ async function install(options) {
   }
   log('Log out and in again (GNOME Shell loads extensions when it starts) for the driver to see it.');
   log(
-    'While it is enabled, any program on the session bus can read and move windows and take screenshots: do not enable it in a session that runs untrusted programs.',
+    'While it is enabled, any program on the session bus can read and move windows, take screenshots and read and set the clipboard: do not enable it in a session that runs untrusted programs.',
   );
 }
 

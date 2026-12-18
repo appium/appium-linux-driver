@@ -2,6 +2,7 @@ import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import Meta from 'gi://Meta';
 import Shell from 'gi://Shell';
+import St from 'gi://St';
 import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
@@ -106,9 +107,22 @@ export default class WindowsExtension extends Extension {
     });
   }
 
-  async _answer(invocation, take) {
+  /** The text of the clipboard, empty if it holds none; the owner of the clipboard has to hand it over */
+  async GetClipboardTextAsync(_params, invocation) {
+    await this._answer(
+      invocation,
+      () => new Promise((resolve) => St.Clipboard.get_default().get_text(St.ClipboardType.CLIPBOARD, (_c, text) => resolve(text ?? ''))),
+      '(s)',
+    );
+  }
+
+  SetClipboardText(text) {
+    St.Clipboard.get_default().set_text(St.ClipboardType.CLIPBOARD, text);
+  }
+
+  async _answer(invocation, take, format = '(ay)') {
     try {
-      invocation.return_value(new GLib.Variant('(ay)', [await take()]));
+      invocation.return_value(new GLib.Variant(format, [await take()]));
     } catch (e) {
       const name = e instanceof NoSuchWindow ? 'NoSuchWindow' : 'Failed';
       invocation.return_dbus_error(`io.appium.LinuxDriver.Error.${name}`, String(e?.message ?? e));
@@ -148,6 +162,8 @@ const INTERFACE = `
       <arg type="i" direction="in" name="width"/><arg type="i" direction="in" name="height"/>
       <arg type="ay" direction="out" name="png"/>
     </method>
+    <method name="GetClipboardText"><arg type="s" direction="out" name="text"/></method>
+    <method name="SetClipboardText"><arg type="s" direction="in" name="text"/></method>
   </interface>
 </node>`;
 

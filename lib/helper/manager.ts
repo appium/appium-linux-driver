@@ -4,8 +4,16 @@ import {errors} from 'appium/driver.js';
 import {HelperCapture} from './capture.js';
 import type {ScreenshotTarget} from './capture.js';
 import {HelperClient, resolveHelperPath} from './client.js';
+import {HelperClipboard} from './clipboard.js';
 import {HelperInput} from './input.js';
-import {CAPTURE_PROTOCOL, INPUT_PROTOCOL, POINTER_PROTOCOL, SCROLL_PROTOCOL, WINDOW_PROTOCOL} from './protocol.js';
+import {
+  CAPTURE_PROTOCOL,
+  CLIPBOARD_PROTOCOL,
+  INPUT_PROTOCOL,
+  POINTER_PROTOCOL,
+  SCROLL_PROTOCOL,
+  WINDOW_PROTOCOL,
+} from './protocol.js';
 import type {HelperInfo} from './protocol.js';
 import {convertToDriverError} from './request.js';
 import type {HelperRequester} from './request.js';
@@ -135,6 +143,26 @@ export class HelperManager {
    */
   async screenshot(target: ScreenshotTarget = {}): Promise<string> {
     return await new HelperCapture(await this.acquire(CAPTURE_PROTOCOL)).screenshot(target);
+  }
+
+  /**
+   * Reads the text of the clipboard; see `HelperClipboard.getText`.
+   *
+   * @throws {errors.UnsupportedOperationError} If the helper is not installed, too old, or the session has no clipboard channel
+   * @throws {errors.UnknownError} If the program that owns the clipboard did not hand it over
+   */
+  async getClipboardText(): Promise<string> {
+    return await new HelperClipboard(await this.acquire(CLIPBOARD_PROTOCOL)).getText();
+  }
+
+  /**
+   * Sets the text of the clipboard; see `HelperClipboard.setText`.
+   *
+   * @throws {errors.UnsupportedOperationError} If the helper is not installed, too old, or the session has no clipboard channel
+   * @throws {errors.InvalidArgumentError} If the text is longer than 1 MiB or has a NUL character
+   */
+  async setClipboardText(text: string): Promise<void> {
+    await new HelperClipboard(await this.acquire(CLIPBOARD_PROTOCOL)).setText(text);
   }
 
   /** Releases the keys and buttons that actions hold; does nothing if the helper is not running */

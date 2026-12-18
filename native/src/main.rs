@@ -2,9 +2,10 @@
 //!
 //! Speaks newline-delimited JSON-RPC on stdin/stdout (see `lib/helper/protocol.ts`); logs go to stderr.
 //! Input injection (libei, KWin's `fake_input`) lives in `input`, window geometry (KWin scripting) in `window` and
-//! screenshots in `capture`. Input and capture hand out file descriptors, which Node.js cannot receive.
+//! screenshots in `capture` and the clipboard in `clipboard`. Input and capture hand out file descriptors, which Node.js cannot receive.
 
 mod capture;
+mod clipboard;
 mod compositor;
 mod input;
 mod window;
@@ -14,10 +15,11 @@ use serde_json::{json, Value};
 use std::io::{self, BufRead, Read, Write};
 
 use capture::{Capture, CaptureError};
+use clipboard::{Clipboard, ClipboardError};
 use input::{Input, InputError};
 use window::{WindowError, Windows};
 
-const PROTOCOL_VERSION: u32 = 6;
+const PROTOCOL_VERSION: u32 = 7;
 const ERROR_METHOD_NOT_FOUND: i32 = -32601;
 const ERROR_INVALID_PARAMS: i32 = -32602;
 const ERROR_INTERNAL: i32 = -32603;
@@ -55,6 +57,7 @@ struct Domains {
     input: Input,
     windows: Windows,
     capture: Capture,
+    clipboard: Clipboard,
 }
 
 impl Domains {
@@ -63,6 +66,7 @@ impl Domains {
             input: Input::new(),
             windows: Windows::new(),
             capture: Capture::new(),
+            clipboard: Clipboard::new(),
         }
     }
 }
@@ -106,6 +110,19 @@ impl From<CaptureError> for RpcError {
     }
 }
 
+impl From<ClipboardError> for RpcError {
+    fn from(e: ClipboardError) -> Self {
+        match e {
+            ClipboardError::Unavailable(m) => rpc_error(ERROR_UNAVAILABLE, m),
+            ClipboardError::MethodNotFound(m) => rpc_error(ERROR_METHOD_NOT_FOUND, m),
+            ClipboardError::InvalidParams(m) => rpc_error(ERROR_INVALID_PARAMS, m),
+            ClipboardError::Failed(m) | ClipboardError::Disconnected(m) => {
+                rpc_error(ERROR_INTERNAL, m)
+            }
+        }
+    }
+}
+
 fn handle(domains: &mut Domains, req: &Request) -> Result<Value, RpcError> {
     match req.method.as_str() {
         "ping" => Ok(json!({ "pong": true })),
@@ -115,6 +132,7 @@ fn handle(domains: &mut Domains, req: &Request) -> Result<Value, RpcError> {
         method if input::handles(method) => Ok(domains.input.call(method, &req.params)?),
         method if window::handles(method) => Ok(domains.windows.call(method, &req.params)?),
         method if capture::handles(method) => Ok(domains.capture.call(method, &req.params)?),
+        method if clipboard::handles(method) => Ok(domains.clipboard.call(method, &req.params)?),
         other => Err(rpc_error(
             ERROR_METHOD_NOT_FOUND,
             format!("method '{other}' is not implemented"),
@@ -150,7 +168,7 @@ fn process_line(domains: &mut Domains, line: &str) -> Option<String> {
 }
 
 /// A request line longer than this is refused, so that a client cannot make the helper buffer without end
-const MAX_LINE_BYTES: u64 = 1 << 20;
+const MAX_LINE_BYTES: u64 = 8 << 20;
 
 enum Line {
     Text(String),
@@ -289,6 +307,18 @@ mod tests {
         let v = run(
             r#"{"id":8,"method":"capture.screenshot","params":{"area":{"x":0,"y":0,"width":0,"height":5}}}"#,
         );
+        assert_eq!(v["error"]["code"], ERROR_INVALID_PARAMS);
+    }
+
+    #[test]
+    fn reports_an_unknown_clipboard_method_as_not_found() {
+        let v = run(r#"{"id":9,"method":"clipboard.nope"}"#);
+        assert_eq!(v["error"]["code"], ERROR_METHOD_NOT_FOUND);
+    }
+
+    #[test]
+    fn reports_a_clipboard_text_with_a_nul_as_invalid() {
+        let v = run(r#"{"id":10,"method":"clipboard.setText","params":{"text":"a\u0000b"}}"#);
         assert_eq!(v["error"]["code"], ERROR_INVALID_PARAMS);
     }
 

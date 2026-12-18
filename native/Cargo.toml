@@ -3,7 +3,7 @@ name = "appium-linux-helper"
 version = "0.0.0"
 edition = "2021"
 rust-version = "1.89"
-description = "Native helper of appium-linux-driver: input injection (libei, KWin), window geometry and screenshots"
+description = "Native helper of appium-linux-driver: input injection (libei, KWin), window geometry, screenshots and the clipboard"
 license = "Apache-2.0"
 publish = false
 
@@ -24,4 +24,5 @@ rustix = { version = "1", features = ["event", "time", "fs", "pipe"] }
 wayland-client = "0.31"
 wayland-protocols = { version = "0.32", features = ["client", "unstable"] }
 wayland-scanner = "0.31"
+wl-clipboard-rs = "0.9.5"
 xkeysym = "0.2"

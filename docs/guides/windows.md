@@ -54,7 +54,7 @@ smaller by the title bar.
 
 ## GNOME Shell extension
 
-The extension lets the native helper ask GNOME Shell for the windows and for screenshots (`io.appium.LinuxDriver.Windows` on the session
+The extension lets the native helper ask GNOME Shell for the windows, for screenshots and for the clipboard (`io.appium.LinuxDriver.Windows` on the session
 bus). It lives in `native/shell-extension` of the driver, supports GNOME Shell 50, and is installed with a driver script:
 
 ```bash
@@ -75,9 +75,9 @@ scripts take these options after `--`:
 
 The extension also serves while the screen is locked. If GNOME Shell has user extensions disabled (`disable-user-extensions`), the script warns, since the shell will not load it then.
 
-While it is enabled, any program on the session bus of the user can read and move the windows of the user and take
-screenshots of the screen, which is what the extension is for; do not enable it in a session that runs untrusted programs. Without the extension the
-window commands and screenshots fail with `unsupported operation` and the reason, and `getWindowRect` falls back to the toolkit.
+While it is enabled, any program on the session bus of the user can read and move the windows of the user, take
+screenshots of the screen and read and set the clipboard, which is what the extension is for; do not enable it in a session that runs untrusted programs. Without the extension the
+window commands, screenshots and the clipboard fail with `unsupported operation` and the reason, and `getWindowRect` falls back to the toolkit.
 
 A session that nobody sits at also needs hot corners and animations off
 (`appium driver run linux configure-gnome-session`) and `APPIUM_LINUX_FOCUS_NEW_WINDOWS=1` in the environment of the
