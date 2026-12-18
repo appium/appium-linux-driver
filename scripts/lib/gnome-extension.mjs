@@ -9,6 +9,7 @@ import {fileURLToPath} from 'node:url';
 import {promisify} from 'node:util';
 
 import {GsettingsMissingError, gsettings} from './gsettings.mjs';
+import {resolveFromShell} from './paths.mjs';
 
 const exec = promisify(execFile);
 const source = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'native', 'shell-extension');
@@ -52,7 +53,7 @@ export async function uninstall(options) {
 
 function getExtensionsDir(options) {
   return (
-    options.dir ??
+    (options.dir && resolveFromShell(options.dir)) ||
     path.join(process.env.XDG_DATA_HOME || path.join(os.homedir(), '.local', 'share'), 'gnome-shell', 'extensions')
   );
 }

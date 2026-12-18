@@ -163,6 +163,19 @@ describe('configure-gnome-session script', {skip: process.platform === 'win32'},
     assert.match(other.stderr, /GNOME Shell 49.*supports 50 only/);
   });
 
+  it('counts a relative --dir from the directory of the shell, not from the one that the script runs in', async () => {
+    const shell = path.join(dir, 'shell');
+    await mkdir(shell);
+    const elsewhere = path.join(dir, 'install-dir');
+    await mkdir(elsewhere);
+    await exec(process.execPath, [SCRIPT, '--files-only', '--dir', 'ext'], {
+      cwd: elsewhere,
+      env: {PATH: bin, INIT_CWD: shell},
+    });
+    assert.ok(await hasFile(path.join(shell, 'ext', uuid, 'metadata.json')));
+    assert.ok(!(await hasFile(path.join(elsewhere, 'ext'))));
+  });
+
   it('refuses unknown options, a missing value and stray arguments, naming the script', async () => {
     assert.match((await runScript('--nope')).stderr, /configure-gnome-session: .*Unknown option '--nope'/);
     assert.match((await runScript('--dir')).stderr, /configure-gnome-session: .*argument missing/);

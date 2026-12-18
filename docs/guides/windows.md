@@ -73,7 +73,7 @@ and gives the settings their defaults back. The script takes these options after
 | `--restore` | Undoes it: removes the extension and resets hot corners and animations |
 | `--keep-settings` | Leaves hot corners and animations alone, for a desktop that you also use by hand; the extension is still enabled |
 | `--files-only` | Only copies or removes the files of the extension, and changes no setting, neither the enabled extensions nor hot corners and animations; enable it yourself, for example with `gnome-extensions enable windows@linux-driver.appium.io` |
-| `--dir <path>` | Uses this extensions directory instead of the one of the user |
+| `--dir <path>` | Uses this extensions directory instead of the one of the user; a relative path counts from the directory of your shell |
 
 The extension also serves while the screen is locked. If GNOME Shell has user extensions disabled (`disable-user-extensions`), the script warns, since the shell will not load it then.
 
