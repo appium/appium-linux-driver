@@ -2,12 +2,13 @@ import assert from 'node:assert/strict';
 import {describe, it} from 'node:test';
 
 import type {Probe} from '../../lib/doctor/probe.js';
+import * as sessionChecks from '../../lib/doctor/session-checks.js';
 import {
-  OptionalChannelsCheck,
   OptionalCompositorCheck,
+  OptionalEnvironmentCheck,
   OptionalGnomeExtensionCheck,
   OptionalGnomeSessionCheck,
-  OptionalSessionEnvironmentCheck,
+  OptionalSessionChannelsCheck,
   parseGnomeShellVersion,
   parseKWinVersion,
 } from '../../lib/doctor/session-checks.js';
@@ -21,6 +22,8 @@ interface Host {
   directories?: string[];
 }
 
+const METADATA = {'/bundle/metadata.json': JSON.stringify({'shell-version': ['50']})};
+
 /** A host that has only what the test gives it */
 function createProbe({env = {}, commands = {}, files = {}, directories = []}: Host): Probe {
   return {
@@ -33,22 +36,36 @@ function createProbe({env = {}, commands = {}, files = {}, directories = []}: Ho
 }
 
 describe('doctor session checks', () => {
+  it('runs in the order that explains the result before it shows it: the channels come last', () => {
+    const names = Object.values(sessionChecks)
+      .filter((x) => typeof (x as {diagnose?: unknown})?.diagnose === 'function')
+      .map((x) => x.constructor.name);
+    assert.deepEqual(names, [
+      'OptionalCompositorCheck',
+      'OptionalEnvironmentCheck',
+      'OptionalGnomeExtensionCheck',
+      'OptionalGnomeSessionCheck',
+      'OptionalSessionChannelsCheck',
+    ]);
+  });
+
   describe('versions', () => {
     it('reads the versions that the compositors print', () => {
       assert.equal(parseGnomeShellVersion('GNOME Shell 50.1'), 50);
       assert.equal(parseGnomeShellVersion('something else'), null);
-      assert.deepEqual(parseKWinVersion('kwin 6.5.2'), [6, 5]);
+      assert.deepEqual(parseKWinVersion('kwin 6.5.2'), [6, 5, 2]);
+      assert.deepEqual(parseKWinVersion('kwin 6.6'), [6, 6, 0]);
       assert.equal(parseKWinVersion(undefined), null);
     });
   });
 
-  describe('OptionalSessionEnvironmentCheck', () => {
+  describe('OptionalEnvironmentCheck', () => {
     it('passes with a writable runtime directory and the session bus', async () => {
       const probe = createProbe({
         env: {XDG_RUNTIME_DIR: '/run/user/1000', DBUS_SESSION_BUS_ADDRESS: 'unix:path=/run/user/1000/bus'},
         directories: ['/run/user/1000'],
       });
-      assert.equal((await new OptionalSessionEnvironmentCheck(probe).diagnose()).ok, true);
+      assert.equal((await new OptionalEnvironmentCheck(probe).diagnose()).ok, true);
     });
 
     it('finds the bus of a systemd session by its place when the variable is not set', async () => {
@@ -56,11 +73,11 @@ describe('doctor session checks', () => {
         env: {XDG_RUNTIME_DIR: '/run/user/1000'},
         directories: ['/run/user/1000', '/run/user/1000/bus'],
       });
-      assert.equal((await new OptionalSessionEnvironmentCheck(probe).diagnose()).ok, true);
+      assert.equal((await new OptionalEnvironmentCheck(probe).diagnose()).ok, true);
     });
 
     it('names each thing that is missing', async () => {
-      const result = await new OptionalSessionEnvironmentCheck(createProbe({})).diagnose();
+      const result = await new OptionalEnvironmentCheck(createProbe({})).diagnose();
       assert.equal(result.ok, false);
       assert.match(result.message, /XDG_RUNTIME_DIR is not set/);
       assert.match(result.message, /DBUS_SESSION_BUS_ADDRESS is not set/);
@@ -68,42 +85,65 @@ describe('doctor session checks', () => {
 
     it('fails for a runtime directory that is not writable', async () => {
       const probe = createProbe({env: {XDG_RUNTIME_DIR: '/run/user/0', DBUS_SESSION_BUS_ADDRESS: 'unix:path=/x'}});
-      assert.match(
-        (await new OptionalSessionEnvironmentCheck(probe).diagnose()).message,
-        /not a directory that you may write to/,
-      );
+      const result = await new OptionalEnvironmentCheck(probe).diagnose();
+      assert.match(result.message, /not a directory that you may write to/);
     });
   });
 
   describe('OptionalCompositorCheck', () => {
-    const check = (host: Host) => new OptionalCompositorCheck(createProbe(host)).diagnose();
+    const runCheck = (host: Host) =>
+      new OptionalCompositorCheck(createProbe({...host, files: {...METADATA, ...host.files}}), '/bundle').diagnose();
 
-    it('accepts GNOME Shell 50 and KWin 6.6', async () => {
-      const gnome = await check({
+    it('accepts the GNOME Shell that the extension lists and KWin 6.6', async () => {
+      const gnome = await runCheck({
         env: {XDG_CURRENT_DESKTOP: 'GNOME'},
         commands: {'gnome-shell --version': 'GNOME Shell 50.1'},
       });
       assert.deepEqual([gnome.ok, gnome.message], [true, 'GNOME Shell 50']);
-      const kde = await check({env: {XDG_CURRENT_DESKTOP: 'KDE'}, commands: {'kwin_wayland --version': 'kwin 6.6.1'}});
-      assert.deepEqual([kde.ok, kde.message], [true, 'KWin 6.6 (types any character)']);
-    });
-
-    it('says what an older KWin cannot type', async () => {
-      const result = await check({
+      const kde = await runCheck({
         env: {XDG_CURRENT_DESKTOP: 'KDE'},
-        commands: {'kwin_wayland --version': 'kwin 6.5.2'},
+        commands: {'kwin_wayland --version': 'kwin 6.6.1'},
       });
-      assert.match(result.message, /only the characters of the layout/);
+      assert.deepEqual([kde.ok, kde.message], [true, 'KWin 6.6.1 (types any character)']);
     });
 
-    it('fails for a GNOME that the extension does not support, or one without libei', async () => {
-      const other = await check({
+    it('takes the versions of the extension from its metadata', async () => {
+      const result = await runCheck({
+        env: {XDG_CURRENT_DESKTOP: 'GNOME'},
+        commands: {'gnome-shell --version': 'GNOME Shell 51.0'},
+        files: {'/bundle/metadata.json': JSON.stringify({'shell-version': ['50', '51']})},
+      });
+      assert.equal(result.ok, true);
+    });
+
+    it('says what an older KWin cannot type, and counts the betas of 6.6 as 6.6', async () => {
+      const typing = async (version: string) =>
+        (await runCheck({env: {XDG_CURRENT_DESKTOP: 'KDE'}, commands: {'kwin_wayland --version': `kwin ${version}`}}))
+          .message;
+      assert.match(await typing('6.5.2'), /only the characters of the layout/);
+      assert.match(await typing('6.5.89'), /only the characters of the layout/);
+      assert.match(await typing('6.5.90'), /any character/);
+      assert.match(await typing('6.6.0'), /any character/);
+      assert.match(await typing('7.0.0'), /any character/);
+    });
+
+    it('fails for a KWin before 6', async () => {
+      const result = await runCheck({
+        env: {XDG_CURRENT_DESKTOP: 'KDE'},
+        commands: {'kwin_wayland --version': 'kwin 5.27.0'},
+      });
+      assert.equal(result.ok, false);
+      assert.match(result.message, /needs KWin 6/);
+    });
+
+    it('fails for a GNOME that the extension does not list, or one without libei', async () => {
+      const other = await runCheck({
         env: {XDG_CURRENT_DESKTOP: 'GNOME'},
         commands: {'gnome-shell --version': 'GNOME Shell 49.2'},
       });
       assert.equal(other.ok, false);
-      assert.match(other.message, /supports only 50/);
-      const old = await check({
+      assert.match(other.message, /lists only 50/);
+      const old = await runCheck({
         env: {XDG_CURRENT_DESKTOP: 'GNOME'},
         commands: {'gnome-shell --version': 'GNOME Shell 44.0'},
       });
@@ -111,32 +151,44 @@ describe('doctor session checks', () => {
     });
 
     it('looks for both when the session has no desktop name', async () => {
-      const result = await check({commands: {'kwin_wayland --version': 'kwin 6.6.0'}});
+      const result = await runCheck({commands: {'kwin_wayland --version': 'kwin 6.6.0'}});
       assert.equal(result.ok, true);
       assert.match(result.message, /KWin 6.6/);
     });
 
-    it('fails when no compositor is installed', async () => {
-      const result = await check({env: {XDG_CURRENT_DESKTOP: 'XFCE'}});
+    it('fails when no compositor is installed, without a dangling colon for a desktop that it does not look for', async () => {
+      const result = await runCheck({env: {XDG_CURRENT_DESKTOP: 'XFCE'}});
       assert.equal(result.ok, false);
-      assert.match(result.message, /No supported compositor/);
+      assert.match(result.message, /^No supported compositor was found for the desktop 'XFCE'\. The driver needs/);
     });
   });
 
-  describe('OptionalChannelsCheck', () => {
-    const helper = (answers: Record<string, unknown>) => {
-      const stopped: string[] = [];
+  describe('OptionalSessionChannelsCheck', () => {
+    interface Answers {
+      [method: string]: unknown;
+    }
+    const createHelper = (answers: Answers, hang: string[] = []) => {
+      const state = {running: true, stops: 0};
       return {
-        stopped,
+        state,
         start: () => ({
+          get running() {
+            return state.running;
+          },
           request: async <T>(method: string): Promise<T> => {
+            if (hang.includes(method)) {
+              return await new Promise<T>(() => {});
+            }
             const answer = answers[method];
             if (answer instanceof Error) {
               throw answer;
             }
             return answer as T;
           },
-          stop: async () => void stopped.push('stopped'),
+          stop: async () => {
+            state.running = false;
+            state.stops++;
+          },
         }),
       };
     };
@@ -148,26 +200,44 @@ describe('doctor session checks', () => {
     };
 
     it('lists the backends of the channels that work, and stops the helper', async () => {
-      const {start, stopped} = helper(working);
-      const result = await new OptionalChannelsCheck(createProbe({}), start).diagnose();
+      const {start, state} = createHelper(working);
+      const result = await new OptionalSessionChannelsCheck(createProbe({}), start).diagnose();
       assert.deepEqual(
         [result.ok, result.message],
         [true, 'Working: input (libei), windows (mutter), screenshots (mutter), clipboard (mutter)'],
       );
-      assert.equal(stopped.length, 1);
+      assert.ok(state.stops >= 1);
     });
 
     it('reports the reason of each channel that does not', async () => {
       const unavailable = new HelperRequestError('the extension is not enabled', ERROR_UNAVAILABLE);
-      const {start} = helper({...working, 'window.list': unavailable, 'capture.screenshot': unavailable});
-      const result = await new OptionalChannelsCheck(createProbe({}), start).diagnose();
+      const {start} = createHelper({...working, 'window.list': unavailable, 'capture.screenshot': unavailable});
+      const result = await new OptionalSessionChannelsCheck(createProbe({}), start).diagnose();
       assert.equal(result.ok, false);
       assert.match(result.message, /Working: input \(libei\), clipboard \(mutter\)/);
       assert.match(result.message, /windows: the extension is not enabled; screenshots: the extension is not enabled/);
     });
 
+    it('stops at a request that does not answer and does not blame the others for it', async () => {
+      const {start} = createHelper(working, ['window.list']);
+      const result = await new OptionalSessionChannelsCheck(createProbe({}), start, 50).diagnose();
+      assert.equal(result.ok, false);
+      assert.match(result.message, /Working: input \(libei\)\./);
+      assert.match(
+        result.message,
+        /windows: no answer in 0\.05 s; screenshots: skipped, the helper stopped; clipboard: skipped/,
+      );
+    });
+
+    it('says that a helper that did not start is the problem', async () => {
+      const dead = {running: false, request: async <T>() => ({}) as T, stop: async () => {}};
+      const result = await new OptionalSessionChannelsCheck(createProbe({}), () => dead).diagnose();
+      assert.equal(result.ok, false);
+      assert.match(result.message, /did not start/);
+    });
+
     it('is skipped without a helper', async () => {
-      const result = await new OptionalChannelsCheck(createProbe({}), () => null).diagnose();
+      const result = await new OptionalSessionChannelsCheck(createProbe({}), () => null).diagnose();
       assert.deepEqual([result.ok, result.message], [true, 'Skipped: there is no native helper to ask']);
     });
   });
@@ -176,45 +246,65 @@ describe('doctor session checks', () => {
     const env = {XDG_CURRENT_DESKTOP: 'GNOME', XDG_DATA_HOME: '/data'};
     const installed = '/data/gnome-shell/extensions/windows@linux-driver.appium.io/extension.js';
     const bundled = '/bundle/extension.js';
+    const current = {[installed]: 'v2', [bundled]: 'v2', ...METADATA};
     const enabled = {'gsettings get org.gnome.shell enabled-extensions': "['windows@linux-driver.appium.io']"};
-    const check = (host: Host) => new OptionalGnomeExtensionCheck(createProbe(host), '/bundle').diagnose();
+    const runCheck = (host: Host) => new OptionalGnomeExtensionCheck(createProbe(host), '/bundle').diagnose();
 
     it('passes when it is installed, current and enabled', async () => {
-      const result = await check({env, files: {[installed]: 'v2', [bundled]: 'v2'}, commands: enabled});
+      const result = await runCheck({env, files: current, commands: enabled});
       assert.match(result.message, /installed and enabled/);
       assert.equal(result.ok, true);
     });
 
+    it('finds a system-wide installation', async () => {
+      const system = '/usr/share/gnome-shell/extensions/windows@linux-driver.appium.io/extension.js';
+      const result = await runCheck({env, files: {...METADATA, [bundled]: 'v2', [system]: 'v2'}, commands: enabled});
+      assert.equal(result.ok, true);
+    });
+
     it('fails when it is not installed', async () => {
-      assert.match((await check({env})).message, /not installed/);
+      assert.match((await runCheck({env, files: METADATA})).message, /not installed/);
     });
 
     it('fails when the installed one differs from the bundled one', async () => {
-      const result = await check({env, files: {[installed]: 'v1', [bundled]: 'v2'}, commands: enabled});
+      const result = await runCheck({env, files: {...current, [installed]: 'v1'}, commands: enabled});
       assert.equal(result.ok, false);
-      assert.match(result.message, /older than the one of the driver/);
+      assert.match(result.message, /differs from the one of the driver/);
+    });
+
+    it('fails when the shell is a version that the extension does not list', async () => {
+      const result = await runCheck({
+        env,
+        files: current,
+        commands: {...enabled, 'gnome-shell --version': 'GNOME Shell 49.1'},
+      });
+      assert.equal(result.ok, false);
+      assert.match(result.message, /GNOME Shell 49 does not load the extension/);
     });
 
     it('fails when it is not enabled or user extensions are off', async () => {
-      const files = {[installed]: 'v2', [bundled]: 'v2'};
-      const off = await check({env, files, commands: {'gsettings get org.gnome.shell enabled-extensions': '@as []'}});
-      assert.match(off.message, /not enabled/);
-      const disabled = await check({
+      const off = await runCheck({
         env,
-        files,
+        files: current,
+        commands: {'gsettings get org.gnome.shell enabled-extensions': '@as []'},
+      });
+      assert.match(off.message, /not enabled/);
+      const disabled = await runCheck({
+        env,
+        files: current,
         commands: {...enabled, 'gsettings get org.gnome.shell disable-user-extensions': 'true'},
       });
       assert.match(disabled.message, /user extensions disabled/);
     });
 
     it('is skipped outside GNOME', async () => {
-      assert.match((await check({env: {XDG_CURRENT_DESKTOP: 'KDE'}})).message, /Skipped/);
+      assert.match((await runCheck({env: {XDG_CURRENT_DESKTOP: 'KDE'}})).message, /Skipped/);
     });
 
-    it('takes a session without a desktop name for GNOME when GNOME Shell is installed', async () => {
+    it('takes a session without a desktop name for GNOME when GNOME Shell runs', async () => {
       const bare = {XDG_DATA_HOME: '/data'};
-      assert.match((await check({env: bare})).message, /Skipped/);
-      const result = await check({env: bare, commands: {'gnome-shell --version': 'GNOME Shell 50.1'}});
+      assert.match((await runCheck({env: bare, files: METADATA})).message, /Skipped/);
+      const result = await runCheck({env: bare, files: METADATA, commands: {'pgrep -x gnome-shell': ''}});
       assert.match(result.message, /not installed/);
     });
   });
@@ -222,17 +312,17 @@ describe('doctor session checks', () => {
   describe('OptionalGnomeSessionCheck', () => {
     const corners = 'gsettings get org.gnome.desktop.interface enable-hot-corners';
     const animations = 'gsettings get org.gnome.desktop.interface enable-animations';
-    const check = (commands: Record<string, string>) =>
+    const runCheck = (commands: Record<string, string>) =>
       new OptionalGnomeSessionCheck(createProbe({env: {XDG_CURRENT_DESKTOP: 'GNOME'}, commands})).diagnose();
 
     it('reports the settings and tells how to switch them off', async () => {
-      const result = await check({[corners]: 'true', [animations]: 'false'});
+      const result = await runCheck({[corners]: 'true', [animations]: 'false'});
       assert.equal(result.ok, true);
       assert.match(result.message, /Hot corners: on; animations: off.*configure-gnome-session/);
     });
 
     it('has nothing to add when both are off', async () => {
-      const result = await check({[corners]: 'false', [animations]: 'false'});
+      const result = await runCheck({[corners]: 'false', [animations]: 'false'});
       assert.equal(result.message, 'Hot corners: off; animations: off');
     });
   });

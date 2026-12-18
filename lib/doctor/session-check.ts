@@ -14,12 +14,6 @@ export abstract class OptionalSessionCheck implements IDoctorCheck {
   /** @returns What the user should do to make the check pass */
   abstract fix(): Promise<string>;
 
-  /** Whether the session is GNOME; a headless one has no desktop name, so then it is whether GNOME Shell is installed */
-  protected async isGnome(): Promise<boolean> {
-    const desktop = this.probe.env.XDG_CURRENT_DESKTOP;
-    return desktop ? /gnome/i.test(desktop) : (await this.probe.run('gnome-shell', ['--version'])) !== null;
-  }
-
   /** Nothing can be fixed automatically */
   hasAutofix(): boolean {
     return false;
@@ -28,5 +22,11 @@ export abstract class OptionalSessionCheck implements IDoctorCheck {
   /** Whether a failure only degrades the driver */
   isOptional(): boolean {
     return true;
+  }
+
+  /** Whether the session is GNOME; a headless one has no desktop name, so then it is whether GNOME Shell runs */
+  protected async isGnome(): Promise<boolean> {
+    const desktop = this.probe.env.XDG_CURRENT_DESKTOP;
+    return desktop ? /gnome/i.test(desktop) : (await this.probe.run('pgrep', ['-x', 'gnome-shell'])) !== null;
   }
 }
