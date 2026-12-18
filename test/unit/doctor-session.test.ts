@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import os from 'node:os';
+import path from 'node:path';
 import {describe, it} from 'node:test';
 
 import {parseDesktopEntry, parseExecProgram} from '../../lib/doctor/desktop-file.js';
@@ -26,12 +28,14 @@ interface Host {
   commands?: Record<string, string>;
   files?: Record<string, string>;
   directories?: string[];
+  /** Links to files of `files`, by the real path they resolve to */
+  links?: Record<string, string>;
 }
 
 const METADATA = {'/bundle/metadata.json': JSON.stringify({'shell-version': ['50']})};
 
 /** A host that has only what the test gives it */
-function createProbe({env = {}, commands = {}, files = {}, directories = []}: Host): Probe {
+function createProbe({env = {}, commands = {}, files = {}, directories = [], links = {}}: Host): Probe {
   return {
     env,
     uid: '1000',
@@ -39,7 +43,9 @@ function createProbe({env = {}, commands = {}, files = {}, directories = []}: Ho
     readText: async (path) => files[path] ?? null,
     isWritableDirectory: async (path) => directories.includes(path),
     exists: async (path) => directories.includes(path) || path in files,
-    realpath: async (path) => (directories.includes(path) || path in files ? path : null),
+    resolveRealPath: async (path) => links[path] ?? (directories.includes(path) || path in files ? path : null),
+    findDesktopFiles: async (directory) =>
+      Object.keys(files).filter((file) => file.startsWith(`${directory}/`) && file.endsWith('.desktop')),
   };
 }
 
@@ -388,12 +394,14 @@ describe('doctor session checks', () => {
 
   describe('OptionalKdeAuthorizationCheck', () => {
     const HELPER = '/opt/appium-linux-helper';
-    const FILE = '/home/tester/.local/share/applications/appium-linux-helper.desktop';
+    const USER_DIR = '/home/tester/.local/share/applications';
+    const FILE = `${USER_DIR}/appium-linux-helper.desktop`;
     const GRANTS = [
       'X-KDE-DBUS-Restricted-Interfaces=org.kde.KWin.ScreenShot2',
       'X-KDE-Wayland-Interfaces=org_kde_kwin_fake_input',
     ];
     const entry = (...lines: string[]) => `[Desktop Entry]\nType=Application\n${lines.join('\n')}\n`;
+    const good = entry(`Exec=${HELPER}`, ...GRANTS);
     const runCheck = (host: Host, helper: string | null = HELPER) =>
       new OptionalKdeAuthorizationCheck(
         createProbe({
@@ -414,12 +422,27 @@ describe('doctor session checks', () => {
       assert.match(headless.message, /no desktop file/);
     });
 
-    it('needs nothing in a session for tests, and nothing from KWin 6.8 on', async () => {
-      const permissive = {KWIN_WAYLAND_NO_PERMISSION_CHECKS: '1', KWIN_SCREENSHOT_NO_PERMISSION_CHECKS: '1'};
-      assert.match((await runCheck({env: permissive})).message, /without permission checks/);
-      const recent = await runCheck({commands: {'kwin_wayland --version': 'kwin 6.8.0'}});
-      assert.equal(recent.ok, true);
-      assert.match(recent.message, /needs no desktop file/);
+    it('takes the variables of a test session as what the shell holds, and wants both', async () => {
+      const both = {KWIN_WAYLAND_NO_PERMISSION_CHECKS: '1', KWIN_SCREENSHOT_NO_PERMISSION_CHECKS: '1'};
+      const result = await runCheck({env: both});
+      assert.equal(result.ok, true);
+      assert.match(result.message, /are set here; a KWin that was started with them too/);
+      assert.equal((await runCheck({env: {KWIN_WAYLAND_NO_PERMISSION_CHECKS: '1'}})).ok, false);
+    });
+
+    it('needs nothing from KWin 6.7.90 on, and is skipped when the version is not known', async () => {
+      const at = async (version: string) => await runCheck({commands: {'kwin_wayland --version': version}});
+      assert.equal((await at('kwin 6.7.89')).ok, false);
+      for (const version of ['kwin 6.7.90', 'kwin 6.8.0']) {
+        const result = await at(version);
+        assert.equal(result.ok, true, version);
+        assert.match(result.message, /need no desktop file/);
+      }
+      for (const version of ['', 'nonsense']) {
+        const result = await at(version);
+        assert.equal(result.ok, true);
+        assert.match(result.message, /version of KWin is not known/);
+      }
     });
 
     it('is skipped without a helper', async () => {
@@ -428,10 +451,10 @@ describe('doctor session checks', () => {
       assert.match(result.message, /no native helper/);
     });
 
-    it('fails when the desktop file is missing, and the fix names the driver script', async () => {
+    it('fails when no desktop file runs the helper, and the fix names the driver script', async () => {
       const result = await runCheck({});
       assert.equal(result.ok, false);
-      assert.match(result.message, new RegExp(`no desktop file '${FILE}'`));
+      assert.match(result.message, /no desktop file in the applications directories runs the helper at '\/opt/);
       const check = new OptionalKdeAuthorizationCheck(createProbe({}));
       assert.equal(check.hasAutofix(), false);
       assert.match(await check.fix(), /appium driver run linux configure-kde-session/);
@@ -440,11 +463,11 @@ describe('doctor session checks', () => {
     it('fails when the file runs another program, or lacks a grant', async () => {
       const other = await runCheck({files: {[FILE]: entry('Exec=/usr/bin/other', ...GRANTS)}});
       assert.equal(other.ok, false);
-      assert.match(other.message, /runs \/usr\/bin\/other, not the helper at '\/opt\/appium-linux-helper'/);
+      assert.match(other.message, /no desktop file/);
       const lacking = await runCheck({files: {[FILE]: entry(`Exec=${HELPER}`, GRANTS[0])}});
       assert.equal(lacking.ok, false);
-      assert.match(lacking.message, /X-KDE-Wayland-Interfaces does not list org_kde_kwin_fake_input/);
-      assert.doesNotMatch(lacking.message, /X-KDE-DBUS-Restricted-Interfaces/);
+      assert.match(lacking.message, /does not list org_kde_kwin_fake_input in X-KDE-Wayland-Interfaces/);
+      assert.doesNotMatch(lacking.message, /ScreenShot2/);
     });
 
     it('passes for the file that the script writes, with or without quotes around the path', async () => {
@@ -463,12 +486,69 @@ describe('doctor session checks', () => {
       assert.equal(result.ok, true, result.message);
     });
 
-    it('takes the file from XDG_DATA_HOME', async () => {
+    it('splits a list of grants at commas, as KWin does, and not at semicolons', async () => {
+      const grants = (sep: string) => [
+        'X-KDE-DBUS-Restricted-Interfaces=org.kde.KWin.ScreenShot2',
+        `X-KDE-Wayland-Interfaces=other${sep}org_kde_kwin_fake_input`,
+      ];
+      assert.equal((await runCheck({files: {[FILE]: entry(`Exec=${HELPER}`, ...grants(','))}})).ok, true);
+      assert.equal((await runCheck({files: {[FILE]: entry(`Exec=${HELPER}`, ...grants(';'))}})).ok, false);
+    });
+
+    it('matches the program by its real path, whichever of the two is a link', async () => {
+      const link = '/usr/local/bin/helper-link';
+      const links = {[link]: HELPER};
+      assert.equal((await runCheck({links, files: {[FILE]: entry(`Exec=${link}`, ...GRANTS)}})).ok, true);
+      assert.equal((await runCheck({links, files: {[FILE]: good}}, link)).ok, true);
+      const elsewhere = {'/opt/copy': '', [FILE]: entry('Exec=/opt/copy', ...GRANTS)};
+      assert.equal((await runCheck({files: elsewhere})).ok, false);
+    });
+
+    it('does not take a relative program, since KWin would match it against its own directory', async () => {
       const result = await runCheck({
-        env: {XDG_DATA_HOME: '/data'},
-        files: {'/data/applications/appium-linux-helper.desktop': entry(`Exec=${HELPER}`, ...GRANTS)},
+        files: {[FILE]: entry('Exec=appium-linux-helper', ...GRANTS), 'appium-linux-helper': ''},
       });
-      assert.equal(result.ok, true);
+      assert.equal(result.ok, false);
+    });
+
+    it('looks in the data directories too, and in the home of the user when HOME is not set', async () => {
+      const system = '/usr/local/share/applications/appium-linux-helper.desktop';
+      assert.equal((await runCheck({files: {[system]: good}})).ok, true);
+      const custom = await runCheck({
+        env: {XDG_DATA_DIRS: '/srv/share'},
+        files: {'/srv/share/applications/h.desktop': good},
+      });
+      assert.equal(custom.ok, true);
+      const home = path.join(os.homedir(), '.local', 'share', 'applications', 'h.desktop');
+      assert.equal((await runCheck({env: {HOME: ''}, files: {[home]: good}})).ok, true);
+    });
+
+    it('ignores a relative XDG_DATA_HOME and a relative XDG_DATA_DIRS entry', async () => {
+      const files = {'rel/applications/h.desktop': good, 'share/applications/h.desktop': good};
+      assert.equal((await runCheck({env: {XDG_DATA_HOME: 'rel', XDG_DATA_DIRS: 'share'}, files})).ok, false);
+      const data = await runCheck({env: {XDG_DATA_HOME: '/data'}, files: {'/data/applications/h.desktop': good}});
+      assert.equal(data.ok, true);
+    });
+
+    it('fails when another desktop file for the helper lacks the grants, which KWin may take instead', async () => {
+      const other = '/usr/share/applications/other.desktop';
+      const result = await runCheck({files: {[FILE]: good, [other]: entry(`Exec=${HELPER}`)}});
+      assert.equal(result.ok, false);
+      assert.match(result.message, new RegExp(`'${other}' does not list org.kde.KWin.ScreenShot2`));
+    });
+
+    it('leaves out the entries that KDE does not list', async () => {
+      const bare = entry(`Exec=${HELPER}`);
+      const skipped = {
+        '/usr/share/applications/a.desktop': `${bare}NotShowIn=KDE;\n`,
+        '/usr/share/applications/b.desktop': `${bare}OnlyShowIn=GNOME;\n`,
+        '/usr/share/applications/c.desktop': `${bare}Hidden=true\n`,
+        '/usr/share/applications/d.desktop': `${bare}TryExec=/opt/missing\n`,
+        '/usr/share/applications/e.desktop': `[Desktop Entry]\nType=Link\nExec=${HELPER}\n`,
+      };
+      assert.equal((await runCheck({files: {[FILE]: good, ...skipped}})).ok, true);
+      const listed = {'/usr/share/applications/f.desktop': `${bare}OnlyShowIn=KDE;\nTryExec=${HELPER}\n`};
+      assert.equal((await runCheck({files: {[FILE]: good, ...listed}})).ok, false);
     });
   });
 });
