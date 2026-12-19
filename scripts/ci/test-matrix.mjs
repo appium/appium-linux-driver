@@ -4,23 +4,23 @@
 // GNOME and KDE each run on `ubuntu:devel`, which has the newest of them, without holding a pull request back, and on the
 // newest release of Ubuntu whose desktop is older than that one (a pull request needs those to pass). AlmaLinux stands
 // for the RHEL family.
-import { execFile } from "node:child_process";
-import { appendFile, realpath } from "node:fs/promises";
-import { fileURLToPath } from "node:url";
-import { promisify } from "node:util";
+import {execFile} from 'node:child_process';
+import {appendFile, realpath} from 'node:fs/promises';
+import {fileURLToPath} from 'node:url';
+import {promisify} from 'node:util';
 
 const exec = promisify(execFile);
 /** The tags of the Ubuntu image: the development release, the newest release, and the newest LTS */
-export const TAGS = ["devel", "rolling", "latest"];
+export const TAGS = ['devel', 'rolling', 'latest'];
 // The gnome-calculator of the RHEL family has no accessibility ids, so only the tests that do not look them up run there
-const RHEL_TESTS = "build/test/functional/clipboard.test.js build/test/functional/window-geometry.test.js";
-const DESKTOPS = { gnome: "gnome-shell", kde: "kwin-wayland" };
+const RHEL_TESTS = 'build/test/functional/clipboard.test.js build/test/functional/window-geometry.test.js';
+const DESKTOPS = {gnome: 'gnome-shell', kde: 'kwin-wayland'};
 
 /** @returns The candidate version of each package in the output of `apt-cache policy <packages>`; null if it has none */
 export function parsePolicy(output) {
   const candidates = {};
   let current = null;
-  for (const line of output.split("\n")) {
+  for (const line of output.split('\n')) {
     const name = /^(\S+):$/.exec(line)?.[1];
     if (name) {
       current = name;
@@ -28,7 +28,7 @@ export function parsePolicy(output) {
     } else if (current) {
       const version = /^\s+Candidate:\s+(\S+)/.exec(line)?.[1];
       if (version) {
-        candidates[current] = version === "(none)" ? null : version;
+        candidates[current] = version === '(none)' ? null : version;
       }
     }
   }
@@ -41,10 +41,10 @@ export function parsePolicy(output) {
  */
 export function getRelease(desktop, version) {
   const [major, minor = 0, patch = 0] = version
-    .replace(/^\d+:/, "")
-    .split(".")
+    .replace(/^\d+:/, '')
+    .split('.')
     .map((part) => parseInt(part, 10));
-  if (desktop === "gnome") {
+  if (desktop === 'gnome') {
     return major;
   }
   return major * 100 + minor + (patch >= 80 ? 1 : 0);
@@ -55,10 +55,10 @@ export function getRelease(desktop, version) {
  * @returns The tag to run a pull request on: the one with the newest release below that of `devel`, else `latest`
  */
 export function pickPreviousTag(releases) {
-  const older = ["rolling", "latest"]
+  const older = ['rolling', 'latest']
     .filter((tag) => releases[tag] != null && (releases.devel == null || releases[tag] < releases.devel))
     .sort((a, b) => releases[b] - releases[a]);
-  return older[0] ?? "latest";
+  return older[0] ?? 'latest';
 }
 
 /**
@@ -66,8 +66,8 @@ export function pickPreviousTag(releases) {
  * @param hasDevel - Whether `ubuntu:devel` could be read for each desktop; without it, its entries would only fail
  * @returns The entries of the matrix
  */
-export function buildMatrix(previous, hasDevel = { gnome: true, kde: true }) {
-  const buildEntry = (label, desktop, base, scope, experimental, dockerfile = "Dockerfile", files = "") => ({
+export function buildMatrix(previous, hasDevel = {gnome: true, kde: true}) {
+  const buildEntry = (label, desktop, base, scope, experimental, dockerfile = 'Dockerfile', files = '') => ({
     label,
     target: desktop,
     base,
@@ -75,29 +75,29 @@ export function buildMatrix(previous, hasDevel = { gnome: true, kde: true }) {
     files,
     scope,
     experimental,
-    session: desktop === "gnome" ? "headless-gnome.sh" : "headless-kwin.sh",
-    tests: desktop === "gnome" ? "run-e2e.sh" : "run-kde-e2e.sh",
+    session: desktop === 'gnome' ? 'headless-gnome.sh' : 'headless-kwin.sh',
+    tests: desktop === 'gnome' ? 'run-e2e.sh' : 'run-kde-e2e.sh',
   });
   // A scope is not a prefix of another one: the cargo cache falls back to the keys that start with it
   return [
-    buildEntry("GNOME", "gnome", `ubuntu:${previous.gnome}`, "gnome", false),
-    buildEntry("KDE", "kde", `ubuntu:${previous.kde}`, "kde", false),
-    ...(hasDevel.gnome ? [buildEntry("GNOME on Ubuntu devel", "gnome", "ubuntu:devel", "devel-gnome", true)] : []),
-    ...(hasDevel.kde ? [buildEntry("KDE on Ubuntu devel", "kde", "ubuntu:devel", "devel-kde", true)] : []),
-    buildEntry("GNOME on AlmaLinux", "gnome", "almalinux:latest", "rhel-gnome", true, "Dockerfile.rhel", RHEL_TESTS),
+    buildEntry('GNOME', 'gnome', `ubuntu:${previous.gnome}`, 'gnome', false),
+    buildEntry('KDE', 'kde', `ubuntu:${previous.kde}`, 'kde', false),
+    ...(hasDevel.gnome ? [buildEntry('GNOME on Ubuntu devel', 'gnome', 'ubuntu:devel', 'devel-gnome', true)] : []),
+    ...(hasDevel.kde ? [buildEntry('KDE on Ubuntu devel', 'kde', 'ubuntu:devel', 'devel-kde', true)] : []),
+    buildEntry('GNOME on AlmaLinux', 'gnome', 'almalinux:latest', 'rhel-gnome', true, 'Dockerfile.rhel', RHEL_TESTS),
   ];
 }
 
 /** @returns The desktop releases in an image of Ubuntu, `{gnome, kde}`, each null if it could not be read */
 async function readImage(tag) {
   try {
-    const { stdout } = await exec("docker", [
-      "run",
-      "--rm",
+    const {stdout} = await exec('docker', [
+      'run',
+      '--rm',
       `ubuntu:${tag}`,
-      "sh",
-      "-c",
-      `apt-get update -qq >/dev/null 2>&1 && apt-cache policy ${Object.values(DESKTOPS).join(" ")}`,
+      'sh',
+      '-c',
+      `apt-get update -qq >/dev/null 2>&1 && apt-cache policy ${Object.values(DESKTOPS).join(' ')}`,
     ]);
     const candidates = parsePolicy(stdout);
     return Object.fromEntries(
@@ -108,7 +108,7 @@ async function readImage(tag) {
     );
   } catch (e) {
     process.stderr.write(`ubuntu:${tag} could not be read: ${e.message}\n`);
-    return { gnome: null, kde: null };
+    return {gnome: null, kde: null};
   }
 }
 
@@ -116,7 +116,7 @@ async function main() {
   const images = Object.fromEntries(await Promise.all(TAGS.map(async (tag) => [tag, await readImage(tag)])));
   // The gate needs the newest LTS; a gap elsewhere only narrows the matrix, which an annotation reports
   if (images.latest.gnome == null && images.latest.kde == null) {
-    throw new Error("ubuntu:latest could not be read, so the images of the pull request are unknown");
+    throw new Error('ubuntu:latest could not be read, so the images of the pull request are unknown');
   }
   for (const tag of TAGS) {
     for (const desktop of Object.keys(DESKTOPS)) {
@@ -131,21 +131,21 @@ async function main() {
       pickPreviousTag(Object.fromEntries(TAGS.map((tag) => [tag, images[tag][desktop]]))),
     ]),
   );
-  const rows = TAGS.map((tag) => `| ubuntu:${tag} | ${images[tag].gnome ?? "?"} | ${images[tag].kde ?? "?"} |`);
+  const rows = TAGS.map((tag) => `| ubuntu:${tag} | ${images[tag].gnome ?? '?'} | ${images[tag].kde ?? '?'} |`);
   const summary = [
-    "| Image | GNOME Shell | KWin (major*100 + minor) |",
-    "|--|--|--|",
+    '| Image | GNOME Shell | KWin (major*100 + minor) |',
+    '|--|--|--|',
     ...rows,
-    "",
+    '',
     `Pull requests run GNOME on ubuntu:${previous.gnome} and KDE on ubuntu:${previous.kde}.`,
-    "",
-  ].join("\n");
+    '',
+  ].join('\n');
   if (process.env.GITHUB_STEP_SUMMARY) {
     await appendFile(process.env.GITHUB_STEP_SUMMARY, summary);
   }
   process.stderr.write(summary);
   process.stdout.write(
-    `matrix=${JSON.stringify(buildMatrix(previous, { gnome: images.devel.gnome != null, kde: images.devel.kde != null }))}\n`,
+    `matrix=${JSON.stringify(buildMatrix(previous, {gnome: images.devel.gnome != null, kde: images.devel.kde != null}))}\n`,
   );
 }
 
