@@ -7,6 +7,7 @@ export {
   isProcessGroupAlive,
   isRunningExecutable,
   isSameOrDescendant,
+  readInterpreter,
   resolveExecutable,
   terminateProcess,
 } from './process.js';

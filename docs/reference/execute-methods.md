@@ -103,8 +103,9 @@ Fails if the app does not show up on the accessibility bus within `appium:launch
 activated where the compositor allows (see [`linux: activateApp`](#linux-activateapp)); if not, it is used as it is
 and the driver logs a warning.
 
-Returns `{windows}`: the handles of the windows of the app. No window is selected, so lookups cover all of them until
-`switchToWindow`.
+Returns `{windows}`: the handles of the windows of the app. No window is selected for an app that was not the application
+under test, so lookups cover all of them until `switchToWindow`. If the app already is the application under test, the
+selected window and the elements that were found stay.
 
 ## linux: activateApp
 
@@ -135,7 +136,8 @@ application under test, there is none afterwards.
 
 With `processId`, the process must be the app itself, or the leader of an app that the driver launched. The driver
 refuses (`invalid argument`) to terminate an app that is only a descendant of the process, such as a shell or a
-session manager that started several apps. Fails with `unsupported operation` if the process of the app is not known.
+session manager that started several apps. The same goes for an application under test that a session found through
+such a process (`appium:processId` of a shell, say): name its own process to terminate it. Fails with `unsupported operation` if the process of the app is not known.
 
 Returns `{terminated, windows}`: whether the app was running (an app under test that has exited counts as not running),
 and the handles of the windows that it had, which went away with it; `windows` is empty if it was not running. Fails

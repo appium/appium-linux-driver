@@ -55,7 +55,8 @@ declare module '../driver.js' {
 
 /** `linux: listApplications`: all applications registered on the AT-SPI bus (useful to debug attaching) */
 export async function linuxListApplications(this: LinuxDriver): Promise<AppInfo[]> {
-  return await this.listApplications();
+  // The start time of the process is for the driver
+  return (await this.listApplications()).map(({ref, name, pid}) => ({ref, name, pid}));
 }
 
 /**
@@ -111,7 +112,10 @@ export async function linuxActivateApp(
   if (target) {
     info = await this.requireApps().find(target);
     if (!info) {
-      return await linuxLaunchApp.call(this, target.appPath, target.processId);
+      if (target.processId) {
+        throw new errors.InvalidArgumentError(`No application with the process ${target.processId} is running`);
+      }
+      return await linuxLaunchApp.call(this, target.appPath);
     }
   } else {
     this.requireApp();

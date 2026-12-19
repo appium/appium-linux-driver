@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {spawn} from 'node:child_process';
 import {existsSync, mkdtempSync, readFileSync, rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
@@ -306,7 +307,7 @@ describe('linux: queryAppState', () => {
         active: false,
         minimized: false,
       })) as any[];
-    const display = (id: string, x: number): DisplayInfo => ({
+    const buildDisplay = (id: string, x: number): DisplayInfo => ({
       id,
       name: id,
       rect: {x, y: 0, width: 2000, height: 1000},
@@ -315,10 +316,14 @@ describe('linux: queryAppState', () => {
       scale: 1,
       primary: x === 0,
     });
-    setup.helper.displays = [display('DP-1', 0), display('DP-2', 2000)];
-    const placed = (title: string, x: number) =>
+    setup.helper.displays = [buildDisplay('DP-1', 0), buildDisplay('DP-2', 2000)];
+    const buildPlacedWindow = (title: string, x: number) =>
       buildCompositorWindow(title, title, {frame: {x, y: 100, width: 800, height: 600}});
-    setup.helper.windows = [placed('Main', 100), placed('Settings', 1800), placed('Lost', 9000)];
+    setup.helper.windows = [
+      buildPlacedWindow('Main', 100),
+      buildPlacedWindow('Settings', 1800),
+      buildPlacedWindow('Lost', 9000),
+    ];
     const {windows} = await setup.driver.linuxQueryAppState(undefined, PID);
     // Settings is 200 px on DP-1 and 600 px on DP-2; Lost is on none
     assert.deepEqual(
@@ -453,6 +458,23 @@ describe('creating a session', () => {
   });
 });
 
+describe('naming an app', () => {
+  it('does not wait for a process that is not running when activating it', async () => {
+    const started = Date.now();
+    await assert.rejects(
+      async () => await createSession().driver.linuxActivateApp(undefined, PID),
+      /No application with the process 4242 is running/,
+    );
+    assert.ok(Date.now() - started < 1000);
+  });
+
+  it('lists the applications without what the driver keeps for itself', async () => {
+    const {driver} = createSession();
+    driver.atspi!.listApplications = async () => [{ref: createRef('/root'), name: 'app', pid: PID, startTime: '99'}];
+    assert.deepEqual(await driver.linuxListApplications(), [{ref: createRef('/root'), name: 'app', pid: PID}]);
+  });
+});
+
 describe('activating an app', () => {
   it('fails if the compositor does not give the window the focus', async () => {
     const setup = createSession();
@@ -514,16 +536,53 @@ describe('terminating with a target', {skip: !LINUX}, () => {
     try {
       await setup.driver.linuxLaunchApp('sleep', undefined, ['30']);
       const pid = setup.driver.getApplication()?.pid as number;
-      // A launcher of the manager owns the app, so naming that is fine; an unrelated ancestor is not
-      const unrelated = createSession();
-      unrelated.registered.push({ref: createRef('/root'), name: 'app', pid});
+      // The app descends from Appium and the shell that started it, but is not them, even though the driver launched it
       await assert.rejects(
-        async () => await unrelated.driver.linuxTerminateApp(undefined, process.ppid),
+        async () => await setup.driver.linuxTerminateApp(undefined, process.pid),
         errors.InvalidArgumentError,
       );
       assert.equal(existsPid(pid), true);
+      assert.deepEqual((await setup.driver.linuxTerminateApp(undefined, pid)).terminated, true);
     } finally {
       await setup.driver.apps?.shutdown(true);
+    }
+  });
+
+  it('does not terminate an application under test that was found through an ancestor, unless it is named', async () => {
+    const child = spawn('sleep', ['30'], {stdio: 'ignore'});
+    const pid = child.pid as number;
+    try {
+      const setup = createSession();
+      setup.registered.push({ref: createRef('/root'), name: 'app', pid, startTime: null});
+      // The session was told to attach to the parent of the app, which the app descends from
+      setup.driver.atspi!.waitForApplication = async () => setup.registered[0];
+      await setup.driver.linuxLaunchApp(undefined, process.pid);
+      await assert.rejects(async () => await setup.driver.linuxTerminateApp(), errors.InvalidArgumentError);
+      assert.equal(existsPid(pid), true);
+      assert.equal(setup.driver.getApplication()?.pid, pid);
+      assert.equal((await setup.driver.linuxTerminateApp(undefined, pid)).terminated, true);
+    } finally {
+      child.kill('SIGKILL');
+    }
+  });
+
+  it('terminates an app that left the process group of its launcher', async () => {
+    const setup = createSession();
+    const dir = mkdtempSync(path.join(tmpdir(), 'launcher-'));
+    const file = path.join(dir, 'pid');
+    try {
+      await setup.driver.linuxLaunchApp('sh', undefined, ['-c', 'setsid sleep 30 & echo $! > "$0"; sleep 30', file]);
+      await waitFor(() => existsSync(file) && readFileSync(file, 'utf8').trim() !== '');
+      const app = Number(readFileSync(file, 'utf8'));
+      const info = {ref: createRef('/app'), name: 'app', pid: app, startTime: getProcessStartTime(app)};
+      setup.registered.push(info);
+      setup.driver.setApplication(info);
+      assert.equal((await setup.driver.linuxTerminateApp()).terminated, true);
+      await waitFor(() => !existsPid(app));
+      assert.equal(existsPid(app), false);
+    } finally {
+      await setup.driver.apps?.shutdown(true);
+      rmSync(dir, {recursive: true});
     }
   });
 

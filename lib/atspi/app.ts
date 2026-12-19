@@ -82,7 +82,9 @@ export async function terminateApp(proc: ChildProcess, graceMs = 3000): Promise<
   }
   const pause = async (ms: number) => await new Promise((resolve) => setTimeout(resolve, ms));
   const deadline = Date.now() + graceMs;
-  await Promise.race([exited, pause(graceMs)]);
+  let timer: NodeJS.Timeout | undefined;
+  await Promise.race([exited, new Promise((resolve) => (timer = setTimeout(resolve, graceMs)))]);
+  clearTimeout(timer);
   // The leader may exit first and leave members behind: give them the rest of the time, then do not leave stragglers
   while (isProcessGroupAlive(pid) && Date.now() < deadline) {
     await pause(50);
@@ -121,7 +123,11 @@ export function isApplicationRunning(app: AppInfo): boolean {
     return true;
   }
   // A process that has the pid of the app now, but started later, is another one
-  return isProcessAlive(app.pid) && (!app.startTime || getProcessStartTime(app.pid) === app.startTime);
+  if (!isProcessAlive(app.pid)) {
+    return false;
+  }
+  const now = getProcessStartTime(app.pid);
+  return !app.startTime || now === null || now === app.startTime;
 }
 
 /** @returns The first registered application that `matches`, or null; all are tried at once */

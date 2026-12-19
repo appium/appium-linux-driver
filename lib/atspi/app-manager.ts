@@ -6,8 +6,10 @@ import {errors} from 'appium/driver.js';
 import {
   getProcessGroup,
   isProcessGroupAlive,
+  getProcessStartTime,
   isRunningExecutable,
   isSameOrDescendant,
+  readInterpreter,
   resolveExecutable,
   terminateProcess,
 } from '../utils/index.js';
@@ -34,12 +36,6 @@ export interface OpenRequest extends AppTarget {
 export interface OpenedApp {
   info: AppInfo;
   launched: boolean;
-}
-
-/** An app that the manager started, whose process group it terminates */
-interface LaunchedApp {
-  proc: ChildProcess;
-  executable: string | null;
 }
 
 /**
@@ -91,6 +87,8 @@ export function readLaunchOptions(source: {arguments?: unknown; environment?: un
 /** Starts, finds and terminates the applications of a session; the one under test is held by the driver */
 export class AppManager {
   private readonly launched = new Map<number, LaunchedApp>();
+  /** The apps that were found through an ancestor that the caller named, by their own process ids */
+  private readonly attachedVia = new Map<number, number>();
 
   constructor(
     private readonly atspi: AtspiSession,
@@ -114,6 +112,9 @@ export class AppManager {
     try {
       if (target.processId) {
         info = await this.atspi.waitForApplication(target.processId, request.timeoutMs);
+        if (info.pid !== null && info.pid !== target.processId) {
+          this.attachedVia.set(info.pid, target.processId);
+        }
       } else if (appPath) {
         const executable = await resolveExecutable(appPath);
         info = request.reuseRunning && executable ? await this.findByExecutable(executable) : null;
@@ -122,6 +123,7 @@ export class AppManager {
         } else {
           launchedPid = await this.launch(appPath, executable, request);
           info = await this.atspi.waitForApplication(launchedPid, request.timeoutMs);
+          this.launched.get(launchedPid)?.apps.push(info);
         }
       }
       if (launchedPid !== null || target.processId) {
@@ -160,25 +162,33 @@ export class AppManager {
    * Terminates the app and the processes that it started: its whole process group if this manager launched it, else
    * the process that owns it.
    *
-   * @param target - What the caller named; a process that is not the app itself, only an ancestor of it, is not terminated
+   * @param target - What the caller named: with a process, the app must be that process, or one that was launched by
+   *   it. Without, the app is the application under test, which must not have been found through an ancestor process
+   *   that the manager did not launch
    * @returns Whether the app was running
-   * @throws {errors.InvalidArgumentError} If `target` is a process that has the app as a child, without being it
+   * @throws {errors.InvalidArgumentError} If the process that was named is not the app itself, only an ancestor of it
    * @throws {errors.UnsupportedOperationError} If the process of the app is not known, so that there is nothing to signal
    */
   async terminate(info: AppInfo | null, target?: AppTarget | null): Promise<boolean> {
     if (!info || !isApplicationRunning(info)) {
       return false;
     }
-    const owner = await this.findLauncher(info);
-    if (owner) {
-      await terminateApp(owner.proc);
-    } else if (info.pid === null) {
+    if (info.pid === null) {
       throw new errors.UnsupportedOperationError(`The process of the application '${info.name}' is not known`);
-    } else if (target?.processId && target.processId !== info.pid) {
+    }
+    const owner = await this.findLauncher(info);
+    const named = target?.processId ?? (owner ? undefined : this.attachedVia.get(info.pid));
+    if (named !== undefined && named !== info.pid && named !== owner?.proc.pid) {
       throw new errors.InvalidArgumentError(
-        `The process ${target.processId} is not the application '${info.name}', whose process is ${info.pid}`,
+        `The process ${named} is not the application '${info.name}', whose process is ${info.pid}, but an ancestor of it. ` +
+          `Name the process of the application to terminate it`,
       );
-    } else {
+    }
+    if (owner) {
+      await this.terminateLaunched(owner);
+    }
+    // An app that left the process group of its launcher is not reached by the signal to the group
+    if (isApplicationRunning(info)) {
       await terminateProcess(info.pid);
     }
     return true;
@@ -186,15 +196,17 @@ export class AppManager {
 
   /** Forgets the apps; terminates the ones that this manager launched if `kill` is set */
   async shutdown(kill: boolean): Promise<void> {
+    this.pruneLaunched();
     const apps = [...this.launched.values()];
     this.launched.clear();
+    this.attachedVia.clear();
     if (!kill) {
       return;
     }
     await Promise.all(
-      apps.map(async ({proc}) => {
+      apps.map(async (launched) => {
         try {
-          await terminateApp(proc);
+          await this.terminateLaunched(launched);
         } catch (e) {
           this.log.warn(`Cannot terminate the application: ${(e as Error).message}`);
         }
@@ -203,23 +215,17 @@ export class AppManager {
   }
 
   private async findByExecutable(executable: string): Promise<AppInfo | null> {
-    // The program itself is the cheap and sure match; the scripts and launchers are looked for only if it is not there
-    return (
-      (await this.atspi.findApplication(
-        async (app) => app.pid !== null && (await isRunningExecutable(app.pid, executable, false)),
-      )) ??
-      (await this.atspi.findApplication(async (app) => {
-        if (app.pid === null) {
-          return false;
-        }
-        if (await isRunningExecutable(app.pid, executable)) {
-          return true;
-        }
-        // A launcher that was started with this executable owns the app, which may be a child of it
-        const launcher = await this.findLauncher(app);
-        return launcher?.executable === executable;
-      }))
-    );
+    const interpreter = await readInterpreter(executable);
+    return await this.atspi.findApplication(async (app) => {
+      if (app.pid === null) {
+        return false;
+      }
+      if (await isRunningExecutable(app.pid, executable, interpreter)) {
+        return true;
+      }
+      // A launcher that was started with this executable owns the app, which may be a child of it
+      return (await this.findLauncher(app))?.executable === executable;
+    });
   }
 
   /** The app that this manager launched, and that owns the process: it leads its group, or the process is below it */
@@ -237,10 +243,25 @@ export class AppManager {
     return null;
   }
 
-  /** Forgets the launched apps whose processes are all gone; the leader exiting alone does not end an app */
+  /** Terminates the group of the launched app, and the apps that it started and that are not in the group */
+  private async terminateLaunched(launched: LaunchedApp): Promise<void> {
+    await terminateApp(launched.proc);
+    for (const app of launched.apps) {
+      if (app.pid !== null && isApplicationRunning(app)) {
+        await terminateProcess(app.pid);
+      }
+    }
+  }
+
+  /**
+   * Forgets the launched apps whose processes are all gone; the leader exiting alone does not end an app. A leader
+   * whose id another process has taken is gone as well, and signalling its group would reach that process.
+   */
   private pruneLaunched(): void {
-    for (const pid of this.launched.keys()) {
-      if (!isProcessGroupAlive(pid)) {
+    for (const [pid, launched] of this.launched) {
+      const now = getProcessStartTime(pid);
+      const taken = now !== null && launched.startTime !== null && now !== launched.startTime;
+      if (taken || !isProcessGroupAlive(pid)) {
         this.launched.delete(pid);
       }
     }
@@ -264,7 +285,17 @@ export class AppManager {
       proc.once('error', (e) => reject(new Error(`Cannot start '${appPath}': ${e.message}`, {cause: e})));
     });
     const pid = proc.pid as number;
-    this.launched.set(pid, {proc, executable});
+    this.launched.set(pid, {proc, executable, startTime: getProcessStartTime(pid), apps: []});
     return pid;
   }
+}
+
+/** An app that the manager started, whose process group it terminates */
+interface LaunchedApp {
+  proc: ChildProcess;
+  executable: string | null;
+  /** Tells the leader from a process that has its pid later, once it has exited */
+  startTime: string | null;
+  /** What was found on the bus for it, which may have left the group */
+  apps: AppInfo[];
 }
