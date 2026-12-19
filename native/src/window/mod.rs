@@ -39,7 +39,9 @@ pub struct Window {
     pub minimized: bool,
     pub fullscreen: bool,
     pub maximized: bool,
-    /// The window that has the keyboard focus in the compositor
+    /// The window that has the keyboard focus in the compositor. A GNOME Shell extension that is older than the helper and
+    /// still loaded (the shell loads it at login) does not say, which counts as not active
+    #[serde(default)]
     pub active: bool,
 }
 
@@ -345,6 +347,15 @@ mod tests {
             Err(WindowError::NotFound(_)) => "gone",
             Err(WindowError::Failed(_)) => "failed",
         }
+    }
+
+    #[test]
+    fn reads_a_window_of_an_extension_that_does_not_say_if_it_is_active() {
+        let json = r#"{"id":"{a}","pid":1,"title":"t","resourceClass":"c","desktopFile":"d",
+            "frame":{"x":0,"y":0,"width":1,"height":1},"client":{"x":0,"y":0,"width":1,"height":1},
+            "popup":false,"minimized":false,"fullscreen":false,"maximized":false}"#;
+        let window: Window = serde_json::from_str(json).unwrap();
+        assert!(!window.active);
     }
 
     #[test]

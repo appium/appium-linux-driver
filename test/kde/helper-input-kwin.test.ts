@@ -4,7 +4,8 @@ import {after, before, beforeEach, describe, it} from 'node:test';
 
 import type {AppiumLogger} from '@appium/types';
 
-import {AtspiSession, CoordType, launchApp, terminateApp} from '../../lib/atspi/index.js';
+import {launchApp, terminateApp} from '../../lib/atspi/app.js';
+import {AtspiSession, CoordType} from '../../lib/atspi/index.js';
 import type {ObjectRef} from '../../lib/atspi/index.js';
 import {HelperClient, HelperRequestError, resolveHelperPath} from '../../lib/helper/client.js';
 import {ERROR_INVALID_PARAMS} from '../../lib/helper/protocol.js';

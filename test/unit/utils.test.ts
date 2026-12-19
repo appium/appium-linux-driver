@@ -1,13 +1,17 @@
 import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
+import type {ChildProcess} from 'node:child_process';
 import {existsSync, mkdtempSync, realpathSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
-import {describe, it} from 'node:test';
+import {after, before, describe, it} from 'node:test';
 
 import {
   getModuleRoot,
+  getProcessGroup,
+  getProcessStartTime,
   isProcessAlive,
+  isProcessGroupAlive,
   isRunningExecutable,
   isSameOrDescendant,
   resolveExecutable,
@@ -51,19 +55,55 @@ describe('utils', () => {
       assert.equal(await isRunningExecutable(2 ** 30, executable), false);
     });
 
-    it('recognises the script that an interpreter runs', async () => {
+    describe('scripts', () => {
       const dir = mkdtempSync(path.join(tmpdir(), 'script-'));
       const script = path.join(dir, 'app.js');
-      writeFileSync(script, 'setTimeout(() => {}, 30000);\n', {mode: 0o755});
-      const child = spawn(process.execPath, [script], {stdio: 'ignore'});
-      try {
+      const plain = path.join(dir, 'plain.js');
+      const other = path.join(dir, 'other.js');
+      let child: ChildProcess;
+
+      before(async () => {
+        writeFileSync(script, '#!/usr/bin/env node\nsetTimeout(() => {}, 30000);\n', {mode: 0o755});
+        writeFileSync(plain, 'setTimeout(() => {}, 30000);\n', {mode: 0o755});
+        writeFileSync(other, '#!/usr/bin/env node\n', {mode: 0o755});
+        // The script is named relative to the directory that the process runs in, as `cd /srv/app && python3 app.py`
+        child = spawn(process.execPath, ['app.js'], {cwd: dir, stdio: 'ignore'});
         await new Promise((resolve) => setTimeout(resolve, 300));
-        assert.equal(await isRunningExecutable(child.pid as number, realpathSync(script)), true);
-        assert.equal(await isRunningExecutable(child.pid as number, '/bin/other-script'), false);
-      } finally {
+      });
+
+      after(() => {
         child.kill('SIGKILL');
         rmSync(dir, {recursive: true});
-      }
+      });
+
+      it('recognises the script that an interpreter runs, by its path from the process', async () => {
+        assert.equal(await isRunningExecutable(child.pid as number, realpathSync(script)), true);
+      });
+
+      it('does not take another script for it', async () => {
+        assert.equal(await isRunningExecutable(child.pid as number, realpathSync(other)), false);
+      });
+
+      it('takes a file without an interpreter line for a program, which the process is not', async () => {
+        assert.equal(await isRunningExecutable(child.pid as number, realpathSync(plain)), false);
+      });
+
+      it('does not look for scripts if told so', async () => {
+        assert.equal(await isRunningExecutable(child.pid as number, realpathSync(script), false), false);
+      });
+    });
+
+    it('tells a process from a later one with its pid', () => {
+      const startTime = getProcessStartTime(process.pid);
+      assert.ok(startTime);
+      assert.equal(getProcessStartTime(process.pid), startTime);
+      assert.equal(getProcessStartTime(2 ** 30), null);
+    });
+
+    it('knows the group of a process, and that a group lives while a member does', async () => {
+      assert.equal(getProcessGroup(process.pid) !== null, true);
+      assert.equal(isProcessGroupAlive(getProcessGroup(process.pid) as number), true);
+      assert.equal(isProcessGroupAlive(2 ** 30), false);
     });
 
     it('terminates a process, with SIGKILL for one that ignores SIGTERM', async () => {

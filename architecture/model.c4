@@ -38,7 +38,7 @@ model {
       metadata { paths 'lib/doctor/**' }
     }
     utils = component 'utils' {
-      description 'Dependency-free helpers (/proc process tree, module root)'
+      description 'Dependency-free helpers (/proc process tree and groups, finding, resolving and terminating processes, module root)'
       metadata { paths 'lib/utils/**' }
     }
   }

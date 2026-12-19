@@ -108,8 +108,10 @@ Returns `{windows}`: the handles of the windows of the app. No window is selecte
 
 ## linux: activateApp
 
-Makes the app the application under test and brings its window to the front with the keyboard focus, restoring the
-window if it is minimized. Starts the app if it is not running.
+Brings a window of the app to the front with the keyboard focus, restoring it if it is minimized, and makes the app
+the application under test. Starts the app if it is not running. The application under test changes only if the
+activation worked; the current window is activated if the app is the application under test and one is selected,
+else the active or first one.
 
 | Parameter | Meaning |
 |--|--|
@@ -117,7 +119,8 @@ window if it is minimized. Starts the app if it is not running.
 
 Wayland does not let a client take the focus, so this goes through the compositor, as the window commands do: KDE
 (KWin), or GNOME with the [extension](../guides/windows.md#gnome-shell-extension), and the [native helper](../getting-started/index.md)
-from protocol 9. Elsewhere it fails with `unsupported operation`.
+from protocol 9. Elsewhere it fails with `unsupported operation`, and so it does if the compositor does not give the
+window the focus.
 
 Returns `{windows}`: the handles of the windows of the app, as for [`linux: launchApp`](#linux-launchapp).
 
@@ -129,6 +132,10 @@ application under test, there is none afterwards.
 | Parameter | Meaning |
 |--|--|
 | `appPath`, `processId` | The app. Without both, the application under test |
+
+With `processId`, the process must be the app itself, or the leader of an app that the driver launched. The driver
+refuses (`invalid argument`) to terminate an app that is only a descendant of the process, such as a shell or a
+session manager that started several apps. Fails with `unsupported operation` if the process of the app is not known.
 
 Returns `{terminated, windows}`: whether the app was running (an app under test that has exited counts as not running),
 and the handles of the windows that it had, which went away with it; `windows` is empty if it was not running. Fails

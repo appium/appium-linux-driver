@@ -3,7 +3,7 @@ import type {ChildProcess} from 'node:child_process';
 
 import {waitForCondition} from 'asyncbox';
 
-import {isProcessAlive, isSameOrDescendant} from '../utils/index.js';
+import {getProcessStartTime, isProcessAlive, isProcessGroupAlive, isSameOrDescendant} from '../utils/index.js';
 import {
   ATSPI,
   REGISTRY_ROOT,
@@ -22,6 +22,8 @@ export interface AppInfo {
   ref: ObjectRef;
   name: string;
   pid: number | null;
+  /** What `getProcessStartTime` said when the app was listed; tells the app from a later process with its pid */
+  startTime?: string | null;
 }
 
 /**
@@ -78,14 +80,14 @@ export async function terminateApp(proc: ChildProcess, graceMs = 3000): Promise<
   if (!signalGroup('SIGTERM')) {
     return;
   }
-  const timer = setTimeout(() => signalGroup('SIGKILL'), graceMs);
-  try {
-    await exited;
-    // The leader may exit first and leave members behind; do not leave stragglers
-    signalGroup('SIGKILL');
-  } finally {
-    clearTimeout(timer);
+  const pause = async (ms: number) => await new Promise((resolve) => setTimeout(resolve, ms));
+  const deadline = Date.now() + graceMs;
+  await Promise.race([exited, pause(graceMs)]);
+  // The leader may exit first and leave members behind: give them the rest of the time, then do not leave stragglers
+  while (isProcessGroupAlive(pid) && Date.now() < deadline) {
+    await pause(50);
   }
+  signalGroup('SIGKILL');
 }
 
 /** Applications that are registered with the AT-SPI registry */
@@ -104,7 +106,7 @@ export async function listApplications(a11y: AtspiTransport): Promise<AppInfo[]>
             ]).then((v) => String(unwrapVariant(v) ?? '')),
             getBusPid(a11y, getRefBus(ref)).catch(() => null),
           ]);
-          return {ref, name, pid};
+          return {ref, name, pid, startTime: pid === null ? null : getProcessStartTime(pid)};
         } catch {
           return null; // the app disappeared while being listed
         }
@@ -113,22 +115,23 @@ export async function listApplications(a11y: AtspiTransport): Promise<AppInfo[]>
   return apps.filter((a): a is AppInfo => a !== null);
 }
 
-/** Whether the process of the application still exists; true if the process is not known */
+/** Whether the process of the application still exists, and is the one that was listed; true if the process is not known */
 export function isApplicationRunning(app: AppInfo): boolean {
-  return app.pid === null || isProcessAlive(app.pid);
+  if (app.pid === null) {
+    return true;
+  }
+  // A process that has the pid of the app now, but started later, is another one
+  return isProcessAlive(app.pid) && (!app.startTime || getProcessStartTime(app.pid) === app.startTime);
 }
 
-/** @returns The first registered application that `matches`, or null */
+/** @returns The first registered application that `matches`, or null; all are tried at once */
 export async function findApplication(
   a11y: AtspiTransport,
   matches: (app: AppInfo) => Promise<boolean>,
 ): Promise<AppInfo | null> {
-  for (const app of await listApplications(a11y)) {
-    if (await matches(app)) {
-      return app;
-    }
-  }
-  return null;
+  const apps = await listApplications(a11y);
+  const results = await Promise.all(apps.map(matches));
+  return apps[results.indexOf(true)] ?? null;
 }
 
 /** Waits until an application owned by `pid` (or one of its child processes) shows up on the AT-SPI bus */

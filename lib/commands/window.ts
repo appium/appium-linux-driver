@@ -2,7 +2,7 @@ import type {Rect as W3CRect} from '@appium/types';
 import {errors} from 'appium/driver.js';
 
 import {CoordType, getRefKey, isGoneError} from '../atspi/index.js';
-import type {ObjectRef, WindowInfo} from '../atspi/index.js';
+import type {AppInfo, AtspiSession, ObjectRef, WindowInfo} from '../atspi/index.js';
 import type {LinuxDriver} from '../driver.js';
 import type {CompositorWindow, WindowChange} from '../helper/index.js';
 import {matchWindow} from './window-match.js';
@@ -18,7 +18,7 @@ declare module '../driver.js' {
     minimizeWindow(): Promise<W3CRect>;
     fullScreenWindow(): Promise<W3CRect>;
     /** @internal */
-    activateCurrentWindow(): Promise<void>;
+    activateApplicationWindow(info: AppInfo): Promise<void>;
     /** @internal */
     getCompositorWindow(): Promise<CompositorWindow>;
     /** @internal */
@@ -212,15 +212,29 @@ export async function getElementCenterInWindow(this: LinuxDriver, elementId: str
 }
 
 /**
- * Brings the current window to the front and gives it the keyboard focus, restoring it if it is minimized.
+ * Brings a window of the app to the front and gives it the keyboard focus, restoring it if it is minimized: the
+ * current window if the app is the application under test and one is selected, else the active or first window.
  *
  * @throws {errors.UnsupportedOperationError} If the session cannot activate windows: no compositor channel, a helper
- *   without it, or a window that cannot be told from the others of the application
+ *   without it, a window that cannot be told from the others of the application, or a compositor that does not give
+ *   the focus
  * @throws {errors.NoSuchWindowError} If the application has no window
  */
-export async function activateCurrentWindow(this: LinuxDriver): Promise<void> {
-  const located = await locateWindow(this, await resolveCurrentWindow(this));
-  await this.helper.updateWindow(located.id, {activate: true});
+export async function activateApplicationWindow(this: LinuxDriver, info: AppInfo): Promise<void> {
+  const atspi = this.requireSession();
+  const windows = await atspi.listWindows(info.ref);
+  const selected = this.getApplication()?.pid === info.pid ? this.currentWindowRef : null;
+  const window = selected
+    ? windows.find((w) => getRefKey(w.ref) === getRefKey(selected))
+    : (windows.find((w) => w.active) ?? windows[0]);
+  if (!window) {
+    throw new errors.NoSuchWindowError('The application has no window');
+  }
+  const located = await locateWindowOf(this, window, atspi, info.pid);
+  const activated = await this.helper.updateWindow(located.id, {activate: true});
+  if (!activated.active) {
+    throw new errors.UnsupportedOperationError('The compositor did not give the window the keyboard focus');
+  }
 }
 
 async function readElement<T>(
@@ -251,6 +265,15 @@ async function changeWindow(driver: LinuxDriver, change: WindowChange): Promise<
  */
 async function locateWindow(driver: LinuxDriver, window: WindowInfo): Promise<CompositorWindow> {
   const {atspi, appPid} = driver.requireApp();
+  return await locateWindowOf(driver, window, atspi, appPid);
+}
+
+async function locateWindowOf(
+  driver: LinuxDriver,
+  window: WindowInfo,
+  atspi: AtspiSession,
+  appPid: number | null,
+): Promise<CompositorWindow> {
   if (appPid === null) {
     throw new errors.UnsupportedOperationError('The process of the application is not known');
   }

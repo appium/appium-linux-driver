@@ -1,6 +1,6 @@
 export {AppManager, readAppTarget, readLaunchOptions} from './app-manager.js';
 export type {AppTarget, OpenRequest, OpenedApp} from './app-manager.js';
-export {isApplicationRunning, launchApp, terminateApp} from './app.js';
+export {isApplicationRunning} from './app.js';
 export type {AppInfo} from './app.js';
 export {CoordType, isGoneError} from './element-ops.js';
 export type {Rect} from './element-ops.js';

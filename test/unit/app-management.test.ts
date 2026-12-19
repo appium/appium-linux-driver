@@ -1,14 +1,18 @@
 import assert from 'node:assert/strict';
+import {existsSync, mkdtempSync, readFileSync, rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import path from 'node:path';
 import {describe, it} from 'node:test';
 
 import {errors} from 'appium/driver.js';
 
-import {AppManager, readAppTarget, readLaunchOptions} from '../../lib/atspi/index.js';
+import {AppManager, isApplicationRunning, readAppTarget, readLaunchOptions} from '../../lib/atspi/index.js';
 import type {AppInfo} from '../../lib/atspi/index.js';
 import {AtspiSession} from '../../lib/atspi/session.js';
 import {LinuxDriver} from '../../lib/driver.js';
 import type {DisplayInfo} from '../../lib/helper/display.js';
 import type {CompositorWindow} from '../../lib/helper/windows.js';
+import {getProcessStartTime, isProcessAlive} from '../../lib/utils/index.js';
 import {FakeHelper, createHelperManager} from '../helpers/fake-helper.js';
 import {FakeTransport, ROLE, createRef} from '../helpers/fake-transport.js';
 
@@ -401,6 +405,15 @@ describe('linux: terminateApp', {skip: !LINUX}, () => {
   });
 });
 
+describe('an app whose pid another process took', {skip: !LINUX}, () => {
+  it('is not running', () => {
+    const app = {ref: createRef('/root'), name: 'app', pid: process.pid};
+    assert.equal(isApplicationRunning({...app, startTime: getProcessStartTime(process.pid)}), true);
+    assert.equal(isApplicationRunning({...app, startTime: '1'}), false);
+    assert.equal(isApplicationRunning(app), true);
+  });
+});
+
 describe('ending a session', {skip: !LINUX}, () => {
   it('terminates the apps that the driver launched, unless told to keep them', async () => {
     for (const kill of [true, false]) {
@@ -416,6 +429,165 @@ describe('ending a session', {skip: !LINUX}, () => {
     }
   });
 });
+
+describe('creating a session', () => {
+  it('reports an app that cannot be started as a session that was not created', async () => {
+    const setup = createSession();
+    const connect = AtspiSession.connect;
+    AtspiSession.connect = async () => {
+      setup.driver.atspi!.enableAccessibility = async () => {};
+      return setup.driver.atspi!;
+    };
+    try {
+      await assert.rejects(
+        async () =>
+          await new LinuxDriver({} as any).createSession({
+            alwaysMatch: {platformName: 'linux', 'appium:automationName': 'Linux', 'appium:appPath': '/no/such/app'},
+            firstMatch: [{}],
+          } as any),
+        errors.SessionNotCreatedError,
+      );
+    } finally {
+      AtspiSession.connect = connect;
+    }
+  });
+});
+
+describe('activating an app', () => {
+  it('fails if the compositor does not give the window the focus', async () => {
+    const setup = createSession();
+    setup.driver.setApplication(register(setup));
+    setup.driver.atspi!.listWindows = async () => [{ref: createRef('/w'), handle: 'h', name: 'Main'} as any];
+    setup.helper.windows = [buildCompositorWindow('{1}', 'Main', {minimized: true})];
+    setup.helper.refusesActivation = true;
+    await assert.rejects(
+      async () => await setup.driver.linuxActivateApp(),
+      /did not give the window the keyboard focus/,
+    );
+  });
+
+  it('keeps the application under test and its elements when the other app cannot be activated', async () => {
+    const setup = createSession();
+    const current = register(setup);
+    const other = register(setup, PID + 1);
+    setup.driver.setApplication(current);
+    const id = setup.driver.elements.register(createRef('/button'));
+    setup.driver.atspi!.listWindows = async () => [{ref: createRef('/w'), handle: 'h', name: 'Main'} as any];
+    // The compositor has no window of the other app
+    setup.helper.windows = [];
+    await assert.rejects(
+      async () => await setup.driver.linuxActivateApp(undefined, PID + 1),
+      errors.UnsupportedOperationError,
+    );
+    assert.equal(setup.driver.getApplication(), current);
+    assert.deepEqual(setup.driver.elements.resolve(id), createRef('/button'));
+    assert.notEqual(other, current);
+  });
+
+  it('keeps the elements when the app is already the application under test', async () => {
+    const setup = createSession();
+    setup.driver.setApplication(register(setup));
+    const id = setup.driver.elements.register(createRef('/button'));
+    setup.driver.atspi!.listWindows = async () => [{ref: createRef('/w'), handle: 'h', name: 'Main'} as any];
+    setup.helper.windows = [buildCompositorWindow('{1}', 'Main')];
+    await setup.driver.linuxActivateApp(undefined, PID);
+    assert.deepEqual(setup.driver.elements.resolve(id), createRef('/button'));
+  });
+});
+
+describe('windows of a helper that is older', () => {
+  it('reports a boolean for `active` even if the compositor does not say', async () => {
+    const setup = createSession();
+    register(setup);
+    setup.driver.atspi!.listWindows = async () =>
+      [{ref: createRef('/a'), handle: 'a', name: 'Main', active: false, minimized: false}] as any[];
+    const old = buildCompositorWindow('{1}', 'Main') as any;
+    delete old.active;
+    setup.helper.windows = [old];
+    assert.equal((await setup.driver.linuxQueryAppState(undefined, PID)).windows[0].active, false);
+  });
+});
+
+describe('terminating with a target', {skip: !LINUX}, () => {
+  it('does not terminate an app that is only a child of the named process', async () => {
+    const setup = createSession();
+    try {
+      await setup.driver.linuxLaunchApp('sleep', undefined, ['30']);
+      const pid = setup.driver.getApplication()?.pid as number;
+      // A launcher of the manager owns the app, so naming that is fine; an unrelated ancestor is not
+      const unrelated = createSession();
+      unrelated.registered.push({ref: createRef('/root'), name: 'app', pid});
+      await assert.rejects(
+        async () => await unrelated.driver.linuxTerminateApp(undefined, process.ppid),
+        errors.InvalidArgumentError,
+      );
+      assert.equal(existsPid(pid), true);
+    } finally {
+      await setup.driver.apps?.shutdown(true);
+    }
+  });
+
+  it('does not clear the application under test when it cannot be signalled', async () => {
+    const setup = createSession();
+    const info = {ref: createRef('/root'), name: 'app', pid: null};
+    setup.driver.setApplication(info);
+    setup.driver.apps!.find = async () => info;
+    await assert.rejects(async () => await setup.driver.linuxTerminateApp(), errors.UnsupportedOperationError);
+    assert.equal(setup.driver.getApplication(), info);
+  });
+});
+
+describe('apps that leave their launcher', {skip: !LINUX}, () => {
+  it('terminates what a launcher left behind, at the end of the session and by linux: terminateApp', async () => {
+    for (const how of ['shutdown', 'terminateApp'] as const) {
+      const setup = createSession();
+      const dir = mkdtempSync(path.join(tmpdir(), 'launcher-'));
+      const file = path.join(dir, 'pid');
+      try {
+        // The shell starts the app in its group and exits, as a wrapper script does
+        await setup.driver.linuxLaunchApp('sh', undefined, ['-c', 'sleep 30 & echo $! > "$0"', file]);
+        await waitFor(() => existsSync(file) && readFileSync(file, 'utf8').trim() !== '');
+        const straggler = Number(readFileSync(file, 'utf8'));
+        await waitFor(() => !existsPid(setup.launches[0]) || !isProcessAlive(setup.launches[0]));
+        assert.equal(existsPid(straggler), true, 'the app is still there');
+        // The registry lists the app that the launcher started
+        setup.registered.length = 0;
+        const info = {ref: createRef('/app'), name: 'app', pid: straggler, startTime: null};
+        setup.registered.push(info);
+        setup.driver.setApplication(info);
+        if (how === 'shutdown') {
+          await setup.driver.apps?.shutdown(true);
+        } else {
+          assert.equal((await setup.driver.linuxTerminateApp()).terminated, true);
+        }
+        await waitFor(() => !existsPid(straggler));
+        assert.equal(existsPid(straggler), false, `${how} left the app running`);
+      } finally {
+        await setup.driver.apps?.shutdown(true);
+        rmSync(dir, {recursive: true});
+      }
+    }
+  });
+
+  it('terminates an app that does not show up on the bus', async () => {
+    const setup = createSession();
+    let started = 0;
+    setup.driver.atspi!.waitForApplication = async (pid) => {
+      started = pid;
+      throw new Error('did not appear');
+    };
+    await assert.rejects(async () => await setup.driver.linuxLaunchApp('sleep', undefined, ['30']), /did not appear/);
+    await waitFor(() => !existsPid(started));
+    assert.equal(existsPid(started), false);
+  });
+});
+
+async function waitFor(condition: () => boolean, timeoutMs = 5000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (!condition() && Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+}
 
 function existsPid(pid: number): boolean {
   try {

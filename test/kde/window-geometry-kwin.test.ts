@@ -6,7 +6,8 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {after, before, describe, it} from 'node:test';
 
-import {AtspiSession, CoordType, launchApp, terminateApp} from '../../lib/atspi/index.js';
+import {launchApp, terminateApp} from '../../lib/atspi/app.js';
+import {AtspiSession, CoordType} from '../../lib/atspi/index.js';
 import {LinuxDriver} from '../../lib/driver.js';
 import {HelperClient, resolveHelperPath} from '../../lib/helper/client.js';
 

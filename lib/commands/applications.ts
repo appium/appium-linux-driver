@@ -6,7 +6,7 @@ import type {LinuxDriver} from '../driver.js';
 import type {DisplayInfo} from '../helper/index.js';
 import {findDisplayOf, matchWindow} from './window-match.js';
 
-/** The state of an application, numbered like XCUIApplicationState so that tests can share code with the Mac2 driver */
+/** The state of an application, with the numbers of XCUIApplicationState, which the Mac2 driver reports too (its results are shaped differently) */
 export const AppState = {
   NotRunning: 1,
   RunningInBackground: 3,
@@ -85,7 +85,7 @@ export async function linuxLaunchApp(
     reuseRunning: true,
   });
   if (!launched) {
-    await this.activateCurrentWindow().catch((e: Error) =>
+    await this.activateApplicationWindow(info).catch((e: Error) =>
       this.log.warn(`Cannot bring the application to the front: ${e.message}`),
     );
   }
@@ -113,12 +113,13 @@ export async function linuxActivateApp(
     if (!info) {
       return await linuxLaunchApp.call(this, target.appPath, target.processId);
     }
-    this.setApplication(info);
   } else {
     this.requireApp();
     info = this.getApplication();
   }
-  await this.activateCurrentWindow();
+  // The application under test changes only if the app could be activated
+  await this.activateApplicationWindow(info as AppInfo);
+  this.setApplication(info);
   return {windows: await readHandles(this, info as AppInfo)};
 }
 
@@ -138,7 +139,7 @@ export async function linuxTerminateApp(
   const info = await resolveApp(this, target);
   // The windows have to be read before the app is gone
   const windows = info ? await readHandles(this, info) : [];
-  const terminated = await this.requireApps().terminate(info);
+  const terminated = await this.requireApps().terminate(info, target);
   if (!target || (info?.pid != null && this.getApplication()?.pid === info.pid)) {
     this.setApplication(null);
   }
@@ -215,7 +216,7 @@ async function readWindows(driver: LinuxDriver, info: AppInfo): Promise<AppWindo
     for (const window of windows) {
       const match = matchWindow(compositor, window.name, null);
       if ('window' in match && match.window.title === window.name) {
-        window.active ||= match.window.active;
+        window.active = window.active || match.window.active === true;
         window.minimized = match.window.minimized;
         window.maximized = match.window.maximized;
         window.fullscreen = match.window.fullscreen;

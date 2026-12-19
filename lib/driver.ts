@@ -52,7 +52,7 @@ import {
 } from './commands/screenshot.js';
 import {getPageSource} from './commands/source.js';
 import {
-  activateCurrentWindow,
+  activateApplicationWindow,
   fullScreenWindow,
   getElementCenterInWindow,
   getElementWindowOrigin,
@@ -211,6 +211,11 @@ export class LinuxDriver
 
   /** Makes the app the application under test, or none with null; forgets its elements and the selected window */
   setApplication(info: AppInfo | null): void {
+    if (info && this.appInfo && info.pid !== null && info.pid === this.appInfo.pid) {
+      this.appInfo = info; // the same app: its elements and window stay
+      this.appRef = info.ref;
+      return;
+    }
     this.appInfo = info;
     this.appRef = info?.ref ?? null;
     this.currentWindowRef = null;
@@ -308,7 +313,7 @@ Object.assign(LinuxDriver.prototype, {
   // source
   getPageSource,
   // window
-  activateCurrentWindow,
+  activateApplicationWindow,
   getWindowHandle,
   getWindowHandles,
   getWindowRect,
