@@ -213,7 +213,7 @@ describe('configure-gnome-session script', {skip: process.platform === 'win32'},
     await writeStub('gnome-shell', 'echo "GNOME Shell 48.2"');
     const other = await run('--files-only');
     assert.equal(other.code, 0);
-    assert.match(other.stderr, /GNOME Shell 48.*supports 49, 50 only/);
+    assert.match(other.stderr, /GNOME Shell 48.*supports 49, 50, 51 only/);
   });
 
   it('counts a relative --dir from the directory of the shell, not from the one that the script runs in', async () => {

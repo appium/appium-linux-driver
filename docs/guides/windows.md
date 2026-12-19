@@ -55,7 +55,7 @@ smaller by the title bar.
 ## GNOME Shell extension
 
 The extension lets the native helper ask GNOME Shell for the windows, for screenshots and for the clipboard (`io.appium.LinuxDriver.Windows` on the session
-bus). It lives in `native/shell-extension` of the driver, supports GNOME Shell 49 and 50, and is installed with a driver script:
+bus). It lives in `native/shell-extension` of the driver, supports GNOME Shell 49, 50 and 51, and is installed with a driver script:
 
 ```bash
 appium driver run linux configure-gnome-session

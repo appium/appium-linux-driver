@@ -17,7 +17,7 @@ check is active, see below.
 |--|--|
 | Native helper | The helper runs and speaks the protocol that the driver needs |
 | Display session | The session type and display |
-| Compositor | The version of GNOME Shell or KWin, and what it means: GNOME 45 for input and the versions that the extension lists (49 and 50 now) for the rest, KWin 6 for windows, 6.5 for keysyms and 6.6 to type any character. These are the versions of the installed programs, and the running ones are older until you log in again after an upgrade |
+| Compositor | The version of GNOME Shell or KWin, and what it means: GNOME 45 for input and the versions that the extension lists (49, 50 and 51 now) for the rest, KWin 6 for windows, 6.5 for keysyms and 6.6 to type any character. These are the versions of the installed programs, and the running ones are older until you log in again after an upgrade |
 | AT-SPI package | `at-spi2-core` is installed: the D-Bus service `org.a11y.Bus` (found in `XDG_DATA_DIRS`) names a bus launcher, and the registry daemon is next to it |
 | KDE decoration | On KDE: KWin has a decoration theme (a plugin of `org.kde.kdecoration2` or `3` in the Qt 6 plugin directory that `qtpaths6` or `qmake6` names, or in the usual places of the distributions when neither is installed, such as Breeze). Without one, an application that draws its own title bar has it in its window, and [pointer positions](../guides/keyboard-input.md) are off by its height |
 | Session environment | `XDG_RUNTIME_DIR` is a directory that you may write to, and the session bus can be found |
