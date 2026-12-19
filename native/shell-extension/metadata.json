@@ -2,7 +2,7 @@
   "uuid": "windows@linux-driver.appium.io",
   "name": "Appium Linux driver: windows",
   "description": "Lets the Appium Linux driver read and change windows, take screenshots and use the clipboard, which Mutter offers no other way to do",
-  "shell-version": ["50"],
+  "shell-version": ["49", "50"],
   "session-modes": ["user", "unlock-dialog"],
   "url": "https://github.com/appium/appium-linux-driver"
 }

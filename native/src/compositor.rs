@@ -217,7 +217,7 @@ mod linux {
     pub fn connect_to_extension(timeout: Duration) -> Result<(Connection, String), String> {
         let Some((bus, owner)) = connect_to_service(EXTENSION, timeout)? else {
             return Err(
-                "the extension of the driver (GNOME Shell 50) is not enabled in GNOME Shell; it must be installed \
+                "the extension of the driver is not enabled in GNOME Shell; it must be installed \
                  (`appium driver run linux configure-gnome-session`, where `-- --keep-settings` leaves hot corners and \
                  animations alone) before the shell starts, so log in again, or in a headless session start the shell \
                  afterwards. If it is installed, the shell may not list its \
