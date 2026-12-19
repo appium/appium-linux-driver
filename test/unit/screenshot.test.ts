@@ -37,7 +37,7 @@ describe('linux: screenshots', () => {
   it('takes the area of each display and says which one is primary', async () => {
     const helper = createHelper();
     helper.displays = MONITORS;
-    const shots = await createDriver(helper).linuxScreenshots();
+    const shots = await createDriver(helper).linuxTakeScreenshots();
     assert.deepEqual(shots, [
       {id: 'DP-1', primary: false, payload: 'iVBORw=='},
       {id: 'DP-2', primary: true, payload: 'iVBORw=='},
@@ -48,7 +48,7 @@ describe('linux: screenshots', () => {
   it('takes one display by its id', async () => {
     const helper = createHelper();
     helper.displays = MONITORS;
-    const shots = await createDriver(helper).linuxScreenshots('DP-2');
+    const shots = await createDriver(helper).linuxTakeScreenshots('DP-2');
     assert.deepEqual(
       shots.map((s) => s.id),
       ['DP-2'],
@@ -60,19 +60,28 @@ describe('linux: screenshots', () => {
     const helper = createHelper();
     helper.displays = MONITORS;
     const driver = createDriver(helper);
-    await assert.rejects(async () => await driver.linuxScreenshots('HDMI-9'), /'HDMI-9'.*'DP-1', 'DP-2'/);
-    await assert.rejects(async () => await driver.linuxScreenshots(1 as any), errors.InvalidArgumentError);
+    await assert.rejects(async () => await driver.linuxTakeScreenshots('HDMI-9'), /'HDMI-9'.*'DP-1', 'DP-2'/);
+    await assert.rejects(async () => await driver.linuxTakeScreenshots(1 as any), errors.InvalidArgumentError);
     assert.deepEqual(helper.screenshots, []);
+  });
+
+  it('says that there are no displays when the helper lists none', async () => {
+    const helper = createHelper();
+    await assert.rejects(async () => await createDriver(helper).linuxTakeScreenshots('DP-1'), /The displays are: none/);
+    assert.deepEqual(await createDriver(helper).linuxTakeScreenshots(), []);
   });
 
   it('is an extension command that the driver knows', async () => {
     const {executeMethodMap} = await import('../../lib/execute-method-map.js');
-    assert.equal(executeMethodMap['linux: screenshots'].command, 'linuxScreenshots');
+    assert.equal(executeMethodMap['linux: screenshots'].command, 'linuxTakeScreenshots');
   });
 
   it('reports a session without a way to list displays as unsupported', async () => {
     const helper = new FakeHelper(new HelperRequestError('no Wayland display', ERROR_UNAVAILABLE));
-    await assert.rejects(async () => await createDriver(helper).linuxScreenshots(), errors.UnsupportedOperationError);
+    await assert.rejects(
+      async () => await createDriver(helper).linuxTakeScreenshots(),
+      errors.UnsupportedOperationError,
+    );
   });
 });
 

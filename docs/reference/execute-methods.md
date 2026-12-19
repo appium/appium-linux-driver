@@ -25,16 +25,29 @@ window commands do.
 
 ## linux: screenshots
 
-Takes a screenshot of each display, or of one, like `macos: screenshots` of the Mac2 driver. Needs the native helper.
-The picture of a display is the area that its `rect` from [`linux: listDisplays`](#linux-listdisplays) covers, so its size
-follows the scale of the monitors as any area does, see [Screenshots](../guides/screenshots.md).
+Takes a screenshot of each display, or of one, in the manner of `macos: screenshots` of the Mac2 driver. Needs the
+native helper.
 
 | Parameter | Meaning |
 |--|--|
-| `displayId` | The `id` of a display, as `linux: listDisplays` returns it. By default all displays are taken |
+| `displayId` | The `id` of a display, as [`linux: listDisplays`](#linux-listdisplays) returns it. By default all displays are taken |
 
 Returns an array ordered by position of `{id, primary, payload}`: the id of the display, whether it is the primary one,
-and the picture as a base64 PNG. A `displayId` that no display has fails with `invalid argument` and names the displays.
+and the picture as a base64 PNG. A `displayId` that no display has fails with `invalid argument` and names the
+displays.
+
+Differences from `macos: screenshots`: the `displayId` and the `id` are strings, the name of the connector such as
+`DP-1`, not numbers, and the flag is `primary`, as in `linux: listDisplays`, not `isMain`.
+
+The picture of a display is the area that its `rect` covers, so its size depends on the compositor when the monitor has
+a scale. For a 1280x720 (logical) monitor of 1600x900 pixels at 125%, GNOME gives 1600x900, the pixels of the monitor,
+and KDE gives 1280x720, the logical size; see [Screenshots](../guides/screenshots.md). At scale 1 both give the size
+of the `rect`.
+
+The displays are taken one after the other, so the pictures are not a snapshot of one moment, and a display that fails
+(such as a monitor that was unplugged since the listing) fails the whole command, whose other pictures are lost. A
+compositor can take several seconds for a picture, so with many displays the command may pass the
+`newCommandTimeout` of the session: take them one by one with `displayId` then.
 
 ## linux: setClipboard
 

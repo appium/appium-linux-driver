@@ -4,7 +4,8 @@ title: Screenshots
 
 `getScreenshot` returns the whole screen as a base64 PNG, which also shows other windows than the ones of the
 application. `getElementScreenshot` returns the area that an element covers: the origin of its window on the screen
-plus its window-relative rect, widened to whole pixels. The cursor is not in the picture.
+plus its window-relative rect, widened to whole pixels. [`linux: screenshots`](../reference/execute-methods.md#linux-screenshots)
+returns the area of each display, or of one, which follows the scale as below. The cursor is not in the picture.
 
 - An element in a menu or popup cannot be placed on the screen (the compositor does not know it as a window): the
   command fails with `unsupported operation`. An element without a size fails with `unable to capture screen`.

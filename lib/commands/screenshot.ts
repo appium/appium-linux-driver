@@ -15,7 +15,7 @@ export interface DisplayScreenshot {
 
 declare module '../driver.js' {
   interface LinuxDriver {
-    linuxScreenshots(displayId?: string): Promise<DisplayScreenshot[]>;
+    linuxTakeScreenshots(displayId?: string): Promise<DisplayScreenshot[]>;
     getScreenshot(): Promise<string>;
     getElementScreenshot(elementId: string): Promise<string>;
     linuxTakeWindowScreenshot(): Promise<string>;
@@ -77,7 +77,8 @@ export async function linuxTakeWindowScreenshot(this: LinuxDriver): Promise<stri
 
 /**
  * Takes a screenshot of each display, or of one. The picture of a display is the area that its `rect` covers, so
- * what the size of the picture follows is the same as for any area, see the screenshots guide.
+ * its size follows the scale as for any area (see the screenshots guide). The displays are taken one after the other,
+ * so they are not a snapshot of one moment, and one that fails fails the command.
  *
  * @param displayId - The id of a display, as `linux: listDisplays` has it; all displays if left out
  * @returns The displays ordered by position, each with its picture
@@ -85,14 +86,14 @@ export async function linuxTakeWindowScreenshot(this: LinuxDriver): Promise<stri
  * @throws {errors.UnsupportedOperationError} If the session has no way to list displays or to take screenshots
  * @throws {errors.UnableToCaptureScreen} If the compositor failed to take a picture
  */
-export async function linuxScreenshots(this: LinuxDriver, displayId?: string): Promise<DisplayScreenshot[]> {
+export async function linuxTakeScreenshots(this: LinuxDriver, displayId?: string): Promise<DisplayScreenshot[]> {
   if (displayId !== undefined && typeof displayId !== 'string') {
     throw new errors.InvalidArgumentError('The displayId must be a string, an id from "linux: listDisplays"');
   }
   const displays = await this.helper.listDisplays();
   const selected = displayId === undefined ? displays : displays.filter((d) => d.id === displayId);
   if (displayId !== undefined && selected.length === 0) {
-    const known = displays.map((d) => `'${d.id}'`).join(', ');
+    const known = displays.map((d) => `'${d.id}'`).join(', ') || 'none';
     throw new errors.InvalidArgumentError(`There is no display '${displayId}'. The displays are: ${known}`);
   }
   const shots: DisplayScreenshot[] = [];

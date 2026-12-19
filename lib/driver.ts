@@ -34,7 +34,7 @@ import {findElOrEls} from './commands/find.js';
 import {
   getElementScreenshot,
   getScreenshot,
-  linuxScreenshots,
+  linuxTakeScreenshots,
   linuxTakeWindowScreenshot,
 } from './commands/screenshot.js';
 import {getPageSource} from './commands/source.js';
@@ -265,7 +265,7 @@ Object.assign(LinuxDriver.prototype, {
   getScreenshot,
   getElementScreenshot,
   linuxTakeWindowScreenshot,
-  linuxScreenshots,
+  linuxTakeScreenshots,
   // source
   getPageSource,
   // window
