@@ -95,8 +95,9 @@ impl Keymap {
         }
     }
 
-    /// The layout of the keymap: by its name, e.g. `us` of `pc+us+inet(evdev)`, or, when the name tells nothing (Mutter
-    /// writes `(unnamed)`), `us` if the keys are those of the US layout, else the name of its first group
+    /// The layout of the keymap: its XKB id by its name, e.g. `us` of `pc+us+inet(evdev)`, or, when the name tells nothing
+    /// (`(unnamed)` or none), `us` if the keys are those of the US layout, else the name of its first group (`French`) or
+    /// `other`; so only a comparison with `us` is meaningful
     pub fn layout(&self) -> Option<String> {
         self.layout.clone()
     }
@@ -142,13 +143,16 @@ impl Keymap {
             let at = text.find("\tmodifier_map ")?;
             text = format!("{}{definitions}{}", &text[..at], &text[at..]);
         }
-        let name_end = text.find("xkb_keycodes \"")? + "xkb_keycodes \"".len();
-        let name_end = name_end + text[name_end..].find('"')?;
-        Some(format!(
-            "{}{SCRATCH_MARK}{}",
-            &text[..name_end],
-            &text[name_end..]
-        ))
+        let header = section_header(&text, "xkb_keycodes")?;
+        Some(match header.name {
+            Some(name) => format!("{}{SCRATCH_MARK}{}", &text[..name.end], &text[name.end..]),
+            // A section without a name (`xkb_keycodes {`) gets the mark as its name
+            None => format!(
+                "{} \"{SCRATCH_MARK}\"{}",
+                &text[..header.start + "xkb_keycodes".len()],
+                &text[header.start + "xkb_keycodes".len()..]
+            ),
+        })
     }
 }
 
@@ -178,17 +182,51 @@ fn repoint(text: &str, name: &str, keysym: u32) -> Option<String> {
 
 /// The name of the keycodes section, e.g. `evdev_aliases(qwerty)`
 fn keycodes_name(text: &str) -> Option<&str> {
-    let rest = text.split_once("xkb_keycodes \"")?.1;
-    Some(rest.split_once('"')?.0)
+    Some(&text[section_header(text, "xkb_keycodes")?.name?])
 }
 
-/// The body of a top-level `name "..." { ... };` section
+/// The body of a top-level `name "..." { ... };` section, or of `name { ... };` for one that has no name
 fn section<'a>(text: &'a str, name: &str) -> &'a str {
-    let Some(start) = text.find(&format!("{name} \"")) else {
+    let Some(header) = section_header(text, name) else {
         return "";
     };
-    let rest = &text[start..];
+    let rest = &text[header.end..];
     rest.find("\n};").map_or(rest, |end| &rest[..end])
+}
+
+/// Where the head of a section `xkb_symbols "name" {` is
+struct Header {
+    /// The offset of the section keyword
+    start: usize,
+    /// The offsets of the name, without its quotes; None for a section that has none, which libxkbcommon writes bare
+    name: Option<std::ops::Range<usize>>,
+    /// The offset after the opening brace
+    end: usize,
+}
+
+fn section_header(text: &str, keyword: &str) -> Option<Header> {
+    let mut from = 0;
+    while let Some(found) = text[from..].find(keyword) {
+        let start = from + found;
+        from = start + keyword.len();
+        let mut at = from + (text[from..].len() - text[from..].trim_start().len());
+        let mut name = None;
+        if text[at..].starts_with('"') {
+            let close = at + 1 + text[at + 1..].find('"')?;
+            name = Some(at + 1..close);
+            at = close + 1;
+            at += text[at..].len() - text[at..].trim_start().len();
+        }
+        // Another word that starts with the keyword is not the section
+        if text[at..].starts_with('{') && (at > from || name.is_some()) {
+            return Some(Header {
+                start,
+                name,
+                end: at + 1,
+            });
+        }
+    }
+    None
 }
 
 struct KeyCodes {
@@ -257,13 +295,17 @@ fn first_levels(body: &str) -> Vec<u32> {
         .unwrap_or_default()
 }
 
-/// The keysym of a name of a keymap: `0x71`, `U20AC` or one of the names of the keysym list (`q`, `exclam`, `eacute`),
-/// which libxkbcommon before 1.8 writes
+/// The keysym of a name of a keymap: `0x71`, `U20AC` or one of the names of the keysym list (`q`, `exclam`, `eacute`).
+/// libxkbcommon writes a keysym by its name if it has one, and as a number only if it has none.
 fn keysym_of_name(name: &str) -> Option<u32> {
     if let Some(hex) = name.strip_prefix("0x") {
         return u32::from_str_radix(hex, 16).ok();
     }
-    if let Some(hex) = name.strip_prefix('U').filter(|h| h.len() >= 4) {
+    // `Udiaeresis` and `Ugrave` are names of the list, not code points
+    if let Some(hex) = name
+        .strip_prefix('U')
+        .filter(|h| h.len() >= 4 && h.bytes().all(|b| b.is_ascii_hexdigit()))
+    {
         // As xkbcommon reads it: the Latin-1 characters are their own keysyms, the others are Unicode keysyms
         return match u32::from_str_radix(hex, 16).ok()? {
             c @ (0x20..=0x7e | 0xa0..=0xff) => Some(c),
@@ -271,20 +313,33 @@ fn keysym_of_name(name: &str) -> Option<u32> {
             _ => None,
         };
     }
-    static NAMES: OnceLock<HashMap<&'static str, u32>> = OnceLock::new();
-    NAMES
-        .get_or_init(|| {
-            // The Latin, Greek, Cyrillic and other legacy keysyms, the function and modifier keys, and the vendor keys
-            (0x20..=0xffff_u32)
-                .chain(0x1008_fe00..=0x1008_ffff)
-                .filter_map(|raw| {
-                    let name = xkeysym::Keysym::new(raw).name()?;
-                    Some((name.strip_prefix("XK_")?, raw))
-                })
-                .collect()
-        })
+    // The Unicode keysyms are a million values, which only a few layouts need, so their table is built last
+    static LEGACY: OnceLock<HashMap<String, u32>> = OnceLock::new();
+    static UNICODE: OnceLock<HashMap<String, u32>> = OnceLock::new();
+    LEGACY
+        .get_or_init(|| names_of((0x20..=0xffff_u32).chain(0x1008_fe00..=0x1008_ffff)))
         .get(name)
+        .or_else(|| {
+            UNICODE
+                .get_or_init(|| names_of(UNICODE_KEYSYM + 0x100..=UNICODE_KEYSYM + 0x10_ffff))
+                .get(name)
+        })
         .copied()
+}
+
+/// The names of the keysyms that have one, as libxkbcommon writes them: xkeysym spells them `XK_q` and
+/// `XF86XK_AudioMute`, libxkbcommon `q` and `XF86AudioMute`
+fn names_of(keysyms: impl Iterator<Item = u32>) -> HashMap<String, u32> {
+    keysyms
+        .filter_map(|raw| {
+            let name = xkeysym::Keysym::new(raw).name()?;
+            let name = match name.strip_prefix("XF86XK_") {
+                Some(vendor) => format!("XF86{vendor}"),
+                None => name.strip_prefix("XK_")?.to_owned(),
+            };
+            Some((name, raw))
+        })
+        .collect()
 }
 
 /// The keys of the US layout with what they type unshifted and shifted
@@ -497,21 +552,61 @@ xkb_symbols "pc_us_inet(evdev)" {
     fn reads_the_keysyms_that_are_written_as_names() {
         let text = KEYMAP.replace(
             "key <AD01> {\t[ 0x71, 0x51 ] };",
-            "key <AD01> {\n\t\tsymbols[Group1]= [ q, Q, exclam, U20AC, NoSymbol, eacute ]\n\t};",
+            "key <AD01> {\n\t\tsymbols[Group1]= [ q, Q, exclam, eacute ]\n\t};",
         );
         let keymap = Keymap::parse(text);
         assert!(keymap.has(0x71) && keymap.has(0x51) && keymap.has(0x21));
-        // Only the first three levels can be pressed, and a name that is not known leaves its level empty
-        assert!(!keymap.has(0x0100_20ac) && !keymap.has(0xe9));
+        // Only the first three levels can be pressed
+        assert!(!keymap.has(0xe9));
         assert!(Keymap::parse(us_keymap("(unnamed)", "")).has(0x61));
+    }
+
+    #[test]
+    fn reaches_the_levels_that_follow_a_name_that_is_not_known() {
+        let text = KEYMAP.replace(
+            "key <AD01> {\t[ 0x71, 0x51 ] };",
+            "key <AD01> {\n\t\tsymbols[Group1]= [ nonsense, Q, U20AC, eacute ]\n\t};",
+        );
+        let keymap = Keymap::parse(text);
+        // Levels 1 and 2 are where the names say, though level 0 is unknown; level 3 is out of reach
+        assert!(keymap.has(0x51) && keymap.has(0x0100_20ac));
+        assert!(!keymap.has(0xe9));
+        let none = Keymap::parse(KEYMAP.replace(
+            "key <AD01> {\t[ 0x71, 0x51 ] };",
+            "key <AD01> {\t[ NoSymbol, Q ] };",
+        ));
+        assert!(none.has(0x51) && !none.has(0));
+    }
+
+    #[test]
+    fn resolves_the_names_of_the_keysym_list() {
         assert_eq!(keysym_of_name("eacute"), Some(0xe9));
-        assert_eq!(keysym_of_name("U20AC"), Some(0x0100_20ac));
-        assert_eq!(keysym_of_name("U005B"), Some(0x5b));
-        assert_eq!(keysym_of_name("U0001"), None);
         assert_eq!(keysym_of_name("Shift_L"), Some(0xffe1));
+        assert_eq!(keysym_of_name("exclam"), Some(0x21));
+        assert_eq!(keysym_of_name("XF86AudioMute"), Some(0x1008_ff12));
+        assert_eq!(keysym_of_name("Wcircumflex"), Some(0x0100_0174));
+        assert_eq!(keysym_of_name("Georgian_an"), Some(0x0100_10d0));
         assert_eq!(keysym_of_name("0x1008ff4a"), Some(0x1008_ff4a));
         assert_eq!(keysym_of_name("NoSymbol"), None);
         assert_eq!(keysym_of_name("nonsense"), None);
+    }
+
+    #[test]
+    fn resolves_the_names_that_start_with_a_u() {
+        // Names of the list, not code points
+        assert_eq!(keysym_of_name("Udiaeresis"), Some(0xdc));
+        assert_eq!(keysym_of_name("Ugrave"), Some(0xd9));
+        assert_eq!(keysym_of_name("Ucircumflex"), Some(0xdb));
+        // Code points, as xkbcommon reads them
+        assert_eq!(keysym_of_name("U20AC"), Some(0x0100_20ac));
+        assert_eq!(keysym_of_name("U005B"), Some(0x5b));
+        assert_eq!(keysym_of_name("U0001"), None);
+        let text = KEYMAP.replace(
+            "key <AD01> {\t[ 0x71, 0x51 ] };",
+            "key <AD01> {\t[ Udiaeresis, Ugrave ] };",
+        );
+        let keymap = Keymap::parse(text);
+        assert!(keymap.has(0xdc) && keymap.has(0xd9));
     }
 
     #[test]
@@ -582,5 +677,41 @@ xkb_symbols "pc_us_inet(evdev)" {
         let with = keymap.with_scratch(&['日']).unwrap();
         assert!(with.contains(&format!("{:#x}", scratch_keysym('日'))));
         assert!(Keymap::parse(with).has(scratch_keysym('日')));
+    }
+
+    /// libxkbcommon writes a section that has no name without one: `xkb_symbols {`
+    fn without_names(text: &str) -> String {
+        text.replace("xkb_keycodes \"evdev\" {", "xkb_keycodes {")
+            .replace("xkb_symbols \"(unnamed)\" {", "xkb_symbols {")
+            .replace("xkb_symbols \"pc_us_inet(evdev)\" {", "xkb_symbols {")
+    }
+
+    #[test]
+    fn reads_the_sections_that_have_no_name() {
+        let keymap = Keymap::parse(without_names(&us_keymap("(unnamed)", "")));
+        assert!(keymap.has(0x71));
+        // The keys are the US ones, so the layout comes from them
+        assert_eq!(keymap.layout().as_deref(), Some("us"));
+        let text = without_names(KEYMAP);
+        assert!(text.contains("xkb_symbols {") && text.contains("xkb_keycodes {"));
+        let keymap = Keymap::parse(text);
+        assert!(keymap.has(0x71));
+        assert_eq!(keymap.capacity(), 1 + 63);
+    }
+
+    #[test]
+    fn marks_and_recognizes_the_scratch_keys_in_a_keymap_without_names() {
+        let keymap = Keymap::parse(without_names(KEYMAP));
+        assert!(!keymap.has_scratch());
+        let left = keymap.with_scratch(&['日']).unwrap();
+        assert!(left.contains(&format!("xkb_keycodes \"{SCRATCH_MARK}\" {{")));
+        assert!(Keymap::parse(left).has_scratch());
+    }
+
+    #[test]
+    fn does_not_take_another_word_for_a_section() {
+        assert!(section_header("xkb_symbols_x { };", "xkb_symbols").is_none());
+        assert!(section_header("xkb_symbols \"a\" { };", "xkb_symbols").is_some());
+        assert!(section_header("xkb_symbols { };", "xkb_symbols").is_some());
     }
 }

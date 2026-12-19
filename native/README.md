@@ -13,7 +13,7 @@ The driver starts it on demand and talks to it with newline-delimited JSON-RPC o
 |Method|Parameters|Notes|
 |---|---|---|
 |`ping`, `version`||`version` returns the helper and protocol versions|
-|`input.info`||`{backend, region, layout, unicode}`: the backend in use (`libei` or `kwin`), the bounding box of the monitors in logical pixels (only a position on a monitor is accepted, so one in the gap beside a smaller monitor is rejected too), the keyboard layout of the session (`null` if unknown), and which characters beyond the US layout it types by keysym: `any`, `layout` (only those on the layout) or `none`|
+|`input.info`||`{backend, region, layout, unicode}`: the backend in use (`libei` or `kwin`), the bounding box of the monitors in logical pixels (only a position on a monitor is accepted, so one in the gap beside a smaller monitor is rejected too), the keyboard layout of the session (`null` if unknown; an XKB id such as `us`, or, when the keymap has no layout name, `us`, the name of its first group or `other`), and which characters beyond the US layout it types by keysym: `any`, `layout` (only those on the layout) or `none`|
 |`input.pointerMove`|`x`, `y`|Moves the pointer to absolute logical coordinates|
 |`input.button`|`button`, `down`|`button` is 0 left, 1 middle, 2 right, 3 back, 4 forward. Returns `{changed}`: a press of a button that is down, and a release of one that is up, do nothing|
 |`input.key`|`code` or `char`, `down`|`code` is a Linux evdev key code; `char` is one character, pressed with Shift when it needs it; one beyond the US layout is typed at the press by its keysym, and its release only ends it. Held keys are remembered: a release of a key that is not held, and a repeated press, do nothing. Answers `{changed}`, whether the key changed its state|
@@ -31,9 +31,11 @@ Input goes through the first backend that the session offers:
 
 1. **libei** on the EIS socket of a Mutter RemoteDesktop session, opened on the first `input.*` call. That needs GNOME
    (Mutter) 45 or newer, where `ConnectToEIS` was added to the RemoteDesktop service.
-   The `layout` comes from the name of the keymap of the keyboard (`us` of `pc+us+inet(evdev)`); when the keymap has no
-   name, as with Mutter 49 on libxkbcommon 1.7, from its keys: `us` if they are those of the US layout, else the name of
-   its first group (`French`). The keysyms of the keymap may be written as numbers or as names (`q`, `exclam`).
+   The `layout` is an XKB id (`us`, `de`) that comes from the name of the keymap of the keyboard (`us` of
+   `pc+us+inet(evdev)`). A keymap without a layout name (`xkb_symbols "(unnamed)"` or a bare `xkb_symbols {`, as Mutter 49
+   gives it) is read by its keys instead: `us` if they are those of the US layout, else the name of its first group
+   (`French`), else `other`, so only `us` can be compared. libxkbcommon writes a keysym by its name where it has one
+   (`q`, `exclam`, `Udiaeresis`) and as a number where it has none; both are read.
 2. **KWin's `org_kde_kwin_fake_input`** Wayland protocol, on the display of `WAYLAND_DISPLAY`. KWin 6.0 to 6.7
    offers that interface only to a trusted client, so the bind fails elsewhere; the sessions that the tests start set
    `KWIN_WAYLAND_NO_PERMISSION_CHECKS=1` (see `scripts/ci/headless-kwin.sh`), and a desktop session needs a desktop file
