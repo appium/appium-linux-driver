@@ -17,6 +17,8 @@ export interface WindowInfo {
   name: string;
   /** Whether the toolkit reports it as the active (focused) window */
   active: boolean;
+  /** Whether the toolkit reports it as iconified (minimized) */
+  minimized: boolean;
 }
 
 /** Thrown when the window that a scope refers to does not exist (anymore) */
@@ -44,7 +46,13 @@ export async function listWindows(t: AtspiTransport, appRef: ObjectRef): Promise
   const top = await walkTree(t, appRef, {maxDepth: 1, fields: {props: true, states: true, interfaces: false}});
   return top.children
     .filter((n) => isWindowRole(n.roleName))
-    .map((n) => ({handle: buildWindowHandle(n.ref), ref: n.ref, name: n.name, active: n.states.includes('active')}));
+    .map((n) => ({
+      handle: buildWindowHandle(n.ref),
+      ref: n.ref,
+      name: n.name,
+      active: n.states.includes('active'),
+      minimized: n.states.includes('iconified'),
+    }));
 }
 
 /** The most parents that are followed up from an element, which stops a cycle of a broken tree */

@@ -7,6 +7,7 @@ import {AppManager, readAppTarget, readLaunchOptions} from '../../lib/atspi/inde
 import type {AppInfo} from '../../lib/atspi/index.js';
 import {AtspiSession} from '../../lib/atspi/session.js';
 import {LinuxDriver} from '../../lib/driver.js';
+import type {CompositorWindow} from '../../lib/helper/windows.js';
 import {FakeHelper, createHelperManager} from '../helpers/fake-helper.js';
 import {FakeTransport, ROLE, createRef} from '../helpers/fake-transport.js';
 
@@ -50,6 +51,25 @@ function createSession(): Setup {
   const helper = new FakeHelper();
   driver.helper = createHelperManager(helper);
   return {driver, helper, registered, launches};
+}
+
+function buildCompositorWindow(id: string, title: string, overrides: Partial<CompositorWindow> = {}): CompositorWindow {
+  const rect = {x: 0, y: 0, width: 10, height: 10};
+  return {
+    id,
+    pid: PID,
+    title,
+    resourceClass: 'app',
+    desktopFile: 'app',
+    frame: rect,
+    client: rect,
+    popup: false,
+    minimized: false,
+    fullscreen: false,
+    maximized: false,
+    active: false,
+    ...overrides,
+  };
 }
 
 function register(setup: Setup, pid = PID): AppInfo {
@@ -154,27 +174,12 @@ describe('linux: launchApp', () => {
     const setup = createSession();
     const info = register(setup);
     setup.driver.atspi!.listWindows = async () => [
-      {ref: createRef('/w'), handle: 'h', name: 'Main', active: false} as any,
+      {ref: createRef('/w'), handle: 'h', name: 'Main', active: false, minimized: false} as any,
     ];
-    setup.helper.windows = [
-      {
-        id: '{1}',
-        pid: PID,
-        title: 'Main',
-        resourceClass: 'app',
-        desktopFile: 'app',
-        frame: {x: 0, y: 0, width: 10, height: 10},
-        client: {x: 0, y: 0, width: 10, height: 10},
-        popup: false,
-        minimized: true,
-        fullscreen: false,
-        maximized: false,
-        active: false,
-      },
-    ];
+    setup.helper.windows = [buildCompositorWindow('{1}', 'Main', {minimized: true})];
     // sleep is not what is registered; matching is by the executable of the process, which a fake pid has not
     (setup.driver.apps as any).findByExecutable = async () => info;
-    await setup.driver.linuxLaunchApp('sleep', undefined, ['30']);
+    assert.deepEqual(await setup.driver.linuxLaunchApp('sleep', undefined, ['30']), {windows: ['h']});
     assert.equal(setup.launches.length, 0);
     assert.equal(setup.driver.getApplication(), info);
     assert.deepEqual(setup.helper.requests, ['window.list 4242', 'window.update {1} true']);
@@ -203,23 +208,8 @@ describe('linux: activateApp', () => {
     const setup = createSession();
     const info = register(setup);
     setup.driver.atspi!.listWindows = async () => [{ref: createRef('/w'), handle: 'h', name: 'Main'} as any];
-    setup.helper.windows = [
-      {
-        id: '{1}',
-        pid: PID,
-        title: 'Main',
-        resourceClass: 'app',
-        desktopFile: 'app',
-        frame: {x: 0, y: 0, width: 10, height: 10},
-        client: {x: 0, y: 0, width: 10, height: 10},
-        popup: false,
-        minimized: false,
-        fullscreen: false,
-        maximized: false,
-        active: false,
-      },
-    ];
-    await setup.driver.linuxActivateApp(undefined, PID);
+    setup.helper.windows = [buildCompositorWindow('{1}', 'Main', {minimized: false})];
+    assert.deepEqual(await setup.driver.linuxActivateApp(undefined, PID), {windows: ['h']});
     assert.equal(setup.driver.getApplication(), info);
     assert.equal(setup.helper.windows[0].active, true);
     // The application under test is activated without naming it
@@ -251,26 +241,73 @@ describe('linux: activateApp', () => {
 describe('linux: queryAppState', () => {
   it('tells that an app is not running', async () => {
     const {driver} = createSession();
-    assert.equal(await driver.linuxQueryAppState(undefined, PID), 1);
+    assert.deepEqual(await driver.linuxQueryAppState(undefined, PID), {state: 1, windows: []});
   });
 
-  it('tells whether a running app has an active window', async () => {
+  it('tells whether a running app has an active window, and lists its windows', async () => {
     const setup = createSession();
     register(setup);
-    const windows = [{ref: createRef('/w'), handle: 'h', name: 'Main', active: false}] as any[];
+    const windows = [{ref: createRef('/w'), handle: 'h', name: 'Main', active: false, minimized: false}] as any[];
     setup.driver.atspi!.listWindows = async () => windows;
-    assert.equal(await setup.driver.linuxQueryAppState(undefined, PID), 3);
+    // The compositor is not asked here: the helper has no window of this process
+    assert.deepEqual(await setup.driver.linuxQueryAppState(undefined, PID), {
+      state: 3,
+      windows: [{handle: 'h', name: 'Main', active: false, minimized: false}],
+    });
     windows[0].active = true;
-    assert.equal(await setup.driver.linuxQueryAppState(undefined, PID), 4);
+    assert.equal((await setup.driver.linuxQueryAppState(undefined, PID)).state, 4);
+  });
+
+  it('adds what the compositor knows of the windows', async () => {
+    const setup = createSession();
+    register(setup);
+    setup.driver.atspi!.listWindows = async () =>
+      [
+        {ref: createRef('/a'), handle: 'a', name: 'Main', active: false, minimized: false},
+        {ref: createRef('/b'), handle: 'b', name: 'Settings', active: false, minimized: false},
+        {ref: createRef('/c'), handle: 'c', name: 'Twin', active: false, minimized: false},
+        {ref: createRef('/d'), handle: 'd', name: 'Twin', active: false, minimized: false},
+      ] as any[];
+    setup.helper.windows = [
+      buildCompositorWindow('{1}', 'Main', {active: true, maximized: true}),
+      buildCompositorWindow('{2}', 'Settings', {minimized: true}),
+      buildCompositorWindow('{3}', 'Twin'),
+      buildCompositorWindow('{4}', 'Twin'),
+    ];
+    const {state, windows} = await setup.driver.linuxQueryAppState(undefined, PID);
+    // The compositor knows the focus even when the toolkit does not
+    assert.equal(state, 4);
+    assert.deepEqual(windows[0], {
+      handle: 'a',
+      name: 'Main',
+      active: true,
+      minimized: false,
+      maximized: true,
+      fullscreen: false,
+    });
+    assert.deepEqual([windows[1].minimized, windows[1].maximized], [true, false]);
+    // Windows with one title cannot be told apart, so they keep what the toolkit says
+    assert.deepEqual(windows[2], {handle: 'c', name: 'Twin', active: false, minimized: false});
+  });
+
+  it('does without the compositor', async () => {
+    const setup = createSession();
+    register(setup);
+    setup.driver.atspi!.listWindows = async () =>
+      [{ref: createRef('/a'), handle: 'a', name: 'Main', active: false, minimized: true}] as any[];
+    setup.helper.protocol = 2;
+    assert.deepEqual((await setup.driver.linuxQueryAppState(undefined, PID)).windows, [
+      {handle: 'a', name: 'Main', active: false, minimized: true},
+    ]);
   });
 
   it('asks about the application under test, which is not running once it has exited', async () => {
     const setup = createSession();
     setup.driver.setApplication(register(setup));
     setup.driver.atspi!.listWindows = async () => [];
-    assert.equal(await setup.driver.linuxQueryAppState(), 3);
+    assert.equal((await setup.driver.linuxQueryAppState()).state, 3);
     setup.driver.isAppRunning = () => false;
-    assert.equal(await setup.driver.linuxQueryAppState(), 1);
+    assert.deepEqual(await setup.driver.linuxQueryAppState(), {state: 1, windows: []});
   });
 
   it('needs an application under test when it is not told which app', async () => {
@@ -293,13 +330,14 @@ describe('linux: terminateApp', {skip: !LINUX}, () => {
       await driver.linuxLaunchApp('sleep', undefined, ['30']);
       const pid = driver.getApplication()?.pid as number;
       driver.isAppRunning = (app) => app.pid !== null && existsPid(app.pid);
-      assert.equal(await driver.linuxTerminateApp(), true);
+      driver.atspi!.listWindows = async () => [{handle: 'h'}] as any[];
+      assert.deepEqual(await driver.linuxTerminateApp(), {terminated: true, windows: ['h']});
       assert.equal(existsPid(pid), false);
       assert.equal(driver.getApplication(), null);
       assert.throws(() => driver.requireApp(), /no application under test/);
       // The registry drops an app whose process has gone
       setup.registered.length = 0;
-      assert.equal(await driver.linuxQueryAppState(undefined, pid), 1);
+      assert.equal((await driver.linuxQueryAppState(undefined, pid)).state, 1);
     } finally {
       await driver.apps?.shutdown(true);
     }
@@ -311,7 +349,7 @@ describe('linux: terminateApp', {skip: !LINUX}, () => {
       await setup.driver.linuxLaunchApp('sleep', undefined, ['30']);
       const first = setup.driver.getApplication()?.pid as number;
       setup.registered.length = 0;
-      assert.equal(await setup.driver.linuxTerminateApp(undefined, first), false);
+      assert.deepEqual(await setup.driver.linuxTerminateApp(undefined, first), {terminated: false, windows: []});
     } finally {
       await setup.driver.apps?.shutdown(true);
     }
@@ -325,7 +363,7 @@ describe('linux: terminateApp', {skip: !LINUX}, () => {
     const setup = createSession();
     setup.driver.setApplication(register(setup, 2 ** 22 + 1));
     setup.driver.isAppRunning = () => false;
-    assert.equal(await setup.driver.linuxTerminateApp(), false);
+    assert.deepEqual(await setup.driver.linuxTerminateApp(), {terminated: false, windows: []});
     assert.equal(setup.driver.getApplication(), null);
   });
 });

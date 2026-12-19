@@ -8,6 +8,7 @@ import {HOST, PORT, TEST_APP, TEST_TIMEOUT} from '../utils.js';
 
 const BASE_CAPS = {platformName: 'linux', 'appium:automationName': 'Linux'};
 const NOT_RUNNING = 1;
+const FOREGROUND = 4;
 
 describe('LinuxDriver - app management', {timeout: TEST_TIMEOUT}, () => {
   let driver: Browser | null = null;
@@ -35,30 +36,48 @@ describe('LinuxDriver - app management', {timeout: TEST_TIMEOUT}, () => {
   it('starts without an application and launches one on demand', async () => {
     await startSession();
     await assert.rejects(async () => await driver!.getPageSource(), /no application under test/);
-    assert.equal(await run('queryAppState', {appPath: TEST_APP}), NOT_RUNNING);
+    assert.deepEqual(await run('queryAppState', {appPath: TEST_APP}), {state: NOT_RUNNING, windows: []});
 
-    await run('launchApp', {appPath: TEST_APP});
+    const {windows} = (await run('launchApp', {appPath: TEST_APP})) as {windows: string[]};
     assert.match(await driver!.getPageSource(), /accessibility-id="calc_7_button"/);
-    assert.ok([3, 4].includes((await run('queryAppState')) as number));
+    // The handles are those of the window commands
+    assert.deepEqual(windows, await driver!.getWindowHandles());
+    await driver!.switchToWindow(windows[0]);
+    const {state, windows: described} = (await run('queryAppState')) as {state: number; windows: {handle: string}[]};
+    assert.ok([3, 4].includes(state));
+    assert.deepEqual(
+      described.map((w) => w.handle),
+      windows,
+    );
   });
 
   it('terminates the application under test, and launches it again', async () => {
     await startSession({'appium:appPath': TEST_APP});
-    assert.equal(await run('terminateApp'), true);
+    const handles = await driver!.getWindowHandles();
+    assert.deepEqual(await run('terminateApp'), {terminated: true, windows: handles});
     await assert.rejects(async () => await driver!.getPageSource(), /no application under test/);
-    assert.equal(await run('terminateApp', {appPath: TEST_APP}), false);
-    assert.equal(await run('queryAppState', {appPath: TEST_APP}), NOT_RUNNING);
+    assert.deepEqual(await run('terminateApp', {appPath: TEST_APP}), {terminated: false, windows: []});
+    assert.equal(((await run('queryAppState', {appPath: TEST_APP})) as {state: number}).state, NOT_RUNNING);
 
     await run('launchApp', {appPath: TEST_APP});
     assert.match(await driver!.getPageSource(), /accessibility-id="calc_7_button"/);
   });
 
-  it('activates a running app instead of starting another one', async () => {
+  it('activates a running app instead of starting another one, and tells that it has the focus', async () => {
     await startSession({'appium:appPath': TEST_APP});
     const before = await listPids(driver!);
     await run('launchApp', {appPath: TEST_APP});
-    await run('activateApp', {appPath: TEST_APP});
+    const {windows} = (await run('activateApp', {appPath: TEST_APP})) as {windows: string[]};
     assert.deepEqual(await listPids(driver!), before);
+    assert.deepEqual(windows, await driver!.getWindowHandles());
+    // The compositor knows the active window, which a headless GTK 4 app does not report itself
+    const {state, windows: described} = (await run('queryAppState')) as {
+      state: number;
+      windows: {active: boolean; minimized: boolean; maximized?: boolean}[];
+    };
+    assert.equal(state, FOREGROUND);
+    assert.equal(described[0].active, true);
+    assert.equal(typeof described[0].maximized, 'boolean');
   });
 
   it('attaches to the running app with noReset', async () => {

@@ -27,6 +27,11 @@ The AUT can change during the session:
 focus, and [`linux: listApplications`](../reference/execute-methods.md#linux-listapplications) lists everything on the
 accessibility bus. Neither changes the AUT.
 
+The commands report the windows of the app, as the handles of `getWindowHandles`: `launchApp` and `activateApp`
+return the handles of the windows of the app, `terminateApp` those that went away with it, and `queryAppState` lists
+them with their states. So a test can start an app, pick a window with `switchToWindow`, and later ask which windows
+a quit left behind.
+
 When the AUT changes, the elements that were found are forgotten (they fail with `no such element`) and the
 window that `switchToWindow` selected is no longer selected. The app that was the AUT before keeps running.
 

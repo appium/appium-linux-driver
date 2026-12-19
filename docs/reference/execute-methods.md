@@ -83,6 +83,10 @@ is on no monitor; a pointer move into it is refused.
 These commands change or query the [application under test](../guides/app-under-test.md). An app is named by
 `appPath` (an executable: an absolute path, or a name resolved through `PATH`) or by `processId`, never both.
 
+The windows that they report are named by the handles that `getWindowHandles` returns, so that the result goes
+straight into `switchToWindow` and the other [window commands](../guides/windows.md). The handles of an app are valid
+for these commands once it is the application under test; `linux: launchApp` and `linux: activateApp` make it so.
+
 ## linux: launchApp
 
 Starts the app and makes it the application under test. If the app is already running, it is activated and used
@@ -97,12 +101,15 @@ instead, and `arguments` and `environment` do not apply. The app that was under 
 
 Fails if the app does not show up on the accessibility bus within `appium:launchTimeout`. A running app is
 activated where the compositor allows (see [`linux: activateApp`](#linux-activateapp)); if not, it is used as it is
-and the driver logs a warning. Returns `null`.
+and the driver logs a warning.
+
+Returns `{windows}`: the handles of the windows of the app. No window is selected, so lookups cover all of them until
+`switchToWindow`.
 
 ## linux: activateApp
 
 Makes the app the application under test and brings its window to the front with the keyboard focus, restoring the
-window if it is minimized. Starts the app if it is not running. Returns `null`.
+window if it is minimized. Starts the app if it is not running.
 
 | Parameter | Meaning |
 |--|--|
@@ -111,6 +118,8 @@ window if it is minimized. Starts the app if it is not running. Returns `null`.
 Wayland does not let a client take the focus, so this goes through the compositor, as the window commands do: KDE
 (KWin), or GNOME with the [extension](../guides/windows.md#gnome-shell-extension), and the [native helper](../getting-started/index.md)
 from protocol 9. Elsewhere it fails with `unsupported operation`.
+
+Returns `{windows}`: the handles of the windows of the app, as for [`linux: launchApp`](#linux-launchapp).
 
 ## linux: terminateApp
 
@@ -121,18 +130,20 @@ application under test, there is none afterwards.
 |--|--|
 | `appPath`, `processId` | The app. Without both, the application under test |
 
-Returns `true` if the app was running, `false` if it was not (an app under test that has exited counts as not running).
-Fails with `invalid argument` if `appPath` is not an executable file.
+Returns `{terminated, windows}`: whether the app was running (an app under test that has exited counts as not running),
+and the handles of the windows that it had, which went away with it; `windows` is empty if it was not running. Fails
+with `invalid argument` if `appPath` is not an executable file.
 
 ## linux: queryAppState
 
-Tells whether the app runs and whether it has the focus. An app counts as running if it is on the accessibility bus.
+Tells whether the app runs and whether it has the focus, and lists its windows. An app counts as running if it is on
+the accessibility bus.
 
 | Parameter | Meaning |
 |--|--|
 | `appPath`, `processId` | The app. Without both, the application under test |
 
-Returns a number, with the values of `XCUIApplicationState` that the Mac2 driver returns:
+Returns `{state, windows}`. `state` is a number, with the values of `XCUIApplicationState` that the Mac2 driver returns:
 
 | Value | Meaning |
 |--|--|
@@ -140,9 +151,19 @@ Returns a number, with the values of `XCUIApplicationState` that the Mac2 driver
 | `3` | Running, and none of its windows is active |
 | `4` | Running, and one of its windows is active |
 
-The state `4` is what the application reports through AT-SPI. GTK 4 apps in a headless session do not report an active
-window even after [`linux: activateApp`](#linux-activateapp) (see [Headless sessions](../guides/headless-sessions.md)), so
-there the state stays `3`.
+`windows` has an entry for each window, empty if the app is not running:
+
+| Field | Meaning |
+|--|--|
+| `handle` | The window handle |
+| `name` | The title |
+| `active` | Whether it is the active window, as the toolkit or the compositor reports it |
+| `minimized` | Whether it is minimized; the compositor's answer where there is one, else the toolkit's |
+| `maximized`, `fullscreen` | Only where the compositor tells, and the window can be told from the others of the app by its title; see [Windows](../guides/windows.md#window-size-and-position) |
+
+The compositor is asked when it can be, so GTK 4 apps in a headless session, which do not report an active window
+themselves, still have the state `4` once they have the focus (for instance after
+[`linux: activateApp`](#linux-activateapp)).
 
 ## linux: listApplications
 
