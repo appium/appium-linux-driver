@@ -225,7 +225,7 @@ mod tests {
         assert_eq!(windows[0].pid, 3036);
         assert_eq!(windows[0].frame.x, 460);
         assert!(!windows[0].popup);
-        assert!(windows[0].active);
+        assert_eq!(windows[0].active, Some(true));
     }
 
     #[test]
@@ -328,7 +328,7 @@ mod tests {
     #[test]
     fn activates_after_the_state_and_the_move() {
         let mut minimized = build_window(true);
-        minimized.active = false;
+        minimized.active = Some(false);
         let all = build_change(|c| {
             c.maximized = Some(false);
             c.x = Some(5);
@@ -344,7 +344,7 @@ mod tests {
     fn takes_one_step_to_activate_and_none_for_the_active_window() {
         let activate = build_change(|c| c.activate = Some(true));
         let mut inactive = build_window(false);
-        inactive.active = false;
+        inactive.active = Some(false);
         assert_eq!(plan(&activate, &inactive), vec![(activate.clone(), false)]);
         assert!(plan(&activate, &build_window(false)).is_empty());
     }

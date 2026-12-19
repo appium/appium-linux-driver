@@ -39,10 +39,10 @@ pub struct Window {
     pub minimized: bool,
     pub fullscreen: bool,
     pub maximized: bool,
-    /// The window that has the keyboard focus in the compositor. A GNOME Shell extension that is older than the helper and
-    /// still loaded (the shell loads it at login) does not say, which counts as not active
-    #[serde(default)]
-    pub active: bool,
+    /// Whether the window has the keyboard focus in the compositor. `None` if it is not known: a GNOME Shell extension
+    /// that is older than the helper and still loaded (the shell loads it at login) does not say
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub active: Option<bool>,
 }
 
 /// What `window.update` changes; a field that is `None` stays as it is
@@ -109,7 +109,7 @@ fn is_applied(change: &Change, window: &Window) -> bool {
         && change.maximized.is_none_or(|m| window.maximized == m)
         && change.minimized.is_none_or(|m| window.minimized == m)
         && change.fullscreen.is_none_or(|f| window.fullscreen == f)
-        && change.activate.is_none_or(|a| window.active == a)
+        && change.activate.is_none_or(|a| window.active == Some(a))
 }
 
 /// Follows the window until it shows the change. Wayland clients follow a change some time after the compositor
@@ -312,7 +312,7 @@ mod tests {
             minimized: false,
             fullscreen: false,
             maximized: false,
-            active: false,
+            active: Some(false),
         }
     }
 
@@ -355,7 +355,8 @@ mod tests {
             "frame":{"x":0,"y":0,"width":1,"height":1},"client":{"x":0,"y":0,"width":1,"height":1},
             "popup":false,"minimized":false,"fullscreen":false,"maximized":false}"#;
         let window: Window = serde_json::from_str(json).unwrap();
-        assert!(!window.active);
+        assert_eq!(window.active, None);
+        assert!(!serde_json::to_string(&window).unwrap().contains("active"));
     }
 
     #[test]
@@ -535,7 +536,7 @@ mod tests {
         };
         let mut shown = window("{a}");
         assert!(!is_applied(&change, &shown));
-        shown.active = true;
+        shown.active = Some(true);
         assert!(is_applied(&change, &shown));
     }
 
@@ -548,11 +549,11 @@ mod tests {
         };
         let first = window("{a}");
         let mut active = first.clone();
-        active.active = true;
+        active.active = Some(true);
         let done = wait_until_applied(&change, first, &quick(), replay(vec![active]))
             .ok()
             .unwrap();
-        assert!(done.active);
+        assert_eq!(done.active, Some(true));
     }
 
     #[test]

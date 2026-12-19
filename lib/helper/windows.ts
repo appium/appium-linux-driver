@@ -26,8 +26,8 @@ export interface CompositorWindow {
   minimized: boolean;
   fullscreen: boolean;
   maximized: boolean;
-  /** The window that has the keyboard focus in the compositor; needs protocol 9 */
-  active: boolean;
+  /** Whether the window has the keyboard focus in the compositor; missing if the helper or the extension cannot tell (before protocol 9) */
+  active?: boolean;
 }
 
 /** What to change of a window; a field that is left out stays as it is */
