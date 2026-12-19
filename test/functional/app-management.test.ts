@@ -73,11 +73,16 @@ describe('LinuxDriver - app management', {timeout: TEST_TIMEOUT}, () => {
     // The compositor knows the active window, which a headless GTK 4 app does not report itself
     const {state, windows: described} = (await run('queryAppState')) as {
       state: number;
-      windows: {active: boolean; minimized: boolean; maximized?: boolean}[];
+      windows: {active: boolean; minimized: boolean; maximized?: boolean; displayId?: string}[];
     };
     assert.equal(state, FOREGROUND);
     assert.equal(described[0].active, true);
     assert.equal(typeof described[0].maximized, 'boolean');
+    const displays = (await run('listDisplays')) as {id: string}[];
+    assert.ok(
+      displays.some((d) => d.id === described[0].displayId),
+      `${described[0].displayId} is no display`,
+    );
   });
 
   it('attaches to the running app with noReset', async () => {

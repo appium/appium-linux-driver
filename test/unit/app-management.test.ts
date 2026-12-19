@@ -7,6 +7,7 @@ import {AppManager, readAppTarget, readLaunchOptions} from '../../lib/atspi/inde
 import type {AppInfo} from '../../lib/atspi/index.js';
 import {AtspiSession} from '../../lib/atspi/session.js';
 import {LinuxDriver} from '../../lib/driver.js';
+import type {DisplayInfo} from '../../lib/helper/display.js';
 import type {CompositorWindow} from '../../lib/helper/windows.js';
 import {FakeHelper, createHelperManager} from '../helpers/fake-helper.js';
 import {FakeTransport, ROLE, createRef} from '../helpers/fake-transport.js';
@@ -288,6 +289,38 @@ describe('linux: queryAppState', () => {
     assert.deepEqual([windows[1].minimized, windows[1].maximized], [true, false]);
     // Windows with one title cannot be told apart, so they keep what the toolkit says
     assert.deepEqual(windows[2], {handle: 'c', name: 'Twin', active: false, minimized: false});
+  });
+
+  it('names the monitor that shows most of each window', async () => {
+    const setup = createSession();
+    register(setup);
+    setup.driver.atspi!.listWindows = async () =>
+      ['Main', 'Settings', 'Lost'].map((name) => ({
+        ref: createRef(`/${name}`),
+        handle: name,
+        name,
+        active: false,
+        minimized: false,
+      })) as any[];
+    const display = (id: string, x: number): DisplayInfo => ({
+      id,
+      name: id,
+      rect: {x, y: 0, width: 2000, height: 1000},
+      pixelWidth: 2000,
+      pixelHeight: 1000,
+      scale: 1,
+      primary: x === 0,
+    });
+    setup.helper.displays = [display('DP-1', 0), display('DP-2', 2000)];
+    const placed = (title: string, x: number) =>
+      buildCompositorWindow(title, title, {frame: {x, y: 100, width: 800, height: 600}});
+    setup.helper.windows = [placed('Main', 100), placed('Settings', 1800), placed('Lost', 9000)];
+    const {windows} = await setup.driver.linuxQueryAppState(undefined, PID);
+    // Settings is 200 px on DP-1 and 600 px on DP-2; Lost is on none
+    assert.deepEqual(
+      windows.map((w) => w.displayId),
+      ['DP-1', 'DP-2', undefined],
+    );
   });
 
   it('does without the compositor', async () => {

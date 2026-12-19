@@ -3,7 +3,8 @@ import {errors} from 'appium/driver.js';
 import {readAppTarget, readLaunchOptions} from '../atspi/index.js';
 import type {AppInfo, AppTarget} from '../atspi/index.js';
 import type {LinuxDriver} from '../driver.js';
-import {matchWindow} from './window-match.js';
+import type {DisplayInfo} from '../helper/index.js';
+import {findDisplayOf, matchWindow} from './window-match.js';
 
 /** The state of an application, numbered like XCUIApplicationState so that tests can share code with the Mac2 driver */
 export const AppState = {
@@ -26,6 +27,8 @@ export interface AppWindow {
   maximized?: boolean;
   /** Whether it is full screen; only where the compositor tells */
   fullscreen?: boolean;
+  /** The `id` of the monitor that shows most of it, as `linux: listDisplays` has it; only where the compositor tells */
+  displayId?: string;
 }
 
 /** The result of `linux: queryAppState` */
@@ -205,6 +208,10 @@ async function readWindows(driver: LinuxDriver, info: AppInfo): Promise<AppWindo
   }
   try {
     const compositor = await driver.helper.listWindows(info.pid);
+    const displays = await driver.helper.listDisplays().catch((e: Error): DisplayInfo[] => {
+      driver.log.debug(`The compositor does not tell the monitors: ${e.message}`);
+      return [];
+    });
     for (const window of windows) {
       const match = matchWindow(compositor, window.name, null);
       if ('window' in match && match.window.title === window.name) {
@@ -212,6 +219,10 @@ async function readWindows(driver: LinuxDriver, info: AppInfo): Promise<AppWindo
         window.minimized = match.window.minimized;
         window.maximized = match.window.maximized;
         window.fullscreen = match.window.fullscreen;
+        const display = findDisplayOf(match.window.frame, displays);
+        if (display) {
+          window.displayId = display.id;
+        }
       }
     }
   } catch (e) {

@@ -160,6 +160,7 @@ Returns `{state, windows}`. `state` is a number, with the values of `XCUIApplica
 | `active` | Whether it is the active window, as the toolkit or the compositor reports it |
 | `minimized` | Whether it is minimized; the compositor's answer where there is one, else the toolkit's |
 | `maximized`, `fullscreen` | Only where the compositor tells, and the window can be told from the others of the app by its title; see [Windows](../guides/windows.md#window-size-and-position) |
+| `displayId` | The `id` of the monitor that shows most of the window, as [`linux: listDisplays`](#linux-listdisplays) has it. Present where `maximized` is; missing for a window that is on no monitor |
 
 The compositor is asked when it can be, so GTK 4 apps in a headless session, which do not report an active window
 themselves, still have the state `4` once they have the focus (for instance after
