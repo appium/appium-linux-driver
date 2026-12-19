@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
-import {describe, it} from 'node:test';
+import {createServer} from 'node:http';
+import type {AddressInfo} from 'node:net';
+import {after, describe, it} from 'node:test';
 
 import {linuxLaunchApp} from '../../lib/commands/applications.js';
 import {
@@ -15,6 +17,19 @@ import {pickWebviewPort, withDebuggingPort} from '../../lib/commands/webview-lau
 import {LinuxDriver} from '../../lib/driver.js';
 
 const log = {warn: () => {}} as any;
+
+const servers: ReturnType<typeof createServer>[] = [];
+
+/** A debugging endpoint of an app; returns its port */
+async function serveCdp(pages: unknown[], browser = 'Chrome/150.0.0.1'): Promise<number> {
+  const server = createServer((req, res) => {
+    res.setHeader('content-type', 'application/json');
+    res.end(JSON.stringify(req.url === '/json/version' ? {Browser: browser} : pages));
+  });
+  servers.push(server);
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  return (server.address() as AddressInfo).port;
+}
 
 function makeDriver(opts: Record<string, unknown> = {webviewEnabled: true}) {
   const driver = new LinuxDriver({} as any);
@@ -35,6 +50,12 @@ function fakeChromedriver(calls: unknown[][] = [], stop: () => Promise<void> = a
 }
 
 describe('web view contexts', () => {
+  after(() => {
+    for (const server of servers) {
+      server.close();
+    }
+  });
+
   describe('pickWebviewPort', () => {
     it('does nothing when web views are disabled', async () => {
       assert.equal(await pickWebviewPort({}, true), null);
@@ -79,7 +100,10 @@ describe('web view contexts', () => {
 
     it('lists the pages as WEBVIEW_<id>', async () => {
       const driver = makeDriver();
-      driver.getWebViewDetails = (async () => ({port: 1, pages: [{id: 'A', type: 'page'}]})) as any;
+      driver.webviewDevtoolsPort = await serveCdp([
+        {id: 'A', type: 'page'},
+        {id: 'W', type: 'service_worker'},
+      ]);
       assert.deepEqual(await getContexts.call(driver), ['NATIVE_APP', 'WEBVIEW_A']);
     });
 
@@ -94,18 +118,26 @@ describe('web view contexts', () => {
   describe('setContext', () => {
     it('rejects an unknown web view', async () => {
       const driver = makeDriver();
-      driver.getWebViewDetails = (async () => ({port: 1, pages: []})) as any;
+      driver.webviewDevtoolsPort = await serveCdp([]);
       await assert.rejects(setContext.call(driver, 'WEBVIEW_X'), /Web view not found/);
     });
 
     it('rejects Microsoft Edge web views', async () => {
       const driver = makeDriver();
-      driver.getWebViewDetails = (async () => ({
-        port: 1,
-        info: {Browser: 'Edg/150.0.0.1'},
-        pages: [{id: 'A', type: 'page', webSocketDebuggerUrl: 'ws://127.0.0.1:1/devtools/page/A'}],
-      })) as any;
+      driver.webviewDevtoolsPort = await serveCdp(
+        [{id: 'A', type: 'page', webSocketDebuggerUrl: 'ws://127.0.0.1:1/devtools/page/A'}],
+        'Edg/150.0.0.1',
+      );
       await assert.rejects(setContext.call(driver, 'WEBVIEW_A'), /Edge/);
+    });
+
+    it('lists the details of each web view', async () => {
+      const driver = makeDriver();
+      driver.webviewDevtoolsPort = await serveCdp([{id: 'A', type: 'page', title: 'T'}]);
+      assert.deepEqual(await driver.linuxGetContexts(), [
+        {id: 'NATIVE_APP'},
+        {id: 'WEBVIEW_A', type: 'page', title: 'T'},
+      ]);
     });
 
     it('requires webviewEnabled', async () => {

@@ -33,7 +33,7 @@ import {
   linuxTerminateApp,
 } from './commands/applications.js';
 import {linuxGetClipboard, linuxSetClipboard} from './commands/clipboard.js';
-import {getContexts, getCurrentContext, getWebViewDetails, linuxGetContexts, setContext} from './commands/context.js';
+import {getContexts, getCurrentContext, linuxGetContexts, setContext} from './commands/context.js';
 import {linuxListDisplays} from './commands/display.js';
 import {
   active,
@@ -189,19 +189,7 @@ export class LinuxDriver
     }
   }
 
-  /** @returns Whether the `webviewEnabled` capability is set */
-  isWebviewEnabled(): boolean {
-    return !!this.opts?.webviewEnabled;
-  }
-
-  /** @throws {errors.InvalidArgumentError} If web views are not enabled */
-  assertWebviewEnabled(): void {
-    if (!this.isWebviewEnabled()) {
-      throw new errors.InvalidArgumentError(`Web view support must be enabled with the 'webviewEnabled' capability`);
-    }
-  }
-
-  /** Stops Chromedriver, if any, and routes the commands back to AT-SPI */
+  /** @internal Stops Chromedriver, if any, and routes the commands back to AT-SPI */
   async stopChromedriver(): Promise<void> {
     const cd = this.chromedriver;
     this.resetWebviewState();
@@ -223,7 +211,7 @@ export class LinuxDriver
     }
   }
 
-  /** Forgets the selected web view, so the commands go to AT-SPI again; Chromedriver is stopped by `stopChromedriver` */
+  /** @internal Forgets the selected web view, so the commands go to AT-SPI again; Chromedriver is stopped by `stopChromedriver` */
   resetWebviewState(): void {
     this.chromedriver = null;
     this.currentContext = null;
@@ -435,7 +423,6 @@ Object.assign(LinuxDriver.prototype, {
   getCurrentContext,
   getContexts,
   setContext,
-  getWebViewDetails,
   linuxGetContexts,
   // clipboard
   linuxGetClipboard,

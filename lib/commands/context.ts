@@ -37,7 +37,6 @@ declare module '../driver.js' {
     getCurrentContext(): Promise<string>;
     getContexts(): Promise<string[]>;
     setContext(name?: string | null): Promise<void>;
-    getWebViewDetails(): Promise<WebViewDetails>;
     linuxGetContexts(waitForWebviewMs?: number): Promise<{id: string; [key: string]: unknown}[]>;
   }
 }
@@ -55,10 +54,10 @@ export async function getCurrentContext(this: LinuxDriver): Promise<string> {
 
 /** @returns `NATIVE_APP` followed by one `WEBVIEW_<id>` entry per page that the application under test exposes */
 export async function getContexts(this: LinuxDriver): Promise<string[]> {
-  if (!this.isWebviewEnabled()) {
+  if (!isWebviewEnabled(this)) {
     return [NATIVE_APP];
   }
-  const {pages} = await this.getWebViewDetails();
+  const {pages} = await getWebViewDetails(this);
   return [NATIVE_APP, ...pages.map((page) => `${WEBVIEW_PREFIX}${page.id}`)];
 }
 
@@ -75,9 +74,9 @@ export async function setContext(this: LinuxDriver, name?: string | null): Promi
     return;
   }
 
-  this.assertWebviewEnabled();
+  assertWebviewEnabled(this);
   const pageId = name.startsWith(WEBVIEW_PREFIX) ? name.slice(WEBVIEW_PREFIX.length) : name;
-  const details = await this.getWebViewDetails();
+  const details = await getWebViewDetails(this);
   const page = details.pages.find((p) => p.id === pageId);
   if (!page) {
     throw new errors.InvalidArgumentError(`Web view not found: ${name}`);
@@ -159,28 +158,6 @@ export function getChromedriverOpts(this: LinuxDriver, details: WebViewDetails):
 }
 
 /**
- * @returns Browser info and the list of pages that the debugging endpoint of the app reports.
- *   An endpoint that is not reachable (no app, or the app was not started with the port) yields no pages.
- * @throws {errors.InvalidArgumentError} If web views are not enabled
- */
-export async function getWebViewDetails(this: LinuxDriver): Promise<WebViewDetails> {
-  this.assertWebviewEnabled();
-  const port = this.webviewDevtoolsPort;
-  if (!port) {
-    throw new errors.InvalidArgumentError('The web view debugging port is not known');
-  }
-  const [info, pages] = await Promise.all([
-    cdpRequest<CdpVersionInfo>(this.log, port, '/json/version'),
-    cdpRequest<CdpPage[]>(this.log, port, '/json/list'),
-  ]);
-  return {
-    port,
-    info: info ?? undefined,
-    pages: (pages ?? []).filter((page) => page.type === 'page'),
-  };
-}
-
-/**
  * `linux: getContexts`: the same as `getContexts`, with the details of each web view.
  *
  * @param waitForWebviewMs - How long to wait for at least one web view to appear
@@ -190,14 +167,46 @@ export async function linuxGetContexts(
   this: LinuxDriver,
   waitForWebviewMs = 0,
 ): Promise<{id: string; [key: string]: unknown}[]> {
-  this.assertWebviewEnabled();
+  assertWebviewEnabled(this);
   const deadline = Date.now() + waitForWebviewMs;
-  let details = await this.getWebViewDetails();
+  let details = await getWebViewDetails(this);
   while (!details.pages.length && Date.now() < deadline) {
     await new Promise((resolve) => setTimeout(resolve, WEBVIEW_POLL_INTERVAL_MS));
-    details = await this.getWebViewDetails();
+    details = await getWebViewDetails(this);
   }
   return [{id: NATIVE_APP}, ...details.pages.map((page) => ({...page, id: `${WEBVIEW_PREFIX}${page.id}`}))];
+}
+
+function isWebviewEnabled(driver: LinuxDriver): boolean {
+  return !!driver.opts?.webviewEnabled;
+}
+
+function assertWebviewEnabled(driver: LinuxDriver): void {
+  if (!isWebviewEnabled(driver)) {
+    throw new errors.InvalidArgumentError(`Web view support must be enabled with the 'webviewEnabled' capability`);
+  }
+}
+
+/**
+ * @returns Browser info and the list of pages that the debugging endpoint of the app reports.
+ *   An endpoint that is not reachable (no app, or the app was not started with the port) yields no pages.
+ * @throws {errors.InvalidArgumentError} If web views are not enabled
+ */
+async function getWebViewDetails(driver: LinuxDriver): Promise<WebViewDetails> {
+  assertWebviewEnabled(driver);
+  const port = driver.webviewDevtoolsPort;
+  if (!port) {
+    throw new errors.InvalidArgumentError('The web view debugging port is not known');
+  }
+  const [info, pages] = await Promise.all([
+    cdpRequest<CdpVersionInfo>(driver.log, port, '/json/version'),
+    cdpRequest<CdpPage[]>(driver.log, port, '/json/list'),
+  ]);
+  return {
+    port,
+    info: info ?? undefined,
+    pages: (pages ?? []).filter((page) => page.type === 'page'),
+  };
 }
 
 async function cdpRequest<T>(log: AppiumLogger, port: number, endpoint: string): Promise<T | null> {
