@@ -785,7 +785,10 @@ fn connect_to_compositor() -> Result<Box<dyn Backend>, String> {
 
 /// Waits until the socket has data; false if the time is up
 #[cfg(target_os = "linux")]
-fn wait_readable(fd: std::os::fd::BorrowedFd<'_>, timeout: Duration) -> Result<bool, String> {
+pub(crate) fn wait_readable(
+    fd: std::os::fd::BorrowedFd<'_>,
+    timeout: Duration,
+) -> Result<bool, String> {
     wait_for(fd, rustix::event::PollFlags::IN, timeout)
 }
 

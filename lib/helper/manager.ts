@@ -5,10 +5,13 @@ import {HelperCapture} from './capture.js';
 import type {ScreenshotTarget} from './capture.js';
 import {HelperClient, resolveHelperPath} from './client.js';
 import {HelperClipboard} from './clipboard.js';
+import {HelperDisplays} from './display.js';
+import type {DisplayInfo} from './display.js';
 import {HelperInput} from './input.js';
 import {
   CAPTURE_PROTOCOL,
   CLIPBOARD_PROTOCOL,
+  DISPLAY_PROTOCOL,
   INPUT_PROTOCOL,
   POINTER_PROTOCOL,
   SCROLL_PROTOCOL,
@@ -163,6 +166,15 @@ export class HelperManager {
    */
   async setClipboardText(text: string): Promise<void> {
     await new HelperClipboard(await this.acquire(CLIPBOARD_PROTOCOL)).setText(text);
+  }
+
+  /**
+   * Lists the monitors of the session; see `HelperDisplays.list`.
+   *
+   * @throws {errors.UnsupportedOperationError} If the helper is not installed, too old, or the session has no Wayland display
+   */
+  async listDisplays(): Promise<DisplayInfo[]> {
+    return await new HelperDisplays(await this.acquire(DISPLAY_PROTOCOL)).list();
   }
 
   /** Releases the keys and buttons that actions hold; does nothing if the helper is not running */

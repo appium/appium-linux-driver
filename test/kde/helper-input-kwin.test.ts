@@ -24,6 +24,16 @@ interface InputInfo {
   unicode: string;
 }
 
+interface DisplayInfo {
+  id: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  pixelWidth: number;
+  scale: number;
+}
+
 // KCalc in a KWin session (scripts/ci/headless-kwin.sh): the helper reaches the compositor through KWin's fake input
 describe('native helper - input on KWin', {timeout: 120_000}, () => {
   let helper: HelperClient;
@@ -82,19 +92,34 @@ describe('native helper - input on KWin', {timeout: 120_000}, () => {
     assert.equal(info.layout, 'us');
   });
 
+  it('should list the monitors that make up the pointer region', async () => {
+    const {region} = await helper.request<InputInfo>('input.info');
+    const {displays} = await helper.request<{displays: DisplayInfo[]}>('display.list');
+    assert.ok(displays.length > 0);
+    const right = Math.max(...displays.map((d) => d.x + d.width));
+    const bottom = Math.max(...displays.map((d) => d.y + d.height));
+    assert.deepEqual(
+      [Math.min(...displays.map((d) => d.x)), Math.min(...displays.map((d) => d.y)), right, bottom],
+      [region.x, region.y, region.x + region.width, region.y + region.height],
+    );
+    for (const d of displays) {
+      assert.ok(d.id && d.scale >= 1 && d.pixelWidth > 0, JSON.stringify(d));
+    }
+  });
+
   it('should type text into the focused window', async () => {
     await helper.request('input.type', {text: '12'});
     await expectExpression('12');
   });
 
   it('should click at a screen position', async () => {
-    const {region} = await helper.request<InputInfo>('input.info');
-    const [window] = await session.listWindows(appRef);
-    const frame = await session.getExtents(window.ref, CoordType.Window);
+    const {windows} = await helper.request<{windows: Array<{client: {x: number; y: number}}>}>('window.list', {
+      pid: app.pid,
+    });
     const button = await session.getExtents(await find(BUTTON_9), CoordType.Window);
-    // The first window of a headless session is centered, which is a placement default, not a contract
-    const x = region.x + (region.width - frame.width) / 2 + button.x + button.width / 2;
-    const y = region.y + (region.height - frame.height) / 2 + button.y + button.height / 2;
+    // The compositor says where the window is, which on several monitors need not be the middle of the screen
+    const x = windows[0].client.x + button.x + button.width / 2;
+    const y = windows[0].client.y + button.y + button.height / 2;
     await helper.request('input.pointerMove', {x, y});
     await helper.request('input.button', {button: LEFT, down: true});
     await helper.request('input.button', {button: LEFT, down: false});

@@ -1,4 +1,5 @@
 import {HelperRequestError} from '../../lib/helper/client.js';
+import type {DisplayInfo} from '../../lib/helper/display.js';
 import {HelperManager} from '../../lib/helper/manager.js';
 import {ERROR_INVALID_PARAMS, ERROR_NOT_FOUND, PROTOCOL_VERSION} from '../../lib/helper/protocol.js';
 import type {CompositorWindow} from '../../lib/helper/windows.js';
@@ -19,6 +20,8 @@ export class FakeHelper {
   readonly screenshots: Record<string, unknown>[] = [];
   /** The text that `clipboard.setText` sets and `clipboard.getText` returns */
   clipboard = '';
+  /** The monitors that `display.list` returns */
+  displays: DisplayInfo[] = [];
   /** With a size, `input.pointerMove` refuses positions outside it, as the compositor would */
   screen: {width: number; height: number} | null = null;
 
@@ -45,6 +48,9 @@ export class FakeHelper {
     }
     if (method === 'clipboard.getText') {
       return {backend: 'fake', text: this.clipboard} as T;
+    }
+    if (method === 'display.list') {
+      return {displays: this.displays} as T;
     }
     if (method === 'window.list') {
       return {windows: this.windows.filter((w) => w.pid === params.pid)} as T;

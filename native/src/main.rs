@@ -2,11 +2,12 @@
 //!
 //! Speaks newline-delimited JSON-RPC on stdin/stdout (see `lib/helper/protocol.ts`); logs go to stderr.
 //! Input injection (libei, KWin's `fake_input`) lives in `input`, window geometry (KWin scripting) in `window` and
-//! screenshots in `capture` and the clipboard in `clipboard`. Input and capture hand out file descriptors, which Node.js cannot receive.
+//! screenshots in `capture`, the clipboard in `clipboard` and the monitors in `display`. Input and capture hand out file descriptors, which Node.js cannot receive.
 
 mod capture;
 mod clipboard;
 mod compositor;
+mod display;
 mod input;
 mod window;
 
@@ -16,10 +17,11 @@ use std::io::{self, BufRead, Read, Write};
 
 use capture::{Capture, CaptureError};
 use clipboard::{Clipboard, ClipboardError};
+use display::{DisplayError, Displays};
 use input::{Input, InputError};
 use window::{WindowError, Windows};
 
-const PROTOCOL_VERSION: u32 = 7;
+const PROTOCOL_VERSION: u32 = 8;
 const ERROR_METHOD_NOT_FOUND: i32 = -32601;
 const ERROR_INVALID_PARAMS: i32 = -32602;
 const ERROR_INTERNAL: i32 = -32603;
@@ -58,6 +60,7 @@ struct Domains {
     windows: Windows,
     capture: Capture,
     clipboard: Clipboard,
+    displays: Displays,
 }
 
 impl Domains {
@@ -67,6 +70,7 @@ impl Domains {
             windows: Windows::new(),
             capture: Capture::new(),
             clipboard: Clipboard::new(),
+            displays: Displays::new(),
         }
     }
 }
@@ -123,6 +127,16 @@ impl From<ClipboardError> for RpcError {
     }
 }
 
+impl From<DisplayError> for RpcError {
+    fn from(e: DisplayError) -> Self {
+        match e {
+            DisplayError::Unavailable(m) => rpc_error(ERROR_UNAVAILABLE, m),
+            DisplayError::MethodNotFound(m) => rpc_error(ERROR_METHOD_NOT_FOUND, m),
+            DisplayError::Failed(m) => rpc_error(ERROR_INTERNAL, m),
+        }
+    }
+}
+
 fn handle(domains: &mut Domains, req: &Request) -> Result<Value, RpcError> {
     match req.method.as_str() {
         "ping" => Ok(json!({ "pong": true })),
@@ -133,6 +147,7 @@ fn handle(domains: &mut Domains, req: &Request) -> Result<Value, RpcError> {
         method if window::handles(method) => Ok(domains.windows.call(method, &req.params)?),
         method if capture::handles(method) => Ok(domains.capture.call(method, &req.params)?),
         method if clipboard::handles(method) => Ok(domains.clipboard.call(method, &req.params)?),
+        method if display::handles(method) => Ok(domains.displays.call(method, &req.params)?),
         other => Err(rpc_error(
             ERROR_METHOD_NOT_FOUND,
             format!("method '{other}' is not implemented"),

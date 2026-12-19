@@ -18,6 +18,10 @@ export const executeMethodMap = {
     command: 'linuxSetClipboard',
     params: {required: ['content']},
   },
+  'linux: listDisplays': {
+    command: 'linuxListDisplays',
+    params: {},
+  },
   'linux: listApplications': {
     command: 'linuxListApplications',
     params: {},

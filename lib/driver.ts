@@ -16,6 +16,7 @@ import type {AppInfo, ObjectRef} from './atspi/index.js';
 import {linuxScroll, performActions, releaseActions} from './commands/actions.js';
 import {linuxListApplications} from './commands/applications.js';
 import {linuxGetClipboard, linuxSetClipboard} from './commands/clipboard.js';
+import {linuxListDisplays} from './commands/display.js';
 import {
   clear,
   click,
@@ -253,6 +254,8 @@ Object.assign(LinuxDriver.prototype, {
   // clipboard
   linuxGetClipboard,
   linuxSetClipboard,
+  // display
+  linuxListDisplays,
   // screenshot
   getScreenshot,
   getElementScreenshot,
