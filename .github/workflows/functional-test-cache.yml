@@ -1,7 +1,7 @@
 name: Functional Test Caches
 
 # A pull request restores the caches of its base branch only, so main fills them for functional-test.yml: the layers of
-# the test images, and the npm and cargo caches. No test runs here.
+# the test images, and the npm and cargo caches. No test runs here. The weekly run follows the base images, which move.
 on:
   push:
     branches:
@@ -10,6 +10,8 @@ on:
     - 'docs/**'
     - '*.md'
     - 'mkdocs.yml'
+  schedule:
+  - cron: '17 3 * * 1'
   workflow_dispatch:
 
 concurrency:
