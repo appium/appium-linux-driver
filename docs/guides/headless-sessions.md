@@ -37,6 +37,23 @@ things in a session that nobody sits at:
 - `APPIUM_LINUX_FOCUS_NEW_WINDOWS=1` in the environment of the shell, which makes the extension focus every new
   window, since the shell leaves windows unfocused that nobody opened.
 
+## RHEL, AlmaLinux, Rocky and Fedora
+
+These distributions run SELinux in enforcing mode, and two things differ from Ubuntu:
+
+- **A private bus cannot start the accessibility bus.** `dbus-run-session` from a login shell (ssh, a CI agent) starts a
+  `dbus-daemon` whose SELinux rules deny the messages between your shell (`unconfined_t`) and `at-spi-bus-launcher`
+  (`gnome_atspi_t`). The activation of `org.a11y.Bus` then fails with `Permission denied`, and the journal has
+  `avc: denied { send_msg }` entries of `dbus-daemon`; nothing shows in `ausearch -m avc`. A desktop session is not
+  affected, since its bus is the one of the user's systemd. For a headless run on a machine that is only for tests,
+  switch SELinux to permissive mode for the time of the run (`sudo setenforce 0`, and `sudo setenforce 1` afterwards), or
+  run Appium inside the desktop session.
+- **`python3-dbusmock` is not packaged.** `scripts/ci/headless-gnome.sh` needs it for the logind mock: install it with
+  `pip install --user python-dbusmock`.
+
+The distro's Rust (`dnf install rust cargo`) builds the helper, and GNOME Shell 49 of RHEL 10.3 loads the
+[window extension](windows.md#gnome-shell-extension).
+
 ## Containers
 
 `docker/Dockerfile` builds a test image with GNOME Shell, GNOME Calculator, Node.js and Rust (Ubuntu 26.04).
