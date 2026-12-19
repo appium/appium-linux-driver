@@ -1,0 +1,61 @@
+name: Functional Test Caches
+
+# A pull request restores the caches of its base branch only, so main fills them for functional-test.yml: the layers of
+# the test images, and the npm and cargo caches. No test runs here. The weekly run follows the base images, which move.
+on:
+  push:
+    branches:
+    - main
+    paths-ignore:
+    - 'docs/**'
+    - '*.md'
+    - 'mkdocs.yml'
+  schedule:
+  - cron: '17 3 * * 1'
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CI: true
+
+permissions:
+  contents: read
+
+jobs:
+  prepare:
+    name: prepare_matrix
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.matrix.outputs.matrix }}
+    steps:
+    - uses: actions/checkout@v7
+    - id: matrix
+      run: node .github/scripts/test-matrix.mjs >> "$GITHUB_OUTPUT"
+
+  cache:
+    name: cache (${{ matrix.label }})
+    needs: prepare
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.prepare.outputs.matrix) }}
+    steps:
+    - uses: actions/checkout@v7
+    - uses: ./.github/actions/test-image
+      with:
+        target: ${{ matrix.target }}
+        dockerfile: ${{ matrix.dockerfile }}
+        base: ${{ matrix.base }}
+        scope: ${{ matrix.scope }}
+        experimental: ${{ matrix.experimental }}
+        save-cache: 'true'
+    # What the tests would download and compile, so that their runs find it in the cache
+    - name: Fill the npm and cargo caches
+      env:
+        SKIP_IMAGE_BUILD: 1
+        IMAGE_TARGET: ${{ matrix.target }}
+      run: docker/run-in-docker.sh 'npm install --no-package-lock && cargo build --locked --manifest-path native/Cargo.toml'
