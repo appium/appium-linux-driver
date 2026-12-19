@@ -12,7 +12,8 @@ use wayland_client::{Connection, Dispatch, EventQueue, Proxy, QueueHandle, WEnum
 use wayland_protocols::xdg::xdg_output::zv1::client::zxdg_output_manager_v1::ZxdgOutputManagerV1;
 use wayland_protocols::xdg::xdg_output::zv1::client::zxdg_output_v1::{self, ZxdgOutputV1};
 
-use super::{describe, Display, DisplayError, Raw};
+use super::output_order::kde_output_order_v1::{self, KdeOutputOrderV1};
+use super::{describe, mutter, Display, DisplayError, Raw};
 use crate::input::wait_readable;
 
 /// How long the compositor may take to answer; a hung one is reported
@@ -23,6 +24,9 @@ const OUTPUT_VERSION: u32 = 4;
 #[derive(Default)]
 struct State {
     outputs: Vec<Raw>,
+    /// The names of the outputs by priority (KWin), up to the first `done`
+    order: Vec<String>,
+    order_done: bool,
     /// Set when the compositor has answered the last `wl_display.sync`
     synced: bool,
 }
@@ -35,6 +39,8 @@ pub fn list() -> Result<Vec<Display>, DisplayError> {
         .map_err(|e| DisplayError::Failed(format!("cannot read the Wayland globals: {e}")))?;
     let qh = queue.handle();
     let manager: Option<ZxdgOutputManagerV1> = globals.bind(&qh, 1..=3, ()).ok();
+    // KWin tells which output is the primary one; other compositors have no such protocol
+    let order: Option<KdeOutputOrderV1> = globals.bind(&qh, 1..=1, ()).ok();
     let mut state = State::default();
     // The proxies stay alive until the events are in
     let mut proxies = Vec::new();
@@ -71,7 +77,15 @@ pub fn list() -> Result<Vec<Display>, DisplayError> {
             output.release();
         }
     }
-    let displays = describe(&state.outputs);
+    if let Some(order) = &order {
+        order.destroy();
+    }
+    // Mutter says it on the bus; asking costs a wait where nothing answers, so only a compositor with neither is asked
+    let primary = match (&order, state.order.first()) {
+        (Some(_), first) => first.cloned(),
+        (None, _) => mutter::primary_connector(),
+    };
+    let displays = describe(&state.outputs, primary.as_deref());
     if displays.is_empty() {
         return Err(DisplayError::Failed(
             "the compositor reports no monitor with a size".into(),
@@ -154,6 +168,26 @@ impl Dispatch<ZxdgOutputManagerV1, ()> for State {
         _: &Connection,
         _: &QueueHandle<Self>,
     ) {
+    }
+}
+
+impl Dispatch<KdeOutputOrderV1, ()> for State {
+    fn event(
+        state: &mut Self,
+        _: &KdeOutputOrderV1,
+        event: kde_output_order_v1::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        match event {
+            // A later list replaces the first, and only the first is read
+            kde_output_order_v1::Event::Output { output_name } if !state.order_done => {
+                state.order.push(output_name)
+            }
+            kde_output_order_v1::Event::Done => state.order_done = true,
+            _ => {}
+        }
     }
 }
 

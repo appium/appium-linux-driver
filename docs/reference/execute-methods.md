@@ -50,9 +50,10 @@ Returns an array of monitors ordered by position, each with:
 | `x`, `y`, `width`, `height` | The position and size in logical pixels, which pointer, window and screenshot coordinates use |
 | `pixelWidth`, `pixelHeight` | The size of the current mode in pixels, turned like the monitor |
 | `scale` | Pixels per logical pixel, such as `1.25` |
+| `primary` | `true` for the main monitor, which is exactly one. KWin and Mutter say which; if the compositor does not, it is the first by position |
 
 For example `[{"id": "DP-1", "x": 0, "y": 0, "width": 2048, "height": 1152, "scale": 1, ...}, {"id": "DP-2", "x": 2048,
-"y": 0, "width": 1280, "height": 720, "scale": 1.25, ...}]`. A smaller monitor leaves a gap in the bounding box that
+"y": 0, "width": 1280, "height": 720, "scale": 1.25, ...}]`, the first being `primary`. A smaller monitor leaves a gap in the bounding box that
 is on no monitor; a pointer move into it is refused.
 
 ## linux: listApplications

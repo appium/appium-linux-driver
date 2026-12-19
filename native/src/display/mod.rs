@@ -2,6 +2,10 @@
 //! Mutter describe them to every Wayland client (`wl_output` and `xdg_output`), so no compositor needs its own channel.
 
 #[cfg(target_os = "linux")]
+mod mutter;
+#[cfg(target_os = "linux")]
+mod output_order;
+#[cfg(target_os = "linux")]
 mod wayland;
 
 use serde::Serialize;
@@ -35,6 +39,8 @@ pub struct Display {
     pub pixel_height: i32,
     /// Pixels per logical pixel, e.g. 1.25
     pub scale: f64,
+    /// Whether this is the main monitor; exactly one is. If the compositor does not say, the first by position is.
+    pub primary: bool,
 }
 
 /// Method names that `Displays::call` handles
@@ -92,12 +98,19 @@ pub struct Raw {
     pub geometry_position: Option<(i32, i32)>,
 }
 
-/// Builds the list from what the compositor said; the monitors without a size are left out, and the rest is ordered
-/// by position
+/// Builds the list from what the compositor said, and the connector that it names as the primary one if it does; the
+/// monitors without a size are left out, and the rest is ordered by position
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
-pub fn describe(raws: &[Raw]) -> Vec<Display> {
+pub fn describe(raws: &[Raw], primary: Option<&str>) -> Vec<Display> {
     let mut displays: Vec<Display> = raws.iter().filter_map(describe_one).collect();
     displays.sort_by(|a, b| (a.x, a.y, &a.id).cmp(&(b.x, b.y, &b.id)));
+    // A name that no monitor has is as good as none
+    let index = primary
+        .and_then(|name| displays.iter().position(|d| d.id == name))
+        .unwrap_or(0);
+    if let Some(display) = displays.get_mut(index) {
+        display.primary = true;
+    }
     displays
 }
 
@@ -143,6 +156,7 @@ fn describe_one(raw: &Raw) -> Option<Display> {
         pixel_width,
         pixel_height,
         scale: scale_of(pixel_width, width),
+        primary: false,
     })
 }
 
@@ -176,7 +190,10 @@ mod tests {
 
     #[test]
     fn describes_a_monitor_with_a_fractional_scale() {
-        let displays = describe(&[raw(1, "Virtual-2", (2048, 0), (1280, 720), (1600, 900))]);
+        let displays = describe(
+            &[raw(1, "Virtual-2", (2048, 0), (1280, 720), (1600, 900))],
+            None,
+        );
         assert_eq!(displays.len(), 1);
         let d = &displays[0];
         assert_eq!((d.id.as_str(), d.name.as_str()), ("Virtual-2", "Virtual-2"));
@@ -188,7 +205,7 @@ mod tests {
     #[test]
     fn rounds_the_scale_to_a_multiple_of_one_over_120() {
         // 2560 pixels at 175% are 1462.857 logical pixels, which the compositor rounds to 1463
-        let displays = describe(&[raw(1, "DP-1", (0, 0), (1463, 823), (2560, 1440))]);
+        let displays = describe(&[raw(1, "DP-1", (0, 0), (1463, 823), (2560, 1440))], None);
         assert_eq!(displays[0].scale, 1.75);
         assert_eq!(scale_of(3840, 2560), 1.5);
         assert_eq!(scale_of(1920, 1920), 1.0);
@@ -198,7 +215,7 @@ mod tests {
     fn turns_the_mode_of_a_monitor_that_is_turned() {
         let mut portrait = raw(1, "DP-2", (0, 0), (1080, 1920), (1920, 1080));
         portrait.turned = true;
-        let d = &describe(&[portrait])[0];
+        let d = &describe(&[portrait], None)[0];
         assert_eq!((d.pixel_width, d.pixel_height), (1080, 1920));
         assert_eq!(d.scale, 1.0);
     }
@@ -208,7 +225,10 @@ mod tests {
         let mut unnamed = raw(7, "", (1920, 0), (1280, 720), (1280, 720));
         unnamed.name = None;
         unnamed.description = Some(" Dell U2720Q ".into());
-        let displays = describe(&[unnamed, raw(3, "DP-1", (0, 0), (1920, 1080), (1920, 1080))]);
+        let displays = describe(
+            &[unnamed, raw(3, "DP-1", (0, 0), (1920, 1080), (1920, 1080))],
+            None,
+        );
         let ids: Vec<_> = displays.iter().map(|d| d.id.as_str()).collect();
         assert_eq!(ids, ["DP-1", "output-7"]);
         assert_eq!(displays[1].name, "Dell U2720Q");
@@ -221,7 +241,7 @@ mod tests {
         old.position = None;
         old.geometry_position = Some((10, 20));
         old.integer_scale = 2;
-        let d = &describe(&[old])[0];
+        let d = &describe(&[old], None)[0];
         assert_eq!((d.x, d.y, d.width, d.height), (10, 20, 1280, 800));
         assert_eq!(d.scale, 2.0);
     }
@@ -231,8 +251,23 @@ mod tests {
         let mut empty = raw(1, "X", (0, 0), (0, 0), (0, 0));
         empty.logical_size = None;
         empty.mode = None;
-        assert!(describe(&[empty]).is_empty());
-        assert!(describe(&[raw(2, "Y", (0, 0), (0, 600), (800, 600))]).is_empty());
+        assert!(describe(&[empty], None).is_empty());
+        assert!(describe(&[raw(2, "Y", (0, 0), (0, 600), (800, 600))], None).is_empty());
+    }
+
+    #[test]
+    fn marks_the_monitor_that_the_compositor_names_as_primary() {
+        let raws = [
+            raw(1, "DP-1", (0, 0), (1920, 1080), (1920, 1080)),
+            raw(2, "DP-2", (1920, 0), (1280, 720), (1280, 720)),
+        ];
+        let primaries = |name: Option<&str>| -> Vec<bool> {
+            describe(&raws, name).iter().map(|d| d.primary).collect()
+        };
+        assert_eq!(primaries(Some("DP-2")), [false, true]);
+        // Exactly one is primary: the first by position if the compositor says nothing or names none that exists
+        assert_eq!(primaries(None), [true, false]);
+        assert_eq!(primaries(Some("HDMI-9")), [true, false]);
     }
 
     #[test]

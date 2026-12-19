@@ -45,6 +45,7 @@ describe('window geometry on GNOME Shell', {timeout: TEST_TIMEOUT}, () => {
       width: number;
       height: number;
       scale: number;
+      primary: boolean;
     }>;
     const screen = await readScreenSize();
     assert.equal(displays.length, 1, JSON.stringify(displays));
@@ -52,7 +53,7 @@ describe('window geometry on GNOME Shell', {timeout: TEST_TIMEOUT}, () => {
       {x: displays[0].x, y: displays[0].y, width: displays[0].width, height: displays[0].height},
       {x: 0, y: 0, ...screen},
     );
-    assert.ok(displays[0].id && displays[0].scale >= 1);
+    assert.ok(displays[0].id && displays[0].scale >= 1 && displays[0].primary);
   });
 
   it('moves and resizes the window', async () => {

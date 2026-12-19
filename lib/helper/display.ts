@@ -22,6 +22,8 @@ export interface DisplayInfo {
   pixelHeight: number;
   /** Pixels per logical pixel, such as 1.25 */
   scale: number;
+  /** Whether this is the main monitor; exactly one is. If the compositor does not say, the first by position is */
+  primary: boolean;
 }
 
 /** The monitors of the session through the native helper. The helper's errors are reported as W3C driver errors */

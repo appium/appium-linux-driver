@@ -32,6 +32,7 @@ interface DisplayInfo {
   height: number;
   pixelWidth: number;
   scale: number;
+  primary: boolean;
 }
 
 // KCalc in a KWin session (scripts/ci/headless-kwin.sh): the helper reaches the compositor through KWin's fake input
@@ -102,6 +103,7 @@ describe('native helper - input on KWin', {timeout: 120_000}, () => {
       [Math.min(...displays.map((d) => d.x)), Math.min(...displays.map((d) => d.y)), right, bottom],
       [region.x, region.y, region.x + region.width, region.y + region.height],
     );
+    assert.equal(displays.filter((d) => d.primary).length, 1, JSON.stringify(displays));
     for (const d of displays) {
       assert.ok(d.id && d.scale >= 1 && d.pixelWidth > 0, JSON.stringify(d));
     }

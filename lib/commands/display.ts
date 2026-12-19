@@ -10,7 +10,7 @@ declare module '../driver.js' {
 /**
  * Lists the monitors of the session. KDE (KWin) and GNOME (Mutter) both tell them to the helper, so no extension is needed.
  *
- * @returns `{id, name, x, y, width, height, pixelWidth, pixelHeight, scale}` per monitor, ordered by position; the
+ * @returns `{id, name, x, y, width, height, pixelWidth, pixelHeight, scale, primary}` per monitor, ordered by position; the
  *   position and size are in the logical pixels that pointer, window and screenshot coordinates use
  * @throws {errors.UnsupportedOperationError} If the session has no Wayland display to ask
  */
