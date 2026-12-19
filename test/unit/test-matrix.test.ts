@@ -3,6 +3,8 @@ import path from 'node:path';
 import {describe, it} from 'node:test';
 import {pathToFileURL} from 'node:url';
 
+import {getModuleRoot} from '../../lib/utils/index.js';
+
 interface Matrix {
   parsePolicy(output: string): Record<string, string | null>;
   getRelease(desktop: 'gnome' | 'kde', version: string): number;
@@ -13,7 +15,7 @@ interface Matrix {
   ): Array<Record<string, unknown>>;
 }
 
-const SCRIPT = path.join(import.meta.dirname, '..', '..', '..', '.github', 'scripts', 'test-matrix.mjs');
+const SCRIPT = path.join(getModuleRoot(), '.github', 'scripts', 'test-matrix.mjs');
 const {parsePolicy, getRelease, pickPreviousTag, buildMatrix} = (await import(pathToFileURL(SCRIPT).href)) as Matrix;
 
 const POLICY = `gnome-shell:

@@ -5,13 +5,15 @@ import path from 'node:path';
 import {describe, it} from 'node:test';
 import {pathToFileURL} from 'node:url';
 
+import {getModuleRoot} from '../../lib/utils/index.js';
+
 interface Sync {
   setManifestVersion(toml: string, version: string): string;
   setLockVersion(lock: string, version: string): string;
   syncHelperVersion(version: string, dir?: string): Promise<void>;
 }
 
-const ROOT = path.join(import.meta.dirname, '..', '..', '..');
+const ROOT = getModuleRoot();
 const SCRIPT = path.join(ROOT, '.github', 'scripts', 'sync-helper-version.mjs');
 const {setManifestVersion, setLockVersion, syncHelperVersion} = (await import(pathToFileURL(SCRIPT).href)) as Sync;
 

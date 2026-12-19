@@ -4,7 +4,9 @@ import {readFile, realpath, writeFile} from 'node:fs/promises';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 
-const NATIVE = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'native');
+import {node} from 'appium/support.js';
+
+const NATIVE = path.join(node.getModuleRootSync('appium-linux-driver', fileURLToPath(import.meta.url)), 'native');
 const CRATE = 'appium-linux-helper';
 const SEMVER = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/;
 
