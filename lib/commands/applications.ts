@@ -113,7 +113,9 @@ export async function linuxActivateApp(
     info = await this.requireApps().find(target);
     if (!info) {
       if (target.processId) {
-        throw new errors.InvalidArgumentError(`No application with the process ${target.processId} is running`);
+        throw new errors.InvalidArgumentError(
+          `No application with the process ${target.processId} is on the AT-SPI bus: it is not running, or it does not expose accessibility`,
+        );
       }
       return await linuxLaunchApp.call(this, target.appPath);
     }
@@ -123,6 +125,9 @@ export async function linuxActivateApp(
   }
   // The application under test changes only if the app could be activated
   await this.activateApplicationWindow(info as AppInfo);
+  if (target) {
+    this.requireApps().markAttachment(info as AppInfo, target);
+  }
   this.setApplication(info);
   return {windows: await readHandles(this, info as AppInfo)};
 }
@@ -163,7 +168,7 @@ export async function linuxQueryAppState(
   appPath?: string,
   processId?: number,
 ): Promise<AppStateResult> {
-  const info = await resolveApp(this, readAppTarget({appPath, processId}));
+  const info = await resolveApp(this, readAppTarget({appPath, processId}), true);
   if (!info) {
     return {state: AppState.NotRunning, windows: []};
   }
@@ -176,12 +181,25 @@ export async function linuxQueryAppState(
 
 /**
  * @param target - The app to find; null for the application under test
+ * @param ignoreMissing - Whether an `appPath` that is no executable means that the app is not running, not an error
  * @returns The running app; null if it is not running, which includes an application under test that has exited
  * @throws {errors.UnknownError} If there is no target and no application under test
  */
-async function resolveApp(driver: LinuxDriver, target: AppTarget | null): Promise<AppInfo | null> {
+async function resolveApp(
+  driver: LinuxDriver,
+  target: AppTarget | null,
+  ignoreMissing = false,
+): Promise<AppInfo | null> {
   if (target) {
-    return await driver.requireApps().find(target);
+    try {
+      return await driver.requireApps().find(target);
+    } catch (e) {
+      // An executable that is not there is an app that does not run, for a test that waits for it to be installed
+      if (ignoreMissing && e instanceof errors.InvalidArgumentError) {
+        return null;
+      }
+      throw e;
+    }
   }
   const current = driver.getApplication();
   if (!current) {

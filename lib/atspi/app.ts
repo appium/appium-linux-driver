@@ -3,7 +3,7 @@ import type {ChildProcess} from 'node:child_process';
 
 import {waitForCondition} from 'asyncbox';
 
-import {getProcessStartTime, isProcessAlive, isProcessGroupAlive, isSameOrDescendant} from '../utils/index.js';
+import {getProcessStartTime, isProcessAlive, isSameOrDescendant, listProcessGroup} from '../utils/index.js';
 import {
   ATSPI,
   REGISTRY_ROOT,
@@ -86,7 +86,9 @@ export async function terminateApp(proc: ChildProcess, graceMs = 3000): Promise<
   await Promise.race([exited, new Promise((resolve) => (timer = setTimeout(resolve, graceMs)))]);
   clearTimeout(timer);
   // The leader may exit first and leave members behind: give them the rest of the time, then do not leave stragglers
-  while (isProcessGroupAlive(pid) && Date.now() < deadline) {
+  // The members are looked up once; the others that start meanwhile are reached by the signal at the end
+  const members = listProcessGroup(pid) ?? [];
+  while (members.some(isProcessAlive) && Date.now() < deadline) {
     await pause(50);
   }
   signalGroup('SIGKILL');

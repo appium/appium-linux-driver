@@ -1,14 +1,17 @@
 import assert from 'node:assert/strict';
-import {spawn} from 'node:child_process';
+import {spawn, spawnSync} from 'node:child_process';
 import type {ChildProcess} from 'node:child_process';
 import {
   chmodSync,
   constants,
   copyFileSync,
   existsSync,
+  mkdirSync,
   mkdtempSync,
+  readFileSync,
   realpathSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import {tmpdir} from 'node:os';
@@ -23,6 +26,7 @@ import {
   isProcessGroupAlive,
   isRunningExecutable,
   isSameOrDescendant,
+  listProcessGroup,
   readInterpreter,
   resolveExecutable,
   terminateProcess,
@@ -118,8 +122,34 @@ describe('utils', () => {
         assert.equal(await isRunning(other), false);
       });
 
-      it('does not take a script of another interpreter, which only has the same first argument', async () => {
-        assert.equal(await isRunning(shell), false);
+      it('does not take a script for another interpreter, which has the same path', async () => {
+        // Node skips the line, so the process runs this file with the same path, but the file names the shell
+        const same = path.join(dir, 'same.js');
+        writeFileSync(same, '#!/bin/sh\nsetTimeout(() => {}, 30000);\n', {mode: 0o755});
+        const runner = spawn(node, ['same.js'], {cwd: dir, stdio: 'ignore'});
+        try {
+          await new Promise((resolve) => setTimeout(resolve, 300));
+          const real = realpathSync(same);
+          assert.equal(await isRunningExecutable(runner.pid as number, real, '/bin/sh'), false);
+          assert.equal(await isRunningExecutable(runner.pid as number, real, node), true);
+        } finally {
+          runner.kill('SIGKILL');
+        }
+      });
+
+      it('finds the script by its real path when it is named through a link with a relative target', async () => {
+        mkdirSync(path.join(dir, 'lib'));
+        mkdirSync(path.join(dir, 'bin'));
+        const real = path.join(dir, 'lib', 'tool.js');
+        writeFileSync(real, `#!${node}\nsetTimeout(() => {}, 30000);\n`, {mode: 0o755});
+        symlinkSync('../lib/tool.js', path.join(dir, 'bin', 'tool'));
+        const runner = spawn(node, [path.join(dir, 'bin', 'tool')], {stdio: 'ignore'});
+        try {
+          await new Promise((resolve) => setTimeout(resolve, 300));
+          assert.equal(await isRunningExecutable(runner.pid as number, realpathSync(real), node), true);
+        } finally {
+          runner.kill('SIGKILL');
+        }
       });
 
       it('takes a file without an interpreter line for a program, which the process is not', async () => {
@@ -146,19 +176,45 @@ describe('utils', () => {
       });
     });
 
-    it('treats a group of zombies as gone, and tells its members', async () => {
+    it('tells a group that has a member from one that has none', async () => {
       const child = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 30000)'], {detached: true, stdio: 'ignore'});
       const pid = child.pid as number;
       try {
         await new Promise((resolve) => setTimeout(resolve, 200));
         assert.equal(getProcessGroup(pid), pid);
         assert.equal(isProcessGroupAlive(pid), true);
+        assert.deepEqual(listProcessGroup(pid), [pid]);
       } finally {
         child.kill('SIGKILL');
       }
       await new Promise((resolve) => child.once('exit', resolve));
-      await new Promise((resolve) => setTimeout(resolve, 100));
       assert.equal(isProcessGroupAlive(pid), false);
+    });
+
+    it('does not count a zombie as alive, nor a group of zombies', {skip: !hasPython()}, async () => {
+      // The parent starts a process that leads a group of its own and exits at once, and never waits for it
+      const parent = spawn(
+        'python3',
+        [
+          '-c',
+          'import subprocess, time; print(subprocess.Popen(["true"], start_new_session=True).pid, flush=True); time.sleep(30)',
+        ],
+        {stdio: ['ignore', 'pipe', 'ignore']},
+      );
+      try {
+        const zombie = Number(
+          await new Promise<string>((resolve) =>
+            parent.stdout.once('data', (data: Buffer) => resolve(data.toString())),
+          ),
+        );
+        await new Promise((resolve) => setTimeout(resolve, 300));
+        assert.equal(readFileSync(`/proc/${zombie}/stat`, 'utf8').split(') ')[1][0], 'Z', 'the process is a zombie');
+        assert.equal(isProcessAlive(zombie), false);
+        assert.equal(isProcessGroupAlive(zombie), false);
+        assert.deepEqual(listProcessGroup(zombie), []);
+      } finally {
+        parent.kill('SIGKILL');
+      }
     });
 
     it('tells a process from a later one with its pid', () => {
@@ -188,3 +244,7 @@ describe('utils', () => {
     });
   });
 });
+
+function hasPython(): boolean {
+  return spawnSync('python3', ['--version']).status === 0;
+}

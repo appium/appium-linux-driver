@@ -38,9 +38,10 @@ window that `switchToWindow` selected is no longer selected. The app that was th
 ## Finding a running app
 
 An app that is running is found by what its process runs: the executable itself, or the script that an interpreter
-runs (`python3 app.py` is the program `app.py`). A script counts only if it starts with `#!` and the process has it as the
-first argument of its interpreter, as `python3 app.py` does, and a relative path is read from the directory that the process
-runs in. A name without a slash is resolved through `PATH` first, so
+runs (`python3 app.py` is the program `app.py`). A script counts only if it starts with `#!`, the process runs the interpreter that this line names (`env` is looked through),
+and the script is the first argument of the process that does not start with `-`, so `python3 -u app.py` counts and
+`python3 -X utf8 app.py` does not (`utf8` is taken for the script). A relative path is read from the directory that the
+process runs in. A name without a slash is resolved through `PATH` first, so
 `gnome-calculator` and `/usr/bin/gnome-calculator` are the same app. A launcher that starts another program
 (`firefox` as a shell script that starts `firefox-bin`) is found only if the driver launched it. For the other apps,
 use `processId`.

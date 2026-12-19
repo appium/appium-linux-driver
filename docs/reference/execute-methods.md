@@ -110,9 +110,12 @@ selected window and the elements that were found stay.
 ## linux: activateApp
 
 Brings a window of the app to the front with the keyboard focus, restoring it if it is minimized, and makes the app
-the application under test. Starts the app if it is not running. The application under test changes only if the
+the application under test. Starts the app if it is not running and `appPath` names it. The application under test changes only if the
 activation worked; the current window is activated if the app is the application under test and one is selected,
 else the active or first one.
+
+The app is started only if `appPath` names it. A `processId` that is not on the accessibility bus (the process has exited, or it
+exposes no accessibility) fails at once with `invalid argument`.
 
 | Parameter | Meaning |
 |--|--|
@@ -146,7 +149,8 @@ with `invalid argument` if `appPath` is not an executable file.
 ## linux: queryAppState
 
 Tells whether the app runs and whether it has the focus, and lists its windows. An app counts as running if it is on
-the accessibility bus.
+the accessibility bus. An `appPath` that is no executable file is an app that does not run, so a test can wait for an
+app to be installed.
 
 | Parameter | Meaning |
 |--|--|

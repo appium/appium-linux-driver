@@ -55,14 +55,31 @@ export function isProcessGroupAlive(group: number): boolean {
   } catch (e) {
     return (e as NodeJS.ErrnoException).code === 'EPERM';
   }
+  // A leader that runs is the usual case, and needs no look at the other processes
+  const leader = readStatSync(group);
+  if (leader?.group === group && leader.state !== 'Z') {
+    return true;
+  }
   // Signals reach zombies too, and a process that nobody reaps (an init that does not) stays one
+  const members = listProcessGroup(group);
+  return members === null || members.length > 0;
+}
+
+/**
+ * @returns The processes of the group that are not zombies, which takes a look at every process; null if there is no
+ *   /proc to look into
+ */
+export function listProcessGroup(group: number): number[] | null {
   try {
-    return readdirSync('/proc').some((name) => {
-      const stat = /^\d+$/.test(name) ? readStatSync(Number(name)) : null;
-      return stat !== null && stat.group === group && stat.state !== 'Z';
-    });
+    return readdirSync('/proc')
+      .filter((name) => /^\d+$/.test(name))
+      .map(Number)
+      .filter((pid) => {
+        const stat = readStatSync(pid);
+        return stat !== null && stat.group === group && stat.state !== 'Z';
+      });
   } catch {
-    return true; // no /proc to look into
+    return null;
   }
 }
 
@@ -90,6 +107,8 @@ export async function resolveExecutable(command: string): Promise<string | null>
 }
 
 /**
+ * Reads the interpreter of a script from its `#!` line, which `isRunningExecutable` needs to look for the script.
+ *
  * @param executable - A real path, as `resolveExecutable` returns it
  * @returns For a script, the real path of the interpreter that its `#!` line names (`env` is looked through); null if the
  *   file is no script, or its interpreter is not there
@@ -124,7 +143,8 @@ export async function readInterpreter(executable: string): Promise<string | null
  * that has the script as its first argument that is no option (`python3 -u app.py`).
  *
  * @param executable - A real path, as `resolveExecutable` returns it
- * @param interpreter - What `readInterpreter` returned for the executable; null to look for the program only
+ * @param interpreter - What `readInterpreter` returned for the same executable, read by the caller once for all the
+ *   processes that it asks about; null to look for the program only
  */
 export async function isRunningExecutable(
   pid: number,
@@ -143,7 +163,7 @@ export async function isRunningExecutable(
     const script = args.find((arg) => arg && !arg.startsWith('-'));
     const cwd = await readLink(`/proc/${pid}/cwd`);
     // A relative path counts from where the process is, not from here
-    return Boolean(script && cwd) && (await readLink(path.resolve(cwd as string, script as string))) === executable;
+    return Boolean(script && cwd) && (await fs.realpath(path.resolve(cwd as string, script as string))) === executable;
   } catch {
     return false; // the process is gone, or belongs to another user
   }
@@ -198,18 +218,14 @@ function readStatSync(pid: number): ProcessStat | null {
 }
 
 /**
- * @returns Where a link of /proc points, or the real path of a file; without the ` (deleted)` that /proc adds to a file
- *   that is gone. Null if it cannot be read
+ * @returns Where a link of /proc, such as `exe` or `cwd`, points, as a real path; without the ` (deleted)` that /proc
+ *   adds to a file that is gone. Null if it cannot be read
  */
 async function readLink(file: string): Promise<string | null> {
   try {
     const target = (await fs.readlink(file)).replace(/ \(deleted\)$/, '');
     return await fs.realpath(target).catch(() => target);
   } catch {
-    try {
-      return await fs.realpath(file);
-    } catch {
-      return null;
-    }
+    return null;
   }
 }

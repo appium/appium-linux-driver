@@ -88,7 +88,7 @@ export function readLaunchOptions(source: {arguments?: unknown; environment?: un
 export class AppManager {
   private readonly launched = new Map<number, LaunchedApp>();
   /** The apps that were found through an ancestor that the caller named, by their own process ids */
-  private readonly attachedVia = new Map<number, number>();
+  private readonly attachedVia = new Map<number, {via: number; startTime: string | null}>();
 
   constructor(
     private readonly atspi: AtspiSession,
@@ -112,9 +112,6 @@ export class AppManager {
     try {
       if (target.processId) {
         info = await this.atspi.waitForApplication(target.processId, request.timeoutMs);
-        if (info.pid !== null && info.pid !== target.processId) {
-          this.attachedVia.set(info.pid, target.processId);
-        }
       } else if (appPath) {
         const executable = await resolveExecutable(appPath);
         info = request.reuseRunning && executable ? await this.findByExecutable(executable) : null;
@@ -135,6 +132,7 @@ export class AppManager {
       await this.discard(launchedPid);
       throw e;
     }
+    this.markAttachment(info as AppInfo, target);
     return {info: info as AppInfo, launched: launchedPid !== null};
   }
 
@@ -159,6 +157,21 @@ export class AppManager {
   }
 
   /**
+   * Takes note of how an app became the application under test, for `terminate`: one that was found through a process
+   * that is only an ancestor of it is not terminated unless it is named.
+   */
+  markAttachment(info: AppInfo, target: AppTarget): void {
+    if (info.pid === null) {
+      return;
+    }
+    if (target.processId && target.processId !== info.pid) {
+      this.attachedVia.set(info.pid, {via: target.processId, startTime: getProcessStartTime(info.pid)});
+    } else {
+      this.attachedVia.delete(info.pid);
+    }
+  }
+
+  /**
    * Terminates the app and the processes that it started: its whole process group if this manager launched it, else
    * the process that owns it.
    *
@@ -176,8 +189,9 @@ export class AppManager {
     if (info.pid === null) {
       throw new errors.UnsupportedOperationError(`The process of the application '${info.name}' is not known`);
     }
+    this.pruneLaunched();
     const owner = await this.findLauncher(info);
-    const named = target?.processId ?? (owner ? undefined : this.attachedVia.get(info.pid));
+    const named = target ? target.processId : owner ? undefined : this.findAttachment(info);
     if (named !== undefined && named !== info.pid && named !== owner?.proc.pid) {
       throw new errors.InvalidArgumentError(
         `The process ${named} is not the application '${info.name}', whose process is ${info.pid}, but an ancestor of it. ` +
@@ -216,6 +230,7 @@ export class AppManager {
 
   private async findByExecutable(executable: string): Promise<AppInfo | null> {
     const interpreter = await readInterpreter(executable);
+    this.pruneLaunched();
     return await this.atspi.findApplication(async (app) => {
       if (app.pid === null) {
         return false;
@@ -230,7 +245,6 @@ export class AppManager {
 
   /** The app that this manager launched, and that owns the process: it leads its group, or the process is below it */
   private async findLauncher(info: AppInfo): Promise<LaunchedApp | null> {
-    this.pruneLaunched();
     if (info.pid === null) {
       return null;
     }
@@ -243,9 +257,20 @@ export class AppManager {
     return null;
   }
 
+  /** The process that the caller named when the app became the application under test, if that was only an ancestor of it */
+  private findAttachment(info: AppInfo): number | undefined {
+    const attachment = info.pid === null ? undefined : this.attachedVia.get(info.pid);
+    // A process that has the pid of the app now is not the app
+    return attachment && info.pid !== null && getProcessStartTime(info.pid) === attachment.startTime
+      ? attachment.via
+      : undefined;
+  }
+
   /** Terminates the group of the launched app, and the apps that it started and that are not in the group */
   private async terminateLaunched(launched: LaunchedApp): Promise<void> {
-    await terminateApp(launched.proc);
+    if (!this.isLeaderTaken(launched)) {
+      await terminateApp(launched.proc);
+    }
     for (const app of launched.apps) {
       if (app.pid !== null && isApplicationRunning(app)) {
         await terminateProcess(app.pid);
@@ -253,15 +278,20 @@ export class AppManager {
     }
   }
 
+  /** Whether another process has the pid of the leader since it exited, so that its group is not the launched one */
+  private isLeaderTaken(launched: LaunchedApp): boolean {
+    const now = getProcessStartTime(launched.proc.pid as number);
+    return now !== null && launched.startTime !== null && now !== launched.startTime;
+  }
+
   /**
-   * Forgets the launched apps whose processes are all gone; the leader exiting alone does not end an app. A leader
-   * whose id another process has taken is gone as well, and signalling its group would reach that process.
+   * Forgets the launched apps whose processes are all gone; the leader exiting alone does not end an app, and neither
+   * does the exit of the group of an app that has left it.
    */
   private pruneLaunched(): void {
     for (const [pid, launched] of this.launched) {
-      const now = getProcessStartTime(pid);
-      const taken = now !== null && launched.startTime !== null && now !== launched.startTime;
-      if (taken || !isProcessGroupAlive(pid)) {
+      const gone = this.isLeaderTaken(launched) || !isProcessGroupAlive(pid);
+      if (gone && !launched.apps.some(isApplicationRunning)) {
         this.launched.delete(pid);
       }
     }
@@ -269,9 +299,9 @@ export class AppManager {
 
   private async discard(pid: number | null): Promise<void> {
     const launched = pid === null ? undefined : this.launched.get(pid);
-    if (launched) {
-      this.launched.delete(launched.proc.pid as number);
-      await terminateApp(launched.proc).catch((e: Error) =>
+    if (pid !== null && launched) {
+      this.launched.delete(pid);
+      await this.terminateLaunched(launched).catch((e: Error) =>
         this.log.warn(`Cannot terminate the application: ${e.message}`),
       );
     }

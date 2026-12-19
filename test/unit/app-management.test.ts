@@ -13,7 +13,7 @@ import {AtspiSession} from '../../lib/atspi/session.js';
 import {LinuxDriver} from '../../lib/driver.js';
 import type {DisplayInfo} from '../../lib/helper/display.js';
 import type {CompositorWindow} from '../../lib/helper/windows.js';
-import {getProcessStartTime, isProcessAlive} from '../../lib/utils/index.js';
+import {getProcessStartTime, isProcessAlive, isProcessGroupAlive} from '../../lib/utils/index.js';
 import {FakeHelper, createHelperManager} from '../helpers/fake-helper.js';
 import {FakeTransport, ROLE, createRef} from '../helpers/fake-transport.js';
 
@@ -356,11 +356,8 @@ describe('linux: queryAppState', () => {
     await assert.rejects(async () => await createSession().driver.linuxQueryAppState(), /no application under test/);
   });
 
-  it('refuses an executable that does not exist', async () => {
-    await assert.rejects(
-      async () => await createSession().driver.linuxQueryAppState('/no/such/app'),
-      /not an executable file/,
-    );
+  it('takes an executable that does not exist for an app that does not run, as a test may wait for it to be installed', async () => {
+    assert.deepEqual(await createSession().driver.linuxQueryAppState('/no/such/app'), {state: 1, windows: []});
   });
 });
 
@@ -463,7 +460,7 @@ describe('naming an app', () => {
     const started = Date.now();
     await assert.rejects(
       async () => await createSession().driver.linuxActivateApp(undefined, PID),
-      /No application with the process 4242 is running/,
+      /No application with the process 4242 is on the AT-SPI bus/,
     );
     assert.ok(Date.now() - started < 1000);
   });
@@ -586,6 +583,26 @@ describe('terminating with a target', {skip: !LINUX}, () => {
     }
   });
 
+  it('does not terminate an application that was activated through an ancestor, unless it is named', async () => {
+    const child = spawn('sleep', ['30'], {stdio: 'ignore'});
+    const pid = child.pid as number;
+    try {
+      const setup = createSession();
+      setup.registered.push({ref: createRef('/root'), name: 'app', pid, startTime: getProcessStartTime(pid)});
+      setup.driver.atspi!.listWindows = async () => [{ref: createRef('/w'), handle: 'h', name: 'Main'} as any];
+      setup.helper.windows = [buildCompositorWindow('{1}', 'Main', {pid})];
+      await setup.driver.linuxActivateApp(undefined, process.pid);
+      assert.equal(setup.driver.getApplication()?.pid, pid);
+      await assert.rejects(async () => await setup.driver.linuxTerminateApp(), errors.InvalidArgumentError);
+      // Naming it by its path says what is meant
+      (setup.driver.apps as any).findByExecutable = async () => setup.registered[0];
+      await setup.driver.linuxActivateApp('sleep');
+      assert.equal((await setup.driver.linuxTerminateApp('sleep')).terminated, true);
+    } finally {
+      child.kill('SIGKILL');
+    }
+  });
+
   it('does not clear the application under test when it cannot be signalled', async () => {
     const setup = createSession();
     const info = {ref: createRef('/root'), name: 'app', pid: null};
@@ -625,6 +642,61 @@ describe('apps that leave their launcher', {skip: !LINUX}, () => {
         await setup.driver.apps?.shutdown(true);
         rmSync(dir, {recursive: true});
       }
+    }
+  });
+
+  it('terminates, at the end of the session, an app that left a launcher that has exited', async () => {
+    const setup = createSession();
+    const dir = mkdtempSync(path.join(tmpdir(), 'launcher-'));
+    const file = path.join(dir, 'pid');
+    let straggler = 0;
+    setup.driver.atspi!.waitForApplication = async () => {
+      await waitFor(() => existsSync(file) && readFileSync(file, 'utf8').trim() !== '');
+      straggler = Number(readFileSync(file, 'utf8'));
+      const info = {ref: createRef('/app'), name: 'app', pid: straggler, startTime: getProcessStartTime(straggler)};
+      setup.registered.push(info);
+      return info;
+    };
+    try {
+      await setup.driver.linuxLaunchApp('sh', undefined, ['-c', 'setsid sleep 30 & echo $! > "$0"', file]);
+      // The launcher has exited and its group is empty, but the app lives
+      await waitFor(() => !isProcessGroupAlive((setup.driver.apps as any).launched.keys().next().value as number));
+      assert.equal(existsPid(straggler), true);
+      await setup.driver.apps?.shutdown(true);
+      await waitFor(() => !existsPid(straggler));
+      assert.equal(existsPid(straggler), false);
+    } finally {
+      rmSync(dir, {recursive: true});
+    }
+  });
+
+  it('terminates what a launch that failed has left, also outside the group', async () => {
+    const setup = createSession();
+    const dir = mkdtempSync(path.join(tmpdir(), 'launcher-'));
+    const file = path.join(dir, 'pid');
+    let straggler = 0;
+    setup.driver.atspi!.waitForApplication = async () => {
+      await waitFor(() => existsSync(file) && readFileSync(file, 'utf8').trim() !== '');
+      straggler = Number(readFileSync(file, 'utf8'));
+      return {ref: createRef('/app'), name: 'app', pid: straggler, startTime: getProcessStartTime(straggler)};
+    };
+    setup.driver.atspi!.waitForStableTree = async () => {
+      throw new Error('the tree never settled');
+    };
+    try {
+      await assert.rejects(
+        async () =>
+          await setup.driver.linuxLaunchApp('sh', undefined, [
+            '-c',
+            'setsid sleep 30 & echo $! > "$0"; sleep 30',
+            file,
+          ]),
+        /never settled/,
+      );
+      await waitFor(() => !existsPid(straggler));
+      assert.equal(existsPid(straggler), false);
+    } finally {
+      rmSync(dir, {recursive: true});
     }
   });
 

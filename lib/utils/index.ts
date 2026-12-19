@@ -7,6 +7,7 @@ export {
   isProcessGroupAlive,
   isRunningExecutable,
   isSameOrDescendant,
+  listProcessGroup,
   readInterpreter,
   resolveExecutable,
   terminateProcess,
