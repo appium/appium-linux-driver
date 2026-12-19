@@ -24,6 +24,8 @@ export interface Probe {
   exists(path: string): Promise<boolean>;
   /** @returns The path with the links resolved, or null if it does not exist */
   resolveRealPath(path: string): Promise<string | null>;
+  /** @returns The names of the entries of the directory; none if it cannot be read */
+  listDirectory(path: string): Promise<string[]>;
   /** @returns The `.desktop` files under the directory, in its subdirectories too; none if it cannot be read */
   findDesktopFiles(directory: string): Promise<string[]>;
 }
@@ -60,6 +62,9 @@ export const systemProbe: Probe = {
   },
   async resolveRealPath(path) {
     return await realpath(path).catch(() => null);
+  },
+  async listDirectory(path) {
+    return await readdir(path).catch(() => []);
   },
   async findDesktopFiles(directory) {
     return await listDesktopFiles(directory, 4);

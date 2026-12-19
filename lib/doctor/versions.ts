@@ -1,3 +1,7 @@
+import path from 'node:path';
+
+import type {Probe} from './probe.js';
+
 /** @returns The major version of a `gnome-shell --version` output such as `GNOME Shell 50.1`, or null */
 export function parseGnomeShellVersion(output: string | null): number | null {
   const major = /GNOME Shell (\d+)/.exec(output ?? '')?.[1];
@@ -30,4 +34,9 @@ export function parseShellVersions(metadata: string | null): number[] | null {
   } catch {
     return null;
   }
+}
+
+/** @returns The versions of GNOME Shell that the `metadata.json` in the directory lists, or null if it cannot be read */
+export async function readShellVersions(probe: Probe, directory: string): Promise<number[] | null> {
+  return parseShellVersions(await probe.readText(path.join(directory, 'metadata.json')));
 }

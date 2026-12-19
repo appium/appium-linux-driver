@@ -107,9 +107,7 @@
     },
     "doctor": {
       "checks": [
-        "./build/lib/doctor/required-checks.js",
-        "./build/lib/doctor/optional-checks.js",
-        "./build/lib/doctor/session-checks.js"
+        "./build/lib/doctor/index.js"
       ]
     }
   }
