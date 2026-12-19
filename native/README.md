@@ -31,6 +31,9 @@ Input goes through the first backend that the session offers:
 
 1. **libei** on the EIS socket of a Mutter RemoteDesktop session, opened on the first `input.*` call. That needs GNOME
    (Mutter) 45 or newer, where `ConnectToEIS` was added to the RemoteDesktop service.
+   The `layout` comes from the name of the keymap of the keyboard (`us` of `pc+us+inet(evdev)`); when the keymap has no
+   name, as with Mutter 49 on libxkbcommon 1.7, from its keys: `us` if they are those of the US layout, else the name of
+   its first group (`French`). The keysyms of the keymap may be written as numbers or as names (`q`, `exclam`).
 2. **KWin's `org_kde_kwin_fake_input`** Wayland protocol, on the display of `WAYLAND_DISPLAY`. KWin 6.0 to 6.7
    offers that interface only to a trusted client, so the bind fails elsewhere; the sessions that the tests start set
    `KWIN_WAYLAND_NO_PERMISSION_CHECKS=1` (see `scripts/ci/headless-kwin.sh`), and a desktop session needs a desktop file

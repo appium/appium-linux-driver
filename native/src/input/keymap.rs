@@ -1,9 +1,14 @@
 //! Reads the XKB keymap text that Mutter hands out and adds scratch keys to it, so that a character that no layout
 //! key has can be typed by its keysym. Plain string work: no XKB library is needed.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
+use std::sync::OnceLock;
+
+use super::keys::layout_of_keymap;
 
 const UNICODE_KEYSYM: u32 = 0x0100_0000;
+/// Stands for a keysym of a keymap that is not known, which keeps the level of the others
+const NO_SYMBOL: u32 = 0;
 /// XKB key codes that Mutter accepts for a virtual key beyond the layout keys (evdev 352..=437 and 480..=542)
 const SCRATCH_CODES: [std::ops::RangeInclusive<u32>; 2] = [360..=445, 488..=550];
 /// The range of the free key codes that new scratch keys are declared in
@@ -41,6 +46,8 @@ pub struct Keymap {
     slots: Vec<Slot>,
     /// Whether the keymap has the mark of `with_scratch`, which a helper that was killed has left
     scratch: bool,
+    /// What the letter, digit and punctuation keys say about the layout, for a keymap whose name does not
+    layout: Option<String>,
 }
 
 impl Keymap {
@@ -54,9 +61,11 @@ impl Keymap {
         let maximum = codes.maximum;
         let mut reachable = HashSet::new();
         let mut slots = Vec::new();
+        let mut first: HashMap<&str, Vec<u32>> = HashMap::new();
         for (name, body) in keys(symbols) {
             let levels = first_levels(body);
-            reachable.extend(levels.iter().take(3).copied());
+            reachable.extend(levels.iter().take(3).copied().filter(|&k| k != NO_SYMBOL));
+            first.insert(name, levels.clone());
             let code = codes.by_name.get(name).copied();
             if levels.len() == 1
                 && code.is_some_and(|c| SCRATCH_CODES.iter().any(|r| r.contains(&c)))
@@ -76,12 +85,20 @@ impl Keymap {
             );
         }
         let scratch = keycodes_name(&text).is_some_and(|name| name.contains(SCRATCH_MARK));
+        let layout = layout_of_keymap(&text).or_else(|| layout_of_keys(symbols, &first));
         Self {
             text,
             reachable,
             slots,
             scratch,
+            layout,
         }
+    }
+
+    /// The layout of the keymap: by its name, e.g. `us` of `pc+us+inet(evdev)`, or, when the name tells nothing (Mutter
+    /// writes `(unnamed)`), `us` if the keys are those of the US layout, else the name of its first group
+    pub fn layout(&self) -> Option<String> {
+        self.layout.clone()
     }
 
     /// Whether a scratch key of an earlier `with_scratch` is still in the keymap
@@ -143,8 +160,13 @@ enum Slot {
 
 /// Replaces the single symbol of the key
 fn repoint(text: &str, name: &str, keysym: u32) -> Option<String> {
-    let marker = format!("key <{name}> {{");
-    let body_start = text.find(&marker)? + marker.len();
+    let marker = format!("key <{name}>");
+    let after_name = text.find(&marker)? + marker.len();
+    let brace = text[after_name..].find('{')?;
+    if !text[after_name..after_name + brace].trim().is_empty() {
+        return None;
+    }
+    let body_start = after_name + brace + 1;
     let body = &text[body_start..];
     let list = find_symbol_list(&body[..body.find('}')?])?;
     Some(format!(
@@ -182,8 +204,11 @@ fn key_codes(keycodes: &str) -> KeyCodes {
             maximum = value.trim_end_matches(';').parse().unwrap_or(0);
         } else if let Some((name, value)) = line
             .strip_prefix('<')
-            .and_then(|l| l.split_once("> = "))
-            .and_then(|(n, v)| Some((n, v.strip_suffix(';')?.parse::<u32>().ok()?)))
+            .and_then(|l| l.split_once('>'))
+            .and_then(|(n, v)| {
+                let value = v.trim_start().strip_prefix('=')?.trim();
+                Some((n, value.strip_suffix(';')?.trim_end().parse::<u32>().ok()?))
+            })
         {
             by_name.insert(name.to_owned(), value);
         }
@@ -194,8 +219,10 @@ fn key_codes(keycodes: &str) -> KeyCodes {
 /// The `key <NAME> { ... }` entries of a symbols section, as the name and the text in the braces
 fn keys(symbols: &str) -> impl Iterator<Item = (&str, &str)> {
     symbols.split("key <").skip(1).filter_map(|entry| {
-        let (name, rest) = entry.split_once("> {")?;
-        Some((name, rest.split_once('}')?.0))
+        // libxkbcommon pads the name with spaces: `key <AD01>               {`
+        let (name, rest) = entry.split_once('>')?;
+        let body = rest.trim_start().strip_prefix('{')?;
+        Some((name, body.split_once('}')?.0))
     })
 }
 
@@ -217,16 +244,121 @@ fn find_symbol_list(body: &str) -> Option<std::ops::Range<usize>> {
     None
 }
 
-/// The keysyms of the first symbol list of a key (its first group) that are numeric
+/// The keysyms of the first symbol list of a key (its first group); `NO_SYMBOL` stands for one that is not known, so
+/// that the others keep their level
 fn first_levels(body: &str) -> Vec<u32> {
     find_symbol_list(body)
         .map(|list| {
             body[list]
                 .split(',')
-                .filter_map(|s| u32::from_str_radix(s.trim().strip_prefix("0x")?, 16).ok())
+                .map(|s| keysym_of_name(s.trim()).unwrap_or(NO_SYMBOL))
                 .collect()
         })
         .unwrap_or_default()
+}
+
+/// The keysym of a name of a keymap: `0x71`, `U20AC` or one of the names of the keysym list (`q`, `exclam`, `eacute`),
+/// which libxkbcommon before 1.8 writes
+fn keysym_of_name(name: &str) -> Option<u32> {
+    if let Some(hex) = name.strip_prefix("0x") {
+        return u32::from_str_radix(hex, 16).ok();
+    }
+    if let Some(hex) = name.strip_prefix('U').filter(|h| h.len() >= 4) {
+        // As xkbcommon reads it: the Latin-1 characters are their own keysyms, the others are Unicode keysyms
+        return match u32::from_str_radix(hex, 16).ok()? {
+            c @ (0x20..=0x7e | 0xa0..=0xff) => Some(c),
+            c @ 0x100..=0x10_ffff => Some(UNICODE_KEYSYM | c),
+            _ => None,
+        };
+    }
+    static NAMES: OnceLock<HashMap<&'static str, u32>> = OnceLock::new();
+    NAMES
+        .get_or_init(|| {
+            // The Latin, Greek, Cyrillic and other legacy keysyms, the function and modifier keys, and the vendor keys
+            (0x20..=0xffff_u32)
+                .chain(0x1008_fe00..=0x1008_ffff)
+                .filter_map(|raw| {
+                    let name = xkeysym::Keysym::new(raw).name()?;
+                    Some((name.strip_prefix("XK_")?, raw))
+                })
+                .collect()
+        })
+        .get(name)
+        .copied()
+}
+
+/// The keys of the US layout with what they type unshifted and shifted
+const US_KEYS: &[(&str, char, char)] = &[
+    ("TLDE", '`', '~'),
+    ("AE01", '1', '!'),
+    ("AE02", '2', '@'),
+    ("AE03", '3', '#'),
+    ("AE04", '4', '$'),
+    ("AE05", '5', '%'),
+    ("AE06", '6', '^'),
+    ("AE07", '7', '&'),
+    ("AE08", '8', '*'),
+    ("AE09", '9', '('),
+    ("AE10", '0', ')'),
+    ("AE11", '-', '_'),
+    ("AE12", '=', '+'),
+    ("AD01", 'q', 'Q'),
+    ("AD02", 'w', 'W'),
+    ("AD03", 'e', 'E'),
+    ("AD04", 'r', 'R'),
+    ("AD05", 't', 'T'),
+    ("AD06", 'y', 'Y'),
+    ("AD07", 'u', 'U'),
+    ("AD08", 'i', 'I'),
+    ("AD09", 'o', 'O'),
+    ("AD10", 'p', 'P'),
+    ("AD11", '[', '{'),
+    ("AD12", ']', '}'),
+    ("AC01", 'a', 'A'),
+    ("AC02", 's', 'S'),
+    ("AC03", 'd', 'D'),
+    ("AC04", 'f', 'F'),
+    ("AC05", 'g', 'G'),
+    ("AC06", 'h', 'H'),
+    ("AC07", 'j', 'J'),
+    ("AC08", 'k', 'K'),
+    ("AC09", 'l', 'L'),
+    ("AC10", ';', ':'),
+    ("AC11", '\'', '"'),
+    ("BKSL", '\\', '|'),
+    ("AB01", 'z', 'Z'),
+    ("AB02", 'x', 'X'),
+    ("AB03", 'c', 'C'),
+    ("AB04", 'v', 'V'),
+    ("AB05", 'b', 'B'),
+    ("AB06", 'n', 'N'),
+    ("AB07", 'm', 'M'),
+    ("AB08", ',', '<'),
+    ("AB09", '.', '>'),
+    ("AB10", '/', '?'),
+];
+
+/// The layout from what the keys type: `us` if all keys of the US layout are there and type the same, else the name of
+/// the first group (`French`), else `other`; None if the keymap has none of those keys, so that nothing is known
+fn layout_of_keys(symbols: &str, first: &HashMap<&str, Vec<u32>>) -> Option<String> {
+    if !US_KEYS.iter().any(|(name, ..)| first.contains_key(name)) {
+        return None;
+    }
+    let is_us = US_KEYS.iter().all(|&(name, plain, shifted)| {
+        first.get(name).is_some_and(|levels| {
+            levels.get(..2)
+                == Some(&[keysym_of(plain), keysym_of(shifted)].map(|k| k.unwrap_or(NO_SYMBOL)))
+        })
+    });
+    if is_us {
+        return Some("us".into());
+    }
+    let named = symbols
+        .split_once("name[Group1]=\"")
+        .and_then(|(_, rest)| rest.split_once('"'))
+        .map(|(name, _)| name.to_owned())
+        .filter(|name| !name.is_empty());
+    Some(named.unwrap_or_else(|| "other".into()))
 }
 
 #[cfg(test)]
@@ -333,5 +465,122 @@ xkb_symbols "pc_us_inet(evdev)" {
         assert_eq!(keysym_of('😀'), Some(0x0101_f600));
         assert_eq!(keysym_of('\n'), Some(0xff0d));
         assert_eq!(keysym_of('\0'), None);
+    }
+
+    /// A keymap with the keys of the US layout, written with the keysym names that libxkbcommon 1.7 writes
+    fn us_keymap(symbols_name: &str, extra: &str) -> String {
+        let keys: String = US_KEYS
+            .iter()
+            .map(|&(name, plain, shifted)| {
+                let name_of = |c: char| match c {
+                    'a'..='z' | 'A'..='Z' | '0'..='9' => c.to_string(),
+                    '`' => "grave".into(),
+                    '~' => "asciitilde".into(),
+                    '!' => "exclam".into(),
+                    _ => format!("U{:04X}", c as u32),
+                };
+                format!(
+                    "\tkey <{name}> {{\n\t\tsymbols[Group1]= [ {}, {} ],\n\t\tsymbols[Group2]= [ {}, {} ]\n\t}};\n",
+                    name_of(plain),
+                    name_of(shifted),
+                    name_of(plain),
+                    name_of(shifted)
+                )
+            })
+            .collect();
+        format!(
+            "xkb_keymap {{\nxkb_keycodes \"evdev\" {{\n\tminimum = 8;\n\tmaximum = 708;\n}};\nxkb_symbols \"{symbols_name}\" {{\n\tname[Group1]=\"English (US)\";\n{keys}{extra}}};\n}};\n"
+        )
+    }
+
+    #[test]
+    fn reads_the_keysyms_that_are_written_as_names() {
+        let text = KEYMAP.replace(
+            "key <AD01> {\t[ 0x71, 0x51 ] };",
+            "key <AD01> {\n\t\tsymbols[Group1]= [ q, Q, exclam, U20AC, NoSymbol, eacute ]\n\t};",
+        );
+        let keymap = Keymap::parse(text);
+        assert!(keymap.has(0x71) && keymap.has(0x51) && keymap.has(0x21));
+        // Only the first three levels can be pressed, and a name that is not known leaves its level empty
+        assert!(!keymap.has(0x0100_20ac) && !keymap.has(0xe9));
+        assert!(Keymap::parse(us_keymap("(unnamed)", "")).has(0x61));
+        assert_eq!(keysym_of_name("eacute"), Some(0xe9));
+        assert_eq!(keysym_of_name("U20AC"), Some(0x0100_20ac));
+        assert_eq!(keysym_of_name("U005B"), Some(0x5b));
+        assert_eq!(keysym_of_name("U0001"), None);
+        assert_eq!(keysym_of_name("Shift_L"), Some(0xffe1));
+        assert_eq!(keysym_of_name("0x1008ff4a"), Some(0x1008_ff4a));
+        assert_eq!(keysym_of_name("NoSymbol"), None);
+        assert_eq!(keysym_of_name("nonsense"), None);
+    }
+
+    #[test]
+    fn keeps_the_level_of_a_key_whose_first_keysym_is_unknown() {
+        let text = KEYMAP.replace(
+            "key <I128> {\t[ 0x1008ff4a ] };",
+            "key <I128> {\t[ NoSymbol, a ] };",
+        );
+        // The key has two levels, so it is not one that a scratch key can take
+        assert_eq!(Keymap::parse(text).capacity(), 63);
+    }
+
+    #[test]
+    fn names_the_us_layout_by_its_keys_when_the_keymap_has_no_name() {
+        let keymap = Keymap::parse(us_keymap("(unnamed)", ""));
+        assert_eq!(keymap.layout().as_deref(), Some("us"));
+    }
+
+    #[test]
+    fn names_another_layout_by_its_first_group_when_the_keymap_has_no_name() {
+        // AZERTY: the first key of the top row types a
+        let text = us_keymap("(unnamed)", "").replace(
+            "[ q, Q ],\n\t\tsymbols[Group2]= [ q, Q ]",
+            "[ a, A ],\n\t\tsymbols[Group2]= [ a, A ]",
+        );
+        assert_eq!(
+            Keymap::parse(text.clone()).layout().as_deref(),
+            Some("English (US)")
+        );
+        let unnamed = text.replace("\tname[Group1]=\"English (US)\";\n", "");
+        assert_eq!(Keymap::parse(unnamed).layout().as_deref(), Some("other"));
+    }
+
+    #[test]
+    fn trusts_the_name_of_the_keymap_when_it_has_one() {
+        let text = us_keymap("pc+de+inet(evdev)", "");
+        assert_eq!(Keymap::parse(text).layout().as_deref(), Some("de"));
+    }
+
+    #[test]
+    fn knows_no_layout_for_a_keymap_without_letter_keys() {
+        let text = KEYMAP
+            .replace(
+                "xkb_symbols \"pc_us_inet(evdev)\"",
+                "xkb_symbols \"(unnamed)\"",
+            )
+            .replace("key <AD01>", "key <I200>")
+            .replace("key <AB01>", "key <I201>");
+        assert_eq!(Keymap::parse(text).layout(), None);
+    }
+
+    #[test]
+    fn reads_the_keys_and_codes_that_libxkbcommon_pads_with_spaces() {
+        let text = KEYMAP
+            .replace("<AD01> = 24;", "<AD01>               = 24;")
+            .replace(
+                "key <AD01> {\t[ 0x71, 0x51 ] };",
+                "key <AD01>               {\n\t\tsymbols[Group1]= [ q, Q ]\n\t};",
+            )
+            .replace(
+                "key <I128> {\t[ 0x1008ff4a ] };",
+                "key <I128>               {\t[ 0x1008ff4a ] };",
+            );
+        let keymap = Keymap::parse(text);
+        assert!(keymap.has(0x71) && keymap.has(0x51));
+        // <I128> is a key with a single symbol, which a scratch key can take
+        assert_eq!(keymap.capacity(), 1 + 63);
+        let with = keymap.with_scratch(&['日']).unwrap();
+        assert!(with.contains(&format!("{:#x}", scratch_keysym('日'))));
+        assert!(Keymap::parse(with).has(scratch_keysym('日')));
     }
 }

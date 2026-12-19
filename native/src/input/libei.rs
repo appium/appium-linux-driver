@@ -18,7 +18,6 @@ use zbus::blocking::{Connection as Bus, Proxy};
 use zbus::zvariant::{OwnedFd as DbusFd, OwnedObjectPath, Value};
 
 use super::keymap::{keysym_of, scratch_keysym, Keymap};
-use super::keys::layout_of_keymap;
 use super::{ensure_inside, Area, Backend, BackendError, Keysyms, Unicode};
 
 const DESTINATION: &str = "org.gnome.Mutter.RemoteDesktop";
@@ -307,9 +306,9 @@ impl Libei {
     }
 
     fn load_keymap(&mut self) {
-        let keymap = self.read_keymap();
-        self.layout = keymap.as_deref().and_then(layout_of_keymap);
-        self.keymap = keymap.map(Keymap::parse);
+        let keymap = self.read_keymap().map(Keymap::parse);
+        self.layout = keymap.as_ref().and_then(Keymap::layout);
+        self.keymap = keymap;
     }
 
     /// The text of the XKB keymap that the compositor gave to its virtual keyboard
