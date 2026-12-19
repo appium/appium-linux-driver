@@ -12,7 +12,7 @@ interface Sync {
 }
 
 const ROOT = path.join(import.meta.dirname, '..', '..', '..');
-const SCRIPT = path.join(ROOT, 'scripts', 'ci', 'sync-helper-version.mjs');
+const SCRIPT = path.join(ROOT, '.github', 'scripts', 'sync-helper-version.mjs');
 const {setManifestVersion, setLockVersion, syncHelperVersion} = (await import(pathToFileURL(SCRIPT).href)) as Sync;
 
 const TOML = `[package]

@@ -13,7 +13,7 @@ interface Matrix {
   ): Array<Record<string, unknown>>;
 }
 
-const SCRIPT = path.join(import.meta.dirname, '..', '..', '..', 'scripts', 'ci', 'test-matrix.mjs');
+const SCRIPT = path.join(import.meta.dirname, '..', '..', '..', '.github', 'scripts', 'test-matrix.mjs');
 const {parsePolicy, getRelease, pickPreviousTag, buildMatrix} = (await import(pathToFileURL(SCRIPT).href)) as Matrix;
 
 const POLICY = `gnome-shell:

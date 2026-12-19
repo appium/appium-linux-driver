@@ -36,7 +36,7 @@ Functional tests run in a headless GNOME session inside a container, which also 
 
 ```bash
 export DOCKER_HOST=unix://$HOME/.colima/default/docker.sock   # Colima
-docker/run-in-docker.sh 'npm install && dbus-run-session -- scripts/ci/headless-gnome.sh scripts/ci/run-e2e.sh'
+docker/run-in-docker.sh 'npm install && dbus-run-session -- .github/scripts/headless-gnome.sh .github/scripts/run-e2e.sh'
 ```
 
 ## License

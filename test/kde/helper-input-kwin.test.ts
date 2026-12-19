@@ -32,7 +32,7 @@ interface DisplayInfo {
   primary: boolean;
 }
 
-// KCalc in a KWin session (scripts/ci/headless-kwin.sh): the helper reaches the compositor through KWin's fake input
+// KCalc in a KWin session (.github/scripts/headless-kwin.sh): the helper reaches the compositor through KWin's fake input
 describe('native helper - input on KWin', {timeout: 120_000}, () => {
   let helper: HelperClient;
   let session: AtspiSession;

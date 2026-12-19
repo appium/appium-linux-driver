@@ -1,7 +1,7 @@
 #!/bin/bash
 # Starts a headless GNOME Shell on a private virtual monitor, with the window extension of the driver, then runs the
 # given command inside it. Run it under a private session bus:
-#   dbus-run-session -- scripts/ci/headless-gnome.sh <command...>
+#   dbus-run-session -- .github/scripts/headless-gnome.sh <command...>
 # GNOME Shell asks logind on the system bus, which a container lacks: a private bus with a mocked logind stands in.
 set -euo pipefail
 

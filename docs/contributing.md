@@ -20,7 +20,7 @@ npm run build
 - `lib/helper/`: client of the native helper process.
 - `native/`: the Rust helper (input injection through libei and KWin, window geometry through KWin and the GNOME Shell extension in `native/shell-extension`; capture is planned).
 - `prebuilds/`: the helper binaries per `<platform>-<arch>`. Not in git: CI builds them and the release ships them.
-- `docker/`, `scripts/ci/`: headless test environment and the development container.
+- `docker/`, `.github/scripts/`: headless test environment and the development container.
 
 ## Tests
 
@@ -34,7 +34,7 @@ Functional tests need a Linux session with AT-SPI and GNOME Calculator. The easi
 
 ```bash
 export DOCKER_HOST=unix://$HOME/.colima/default/docker.sock   # Colima on macOS
-docker/run-in-docker.sh 'npm install && dbus-run-session -- scripts/ci/headless-gnome.sh scripts/ci/run-e2e.sh'
+docker/run-in-docker.sh 'npm install && dbus-run-session -- .github/scripts/headless-gnome.sh .github/scripts/run-e2e.sh'
 ```
 
 That command builds everything from a clean copy of the sources each time. To work on the driver or the helper, use the
@@ -49,7 +49,7 @@ Calculator, copy the sources over, and run the tests from an SSH shell with the 
 appium driver run linux configure-kde-session   # KDE: once, for the helper you test with
 npm run kde-test                                # KDE
 appium driver run linux configure-gnome-session # GNOME: then log in again
-scripts/ci/run-e2e.sh                           # GNOME
+.github/scripts/run-e2e.sh                           # GNOME
 ```
 
 The tests read the size of the screen from the session, so a VM window of any size works.
@@ -58,7 +58,7 @@ The tests read the size of the screen from the session, so a VM window of any si
 
 GNOME Shell loads the window extension only if `native/shell-extension/metadata.json` lists its major version, and GNOME
 releases one in March and one in September. The images of the functional tests are not written down: the job
-`prepare_matrix` of `functional-test.yml` runs `scripts/ci/test-matrix.mjs`, which reads the versions of GNOME Shell and
+`prepare_matrix` of `functional-test.yml` runs `.github/scripts/test-matrix.mjs`, which reads the versions of GNOME Shell and
 KWin from `ubuntu:devel`, `ubuntu:rolling` and `ubuntu:latest`. GNOME and KDE each run on `ubuntu:devel`, which has the
 newest desktop that Ubuntu packages, without holding a pull request back, and on the newest Ubuntu image whose desktop
 is older than that one, which a pull request needs to pass. GNOME also runs, without holding a pull request back, on
@@ -71,7 +71,7 @@ the version. Try an image locally with `BASE_IMAGE=ubuntu:devel docker/run-in-do
 ## Versions
 
 The helper carries the version of the driver. Never edit `version` in `native/Cargo.toml` or `native/Cargo.lock`:
-the release bumps `package.json`, and its `version` script (`scripts/ci/sync-helper-version.mjs`) copies the number
+the release bumps `package.json`, and its `version` script (`.github/scripts/sync-helper-version.mjs`) copies the number
 to both files, which the release commit includes.
 
 ## Developing on macOS
@@ -100,8 +100,8 @@ docker/dev.sh npm install                     # once, and after a change of the 
 docker/dev.sh bash -c 'npm run build && npm test'
 docker/dev.sh cargo test --manifest-path native/Cargo.toml
 docker/dev.sh cargo clippy --manifest-path native/Cargo.toml --all-targets
-docker/dev.sh scripts/ci/run-e2e.sh           # builds the helper, starts Appium and runs the functional tests
-E2E_TEST_FILES=build/test/functional/helper-input.test.js docker/dev.sh scripts/ci/run-e2e.sh   # only these files
+docker/dev.sh .github/scripts/run-e2e.sh           # builds the helper, starts Appium and runs the functional tests
+E2E_TEST_FILES=build/test/functional/helper-input.test.js docker/dev.sh .github/scripts/run-e2e.sh   # only these files
 ```
 
 The repository is mounted, so edits in your editor on macOS are seen at once. The Linux build output does not mix with
@@ -115,7 +115,7 @@ To work in a KDE session instead (KWin and KCalc are installed), start it with `
 tests that need KWin run with `docker/dev.sh` too, in a KDE session:
 
 ```bash
-DEV_SESSION=kwin docker/dev.sh scripts/ci/run-kde-e2e.sh
+DEV_SESSION=kwin docker/dev.sh .github/scripts/run-kde-e2e.sh
 ```
 
 The images are built on the first run only. After a change of `docker/Dockerfile` or `docker/Dockerfile.dev`, or to get

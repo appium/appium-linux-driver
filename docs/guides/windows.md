@@ -63,7 +63,7 @@ appium driver run linux configure-gnome-session
 
 The script also switches off the hot corners and animations of the session, which a session that nobody sits at needs (see below; `--keep-settings` skips that). It copies the extension to `~/.local/share/gnome-shell/extensions` (or `$XDG_DATA_HOME/gnome-shell/extensions`)
 and adds it to the enabled extensions. **GNOME Shell finds extensions only when it starts**, so log out and in again
-afterwards; in a headless session, install it before the shell starts, as `scripts/ci/headless-gnome.sh` does.
+afterwards; in a headless session, install it before the shell starts, as `.github/scripts/headless-gnome.sh` does.
 
 `appium driver run linux configure-gnome-session -- --restore` removes it again, takes it out of the enabled extensions
 and gives the settings their defaults back. The script takes these options after `--`:

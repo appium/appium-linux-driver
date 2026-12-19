@@ -8,7 +8,7 @@ FROM ${BASE_IMAGE} AS gnome
 ENV APPIUM_LINUX_SKIP_HELPER_BUILD=1
 ARG NODE_VERSION=24.15.0
 
-# python3-dbusmock is not packaged for RHEL; the logind mock of scripts/ci/headless-gnome.sh needs it
+# python3-dbusmock is not packaged for RHEL; the logind mock of .github/scripts/headless-gnome.sh needs it
 RUN dnf -y install --setopt=install_weak_deps=False \
       ca-certificates curl xz tar gzip git rsync gcc gcc-c++ make pkgconf-pkg-config rust cargo \
       gnome-shell gnome-calculator python3 python3-pip python3-gobject gtk4 at-spi2-core dbus-daemon dbus-tools glib2 \

@@ -20,7 +20,7 @@ permissions:
   contents: read
 
 jobs:
-  # The images come from a script, like the Node.js versions of the unit tests: see scripts/ci/test-matrix.mjs
+  # The images come from a script, like the Node.js versions of the unit tests: see .github/scripts/test-matrix.mjs
   prepare:
     name: prepare_matrix
     runs-on: ubuntu-latest
@@ -29,7 +29,7 @@ jobs:
     steps:
     - uses: actions/checkout@v7
     - id: matrix
-      run: node scripts/ci/test-matrix.mjs >> "$GITHUB_OUTPUT"
+      run: node .github/scripts/test-matrix.mjs >> "$GITHUB_OUTPUT"
 
   e2e:
     name: e2e (headless ${{ matrix.label }})
@@ -78,4 +78,4 @@ jobs:
         export NPM_CACHE_DIR="$HOME/.npm-docker"
         export CARGO_CACHE_DIR="$HOME/.cargo-docker"
         mkdir -p "$NPM_CACHE_DIR" "$CARGO_CACHE_DIR" && chmod -R a+rwX "$NPM_CACHE_DIR" "$CARGO_CACHE_DIR"
-        docker/run-in-docker.sh 'npm install --no-package-lock && E2E_TEST_FILES="${{ matrix.files }}" dbus-run-session -- scripts/ci/${{ matrix.session }} scripts/ci/${{ matrix.tests }}'
+        docker/run-in-docker.sh 'npm install --no-package-lock && E2E_TEST_FILES="${{ matrix.files }}" dbus-run-session -- .github/scripts/${{ matrix.session }} .github/scripts/${{ matrix.tests }}'

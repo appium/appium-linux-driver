@@ -1,6 +1,6 @@
 #!/bin/bash
 # Installs the driver into a throwaway APPIUM_HOME, starts an Appium server and runs the functional tests.
-# Needs a display session and the AT-SPI bus: run it through scripts/ci/headless-gnome.sh under dbus-run-session.
+# Needs a display session and the AT-SPI bus: run it through .github/scripts/headless-gnome.sh under dbus-run-session.
 set -euo pipefail
 
 cd "$(dirname "$0")/../.."

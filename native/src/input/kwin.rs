@@ -1,6 +1,6 @@
 //! Input through KWin's `org_kde_kwin_fake_input` Wayland protocol. KWin 6.0 to 6.7 offers the interface only to a
 //! trusted client, so a session that the driver starts itself sets `KWIN_WAYLAND_NO_PERMISSION_CHECKS=1`
-//! (see `scripts/ci/headless-kwin.sh`).
+//! (see `.github/scripts/headless-kwin.sh`).
 
 use std::fs::File;
 use std::os::fd::OwnedFd;

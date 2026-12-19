@@ -1,6 +1,6 @@
 #!/bin/bash
 # Starts a headless KWin on a private virtual monitor, then runs the given command inside it.
-# Run it under a private session bus:   dbus-run-session -- scripts/ci/headless-kwin.sh <command...>
+# Run it under a private session bus:   dbus-run-session -- .github/scripts/headless-kwin.sh <command...>
 # In a container KWin needs the SYS_NICE capability.
 set -euo pipefail
 

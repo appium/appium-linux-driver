@@ -38,7 +38,7 @@ Input goes through the first backend that the session offers:
    (`q`, `exclam`, `Udiaeresis`) and as a number where it has none; both are read.
 2. **KWin's `org_kde_kwin_fake_input`** Wayland protocol, on the display of `WAYLAND_DISPLAY`. KWin 6.0 to 6.7
    offers that interface only to a trusted client, so the bind fails elsewhere; the sessions that the tests start set
-   `KWIN_WAYLAND_NO_PERMISSION_CHECKS=1` (see `scripts/ci/headless-kwin.sh`), and a desktop session needs a desktop file
+   `KWIN_WAYLAND_NO_PERMISSION_CHECKS=1` (see `.github/scripts/headless-kwin.sh`), and a desktop session needs a desktop file
    that lists the interface (`X-KDE-Wayland-Interfaces`; `appium driver run linux configure-kde-session` writes it). Later KWin versions restrict only sandboxed clients. The
    screen area comes from `xdg_output` and the keyboard layout from the keymap that `wl_keyboard` sends. A press waits
    until the pointer has rested for 150 ms, an empirical delay after which Qt clients do not miss it.

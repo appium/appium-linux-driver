@@ -1,11 +1,11 @@
 #!/bin/bash
 # Runs a command, or a shell, in a headless GNOME session in the development container.
-# KWin is installed too: DEV_SESSION=kwin docker/dev.sh starts a KDE session instead (scripts/ci/headless-kwin.sh).
+# KWin is installed too: DEV_SESSION=kwin docker/dev.sh starts a KDE session instead (.github/scripts/headless-kwin.sh).
 # The repository is mounted, so edits on the host are seen at once. The build output of Linux
 # (node_modules, native/target, the cargo cache) lives in Docker volumes and does not mix with macOS.
 #   docker/dev.sh                                          # a shell in the session
 #   docker/dev.sh cargo test --manifest-path native/Cargo.toml
-#   docker/dev.sh scripts/ci/run-e2e.sh                    # after `npm install` in the container
+#   docker/dev.sh .github/scripts/run-e2e.sh                    # after `npm install` in the container
 #   docker/dev.sh --build ...                              # builds the images again, e.g. after a change of a Dockerfile
 # Works with Colima: export DOCKER_HOST=unix://$HOME/.colima/default/docker.sock
 set -euo pipefail
@@ -29,4 +29,4 @@ exec docker run --rm --cap-add=SYS_NICE "${tty[@]}" \
   -v appium-linux-driver-dev-cargo:/cargo \
   -v appium-linux-driver-npm-cache:/home/tester/.npm \
   appium-linux-driver-dev \
-  dbus-run-session -- "scripts/ci/headless-${DEV_SESSION:-gnome}.sh" "$@"
+  dbus-run-session -- ".github/scripts/headless-${DEV_SESSION:-gnome}.sh" "$@"

@@ -1,6 +1,6 @@
 // Prints the matrix of the functional tests for `.github/workflows/functional-test.yml`, the way the Node.js versions
 // of the unit tests come from a job: the Ubuntu images that carry the newest desktops are looked up, not written down.
-//   node scripts/ci/test-matrix.mjs     prints `matrix=<JSON>` for $GITHUB_OUTPUT, and a table for $GITHUB_STEP_SUMMARY
+//   node .github/scripts/test-matrix.mjs     prints `matrix=<JSON>` for $GITHUB_OUTPUT, and a table for $GITHUB_STEP_SUMMARY
 // GNOME and KDE each run on `ubuntu:devel`, which has the newest of them, without holding a pull request back, and on the
 // newest release of Ubuntu whose desktop is older than that one (a pull request needs those to pass). AlmaLinux stands
 // for the RHEL family.

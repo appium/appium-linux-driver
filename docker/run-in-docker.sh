@@ -1,8 +1,8 @@
 #!/bin/bash
 # Runs a command from the repository root inside the test image, on a clean copy of the sources.
 #   docker/run-in-docker.sh 'npm install && npm test'
-#   docker/run-in-docker.sh 'npm install && dbus-run-session -- scripts/ci/headless-gnome.sh scripts/ci/run-e2e.sh'
-#   IMAGE_TARGET=kde docker/run-in-docker.sh 'npm install && dbus-run-session -- scripts/ci/headless-kwin.sh scripts/ci/run-kde-e2e.sh'
+#   docker/run-in-docker.sh 'npm install && dbus-run-session -- .github/scripts/headless-gnome.sh .github/scripts/run-e2e.sh'
+#   IMAGE_TARGET=kde docker/run-in-docker.sh 'npm install && dbus-run-session -- .github/scripts/headless-kwin.sh .github/scripts/run-kde-e2e.sh'
 # Works with Colima: export DOCKER_HOST=unix://$HOME/.colima/default/docker.sock
 # IMAGE_TARGET selects the stage of docker/Dockerfile, `gnome` (default) or `kde`;
 # SKIP_IMAGE_BUILD=1 uses the image that is already loaded (CI builds it with a layer cache);

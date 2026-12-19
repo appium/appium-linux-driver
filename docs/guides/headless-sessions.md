@@ -25,7 +25,7 @@ APPIUM_LINUX_FOCUS_NEW_WINDOWS=1 gnome-shell --headless --wayland --no-x11 \
   --virtual-monitor 1280x800 --wayland-display wayland-0 &
 ```
 
-`scripts/ci/headless-gnome.sh` in the repository does this and waits for the extension. GNOME Shell needs a few
+`.github/scripts/headless-gnome.sh` in the repository does this and waits for the extension. GNOME Shell needs a few
 things in a session that nobody sits at:
 
 - A system bus with `org.freedesktop.login1`, which a container lacks: a private bus and the `logind` template of
@@ -48,7 +48,7 @@ These distributions run SELinux in enforcing mode, and two things differ from Ub
   affected, since its bus is the one of the user's systemd. For a headless run on a machine that is only for tests,
   switch SELinux to permissive mode for the time of the run (`sudo setenforce 0`, and `sudo setenforce 1` afterwards), or
   run Appium inside the desktop session.
-- **`python3-dbusmock` is not packaged.** `scripts/ci/headless-gnome.sh` needs it for the logind mock: install it with
+- **`python3-dbusmock` is not packaged.** `.github/scripts/headless-gnome.sh` needs it for the logind mock: install it with
   `pip install --user python-dbusmock`.
 
 The distro's Rust (`dnf install rust cargo`) builds the helper, and GNOME Shell 49 of RHEL 10.3 loads the
@@ -61,18 +61,18 @@ The distro's Rust (`dnf install rust cargo`) builds the helper, and GNOME Shell 
 ```bash
 export DOCKER_HOST=unix://$HOME/.colima/default/docker.sock   # when using Colima on macOS
 docker/run-in-docker.sh 'npm install && npm test'
-docker/run-in-docker.sh 'npm install && dbus-run-session -- scripts/ci/headless-gnome.sh scripts/ci/run-e2e.sh'
+docker/run-in-docker.sh 'npm install && dbus-run-session -- .github/scripts/headless-gnome.sh .github/scripts/run-e2e.sh'
 ```
 
 The image runs natively on Apple Silicon.
 
 ## KDE (KWin)
 
-`kwin_wayland --virtual` works for the accessibility tree and for input. `scripts/ci/headless-kwin.sh` starts it on a
+`kwin_wayland --virtual` works for the accessibility tree and for input. `.github/scripts/headless-kwin.sh` starts it on a
 private virtual monitor, like `headless-gnome.sh` does for Mutter:
 
 ```bash
-dbus-run-session -- scripts/ci/headless-kwin.sh <command...>
+dbus-run-session -- .github/scripts/headless-kwin.sh <command...>
 ```
 
 Install `kwin-common` as well, which holds KWin's plugins. KWin needs the `SYS_NICE` capability in a container
