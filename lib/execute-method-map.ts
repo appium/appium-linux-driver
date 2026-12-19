@@ -26,6 +26,22 @@ export const executeMethodMap = {
     command: 'linuxListDisplays',
     params: {},
   },
+  'linux: launchApp': {
+    command: 'linuxLaunchApp',
+    params: {optional: ['appPath', 'processId', 'arguments', 'environment']},
+  },
+  'linux: activateApp': {
+    command: 'linuxActivateApp',
+    params: {optional: ['appPath', 'processId']},
+  },
+  'linux: terminateApp': {
+    command: 'linuxTerminateApp',
+    params: {optional: ['appPath', 'processId']},
+  },
+  'linux: queryAppState': {
+    command: 'linuxQueryAppState',
+    params: {optional: ['appPath', 'processId']},
+  },
   'linux: listApplications': {
     command: 'linuxListApplications',
     params: {},

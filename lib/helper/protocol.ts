@@ -3,7 +3,7 @@
  * One request or response per line on stdin/stdout; stderr carries the helper's logs. A request starts with its
  * `id` (`{"id":1,...`): the helper answers a line that is too long to parse with that id, so that it fails at once.
  */
-export const PROTOCOL_VERSION = 8;
+export const PROTOCOL_VERSION = 9;
 /** The first protocol with the `input.*` methods that the driver uses; an older helper does not type or press */
 export const INPUT_PROTOCOL = 2;
 /** The first protocol with the `window.*` methods */
@@ -18,6 +18,8 @@ export const CAPTURE_PROTOCOL = 6;
 export const CLIPBOARD_PROTOCOL = 7;
 /** The first protocol with `display.list` */
 export const DISPLAY_PROTOCOL = 8;
+/** The first protocol whose windows report `active` and whose `window.update` takes `activate` */
+export const ACTIVATE_PROTOCOL = 9;
 
 /** A request from the driver to the helper */
 export interface HelperRequest {

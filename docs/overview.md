@@ -32,6 +32,7 @@ and are planned for Mutter (GNOME) first and KWin (KDE) second.
 | Capability | State |
 |--|--|
 | Session start: launch or attach, wait for the app | :white_check_mark: |
+| [Application under test](guides/app-under-test.md): `linux: launchApp`, `activateApp`, `terminateApp`, `queryAppState`, a session without an app, `noReset` | :white_check_mark: `activateApp` needs the window channel (KDE, GNOME with the extension) and the native helper |
 | Element lookup (`xpath`, `id`, `accessibility id`, `name`, `class name`, `-linux predicate string`, `-linux class chain`), page source | :white_check_mark: |
 | Element text, attributes, state, window-relative rect, the focused element (`getActiveElement`) | :white_check_mark: |
 | Click through AT-SPI actions | :white_check_mark: |
@@ -55,5 +56,5 @@ and are planned for Mutter (GNOME) first and KWin (KDE) second.
   does so through the [extension](guides/windows.md#gnome-shell-extension) of the driver, which you install once. On
   GNOME without it `getWindowRect` has the right size, the position reads `0, 0`, and `setWindowRect`,
   `maximizeWindow`, `minimizeWindow` and `fullscreenWindow` fail with `unsupported operation`.
-- **One application per session.** Pass `appium:appPath` to launch it, or `appium:processId` to attach.
+- **One application under test at a time.** Pass `appium:appPath` to launch it, or `appium:processId` to attach; see [Application under test](guides/app-under-test.md) to change it during the session.
 - **Applications must expose accessibility.** An element that has no accessible object cannot be found.

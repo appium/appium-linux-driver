@@ -70,6 +70,12 @@ export class FakeHelper {
           window[key] = params[key];
         }
       }
+      if (params.activate === true) {
+        for (const other of this.windows) {
+          other.active = other === window;
+        }
+        window.minimized = false;
+      }
       return {window} as T;
     }
     if (method === 'input.button') {

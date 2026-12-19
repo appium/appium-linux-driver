@@ -71,7 +71,7 @@ impl Backend for Mutter {
 /// geometry is two steps, because the frame that the geometry builds on is the one that the state leaves, which the
 /// client reaches later than the state flag. Only maximized and full screen change the frame. A minimize comes last,
 /// like in the extension and the KWin script, so that the move does not meet a minimized window. A change that the
-/// window already shows takes no step.
+/// window already shows takes no step. An activation goes with the geometry, after the states.
 fn plan(change: &Change, before: &Window) -> Vec<(Change, bool)> {
     if is_applied(change, before) {
         return Vec::new();
@@ -100,6 +100,7 @@ fn plan(change: &Change, before: &Window) -> Vec<(Change, bool)> {
         width: change.width,
         height: change.height,
         minimized: change.minimized.filter(|minimized| *minimized),
+        activate: change.activate,
         ..Change::default()
     };
     let mut steps = Vec::new();
@@ -215,7 +216,7 @@ mod tests {
     const LISTED: &str = r#"[{"id":"1703485190","pid":3036,"title":"Calculator","resourceClass":"org.gnome.Calculator",
         "desktopFile":"org.gnome.Calculator.desktop","frame":{"x":460,"y":108,"width":360,"height":616},
         "client":{"x":460,"y":108,"width":360,"height":616},"popup":false,"minimized":false,"fullscreen":false,
-        "maximized":false}]"#;
+        "maximized":false,"active":true}]"#;
 
     #[test]
     fn reads_the_windows_that_the_extension_lists() {
@@ -224,6 +225,7 @@ mod tests {
         assert_eq!(windows[0].pid, 3036);
         assert_eq!(windows[0].frame.x, 460);
         assert!(!windows[0].popup);
+        assert!(windows[0].active);
     }
 
     #[test]
@@ -321,5 +323,29 @@ mod tests {
         assert_eq!(steps.len(), 2);
         assert_eq!((steps[0].0.minimized, steps[0].1), (Some(false), false));
         assert_eq!(steps[1].0.x, Some(5));
+    }
+
+    #[test]
+    fn activates_after_the_state_and_the_move() {
+        let mut minimized = build_window(true);
+        minimized.active = false;
+        let all = build_change(|c| {
+            c.maximized = Some(false);
+            c.x = Some(5);
+            c.activate = Some(true);
+        });
+        let steps = plan(&all, &minimized);
+        assert_eq!(steps.len(), 2);
+        assert_eq!(steps[0].0.activate, None);
+        assert_eq!(steps[1].0.activate, Some(true));
+    }
+
+    #[test]
+    fn takes_one_step_to_activate_and_none_for_the_active_window() {
+        let activate = build_change(|c| c.activate = Some(true));
+        let mut inactive = build_window(false);
+        inactive.active = false;
+        assert_eq!(plan(&activate, &inactive), vec![(activate.clone(), false)]);
+        assert!(plan(&activate, &build_window(false)).is_empty());
     }
 }

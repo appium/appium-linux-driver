@@ -2,7 +2,7 @@ import type {Constraints} from '@appium/types';
 
 /** Capabilities of the driver (without the `appium:` prefix) */
 export const LINUX_CONSTRAINTS = {
-  /** Executable of the app to launch, an absolute path or a name resolved through PATH */
+  /** Executable of the application under test, an absolute path or a name resolved through PATH; without it and `processId` the session starts without an application */
   appPath: {
     isString: true,
   },
@@ -13,6 +13,10 @@ export const LINUX_CONSTRAINTS = {
   /** Extra environment variables of the launched app */
   environment: {
     isObject: true,
+  },
+  /** Use a running instance of `appPath` instead of launching another one */
+  noReset: {
+    isBoolean: true,
   },
   /** Attach to an already running process instead of launching one */
   processId: {

@@ -23,6 +23,7 @@ export const WINDOW: CompositorWindow = {
   minimized: false,
   fullscreen: false,
   maximized: false,
+  active: false,
 };
 
 export function createDriver(helper: FakeHelper): LinuxDriver {
@@ -41,6 +42,7 @@ export function createDriver(helper: FakeHelper): LinuxDriver {
   driver.appRef = createRef('/root');
   driver.opts = {} as any;
   (driver as any).appInfo = {ref: createRef('/root'), name: 'app', pid: PID};
+  driver.isAppRunning = () => true;
   driver.helper = createHelperManager(helper);
   // The button is 40x20 at (10, 20) of its window
   driver.atspi.getExtents = async () => ({x: 10, y: 20, width: 40, height: 20});

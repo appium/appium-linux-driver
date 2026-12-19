@@ -38,7 +38,7 @@ const snapshot = (w) => ({
   id: String(w.internalId), pid: w.pid, title: String(w.caption), resourceClass: String(w.resourceClass),
   desktopFile: String(w.desktopFileName), frame: round(w.frameGeometry), client: round(w.clientGeometry),
   popup: !!w.popupWindow, minimized: !!w.minimized, fullscreen: !!w.fullScreen,
-  maximized: w.maximizeMode === 3,
+  maximized: w.maximizeMode === 3, active: w === workspace.activeWindow,
 });
 const answer = (body) =>
   callDBus(request.service, "/", request.interface, "Push", request.token, JSON.stringify(body));
@@ -54,10 +54,10 @@ const run = () => {
     return;
   }
   // The client follows the compositor some time later: every change that it makes is answered, until the script ends
-  for (const name of ["frameGeometryChanged", "maximizedChanged", "fullScreenChanged", "minimizedChanged"]) {
+  for (const name of ["frameGeometryChanged", "maximizedChanged", "fullScreenChanged", "minimizedChanged", "activeChanged"]) {
     w[name].connect(() => answer({window: snapshot(w)}));
   }
-  if (c.minimized === false) w.minimized = false;
+  if (c.minimized === false || c.activate === true) w.minimized = false;
   if (c.fullscreen === false) w.fullScreen = false;
   if (c.maximized != null) w.setMaximize(c.maximized, c.maximized);
   if (c.fullscreen === true) w.fullScreen = true;
@@ -65,6 +65,7 @@ const run = () => {
     const g = w.frameGeometry;
     w.frameGeometry = {x: pick(c.x, g.x), y: pick(c.y, g.y), width: pick(c.width, g.width), height: pick(c.height, g.height)};
   }
+  if (c.activate === true) workspace.activeWindow = w;
   if (c.minimized === true) w.minimized = true;
   answer({window: snapshot(w)});
 };

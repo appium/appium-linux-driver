@@ -40,6 +40,7 @@ nav:
           - reference/element-attributes.md
   - Guides:
       - guides/accessibility-setup.md
+      - guides/app-under-test.md
       - guides/clipboard.md
       - guides/headless-sessions.md
       - guides/keyboard-input.md

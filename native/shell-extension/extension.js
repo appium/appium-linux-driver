@@ -73,7 +73,7 @@ export default class WindowsExtension extends Extension {
       normalFrames.set(window, toRect(window.get_frame_rect()));
     }
     // Leave the states that the change drops first, then take the ones it asks for; the same order as the KWin script
-    if (change.minimized === false) window.unminimize();
+    if (change.minimized === false || change.activate === true) window.unminimize();
     // GNOME Shell 51 leaves a window that is not maximized at the maximized rect if it is unmaximized right after the full screen
     if (change.fullscreen === false && window.is_fullscreen()) window.unmake_fullscreen();
     if (change.maximized === false && window.is_maximized()) window.unmaximize();
@@ -89,6 +89,7 @@ export default class WindowsExtension extends Extension {
       const frame = normalFrames.get(window);
       window.move_resize_frame(false, frame.x, frame.y, frame.width, frame.height);
     }
+    if (change.activate === true) window.activate(global.get_current_time());
     if (change.minimized === true) window.minimize();
     return JSON.stringify({window: describe(window)});
   }
@@ -253,6 +254,7 @@ function describe(w) {
     minimized: w.minimized,
     fullscreen: w.is_fullscreen(),
     maximized: w.is_maximized(),
+    active: global.display.focus_window === w,
   };
 }
 

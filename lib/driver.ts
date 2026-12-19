@@ -1,5 +1,3 @@
-import type {ChildProcess} from 'node:child_process';
-
 import type {
   DefaultCreateSessionResult,
   DriverCaps,
@@ -11,10 +9,24 @@ import type {
 } from '@appium/types';
 import {BaseDriver, errors} from 'appium/driver.js';
 
-import {AtspiSession, SUPPORTED_STRATEGIES, WindowGoneError, launchApp, terminateApp} from './atspi/index.js';
-import type {AppInfo, ObjectRef} from './atspi/index.js';
+import {
+  AppManager,
+  AtspiSession,
+  SUPPORTED_STRATEGIES,
+  WindowGoneError,
+  isApplicationRunning,
+  readAppTarget,
+  readLaunchOptions,
+} from './atspi/index.js';
+import type {AppInfo, ObjectRef, OpenRequest, OpenedApp} from './atspi/index.js';
 import {linuxScroll, performActions, releaseActions} from './commands/actions.js';
-import {linuxListApplications} from './commands/applications.js';
+import {
+  linuxActivateApp,
+  linuxLaunchApp,
+  linuxListApplications,
+  linuxQueryAppState,
+  linuxTerminateApp,
+} from './commands/applications.js';
 import {linuxGetClipboard, linuxSetClipboard} from './commands/clipboard.js';
 import {linuxListDisplays} from './commands/display.js';
 import {
@@ -40,6 +52,7 @@ import {
 } from './commands/screenshot.js';
 import {getPageSource} from './commands/source.js';
 import {
+  activateCurrentWindow,
   fullScreenWindow,
   getElementCenterInWindow,
   getElementWindowOrigin,
@@ -73,19 +86,22 @@ export class LinuxDriver
 
   /** @internal Connection to the AT-SPI bus; set while a session is active */
   atspi: AtspiSession | null = null;
-  /** @internal Root accessible of the automated application */
+  /** @internal Root accessible of the application under test; null while there is none */
   appRef: ObjectRef | null = null;
+  /** @internal Starts, finds and terminates applications; set while a session is active */
+  apps: AppManager | null = null;
   /** @internal Window selected with `setWindow`; null until then, which means all windows */
   currentWindowRef: ObjectRef | null = null;
   /** @internal Where actions left the pointer on the screen; null until one moves it */
   pointerAt: {x: number; y: number} | null = null;
   /** @internal */
   elements = new ElementRegistry();
+  /** @internal Tells whether the application under test still runs; unit tests replace it */
+  isAppRunning: (app: AppInfo) => boolean = isApplicationRunning;
   /** @internal The native helper, started by the first command that needs it; tests may set a stand-in */
   helper = new HelperManager(createHelperLauncher(() => this.log));
 
   private appInfo: AppInfo | null = null;
-  private launched: ChildProcess | null = null;
 
   /** @param opts - Initial driver options, as passed by the Appium server */
   constructor(opts: InitialOpts = {} as InitialOpts) {
@@ -121,16 +137,9 @@ export class LinuxDriver
     return [sessionId, caps];
   }
 
-  /** Terminates the launched app (unless `skipAppKill` is set), closes the AT-SPI connection and clears the state */
+  /** Terminates the apps that the driver launched (unless `skipAppKill` is set), closes the AT-SPI connection and clears the state */
   override async deleteSession(): Promise<void> {
-    const proc = this.launched;
-    if (proc && !this.opts?.skipAppKill) {
-      try {
-        await terminateApp(proc);
-      } catch (e) {
-        this.log.warn(`Cannot terminate the application: ${(e as Error).message}`);
-      }
-    }
+    await this.apps?.shutdown(!this.opts?.skipAppKill);
     await this.helper.stop();
     this.atspi?.close();
     this.resetState();
@@ -138,16 +147,74 @@ export class LinuxDriver
   }
 
   /**
-   * Narrows the nullable session state for the commands.
+   * Narrows the nullable session state for the commands that need the application under test.
    *
    * @returns The AT-SPI connection, the root accessible of the app and the process that owns it (null if unknown)
    * @throws {errors.NoSuchDriverError} If there is no active session
+   * @throws {errors.UnknownError} If there is no application under test, or it has exited
    */
   requireApp(): {atspi: AtspiSession; appRef: ObjectRef; appPid: number | null} {
-    if (!this.atspi || !this.appRef) {
+    const atspi = this.requireSession();
+    if (!this.appRef) {
+      throw new errors.UnknownError(
+        `There is no application under test. Start one with 'linux: launchApp', or give 'appium:appPath' or 'appium:processId' to the session`,
+      );
+    }
+    const appPid = this.appInfo?.pid ?? null;
+    if (this.appInfo && !this.isAppRunning(this.appInfo)) {
+      throw new errors.UnknownError(
+        `The application under test (process ${appPid}) has exited, so it probably crashed. Start it again with 'linux: launchApp'`,
+      );
+    }
+    return {atspi, appRef: this.appRef, appPid};
+  }
+
+  /**
+   * @returns The AT-SPI connection, with or without an application under test
+   * @throws {errors.NoSuchDriverError} If there is no active session
+   */
+  requireSession(): AtspiSession {
+    if (!this.atspi) {
       throw new errors.NoSuchDriverError('There is no active session');
     }
-    return {atspi: this.atspi, appRef: this.appRef, appPid: this.appInfo?.pid ?? null};
+    return this.atspi;
+  }
+
+  /**
+   * @returns The manager of the applications of the session
+   * @throws {errors.NoSuchDriverError} If there is no active session
+   */
+  requireApps(): AppManager {
+    if (!this.apps) {
+      throw new errors.NoSuchDriverError('There is no active session');
+    }
+    return this.apps;
+  }
+
+  /**
+   * Makes the app the application under test: starts it, or finds it if it runs and `reuseRunning` is set.
+   * Elements and the selected window of the previous one are forgotten; the previous one is left running.
+   *
+   * @throws {errors.InvalidArgumentError} If the target is missing or invalid
+   */
+  async openApplication(request: Omit<OpenRequest, 'timeoutMs'>): Promise<OpenedApp> {
+    const timeoutMs = (this.opts.launchTimeout as number | undefined) ?? DEFAULT_LAUNCH_TIMEOUT_MS;
+    const opened = await this.requireApps().open({...request, timeoutMs});
+    this.setApplication(opened.info);
+    return opened;
+  }
+
+  /** @returns The application under test, even if it has exited; null if there is none */
+  getApplication(): AppInfo | null {
+    return this.appInfo;
+  }
+
+  /** Makes the app the application under test, or none with null; forgets its elements and the selected window */
+  setApplication(info: AppInfo | null): void {
+    this.appInfo = info;
+    this.appRef = info?.ref ?? null;
+    this.currentWindowRef = null;
+    this.elements.clear();
   }
 
   /**
@@ -169,59 +236,25 @@ export class LinuxDriver
 
   /** @returns Applications that are registered with the AT-SPI registry */
   async listApplications(): Promise<AppInfo[]> {
-    return await this.requireApp().atspi.listApplications();
+    return await this.requireSession().listApplications();
   }
 
   private async startSession(): Promise<void> {
-    const {appPath, processId} = this.opts as LinuxDriverOpts;
-    if (!appPath && !processId) {
-      throw new errors.InvalidArgumentError(`Either 'appium:appPath' or 'appium:processId' must be provided`);
-    }
-    if (appPath && processId) {
-      throw new errors.InvalidArgumentError(`'appium:appPath' and 'appium:processId' are mutually exclusive`);
-    }
-    const args = this.opts.arguments as unknown[] | undefined;
-    if (args?.some((a) => typeof a !== 'string')) {
-      throw new errors.InvalidArgumentError(`'appium:arguments' must be an array of strings`);
-    }
-    const env = this.opts.environment as Record<string, unknown> | undefined;
-    if (env && Object.values(env).some((v) => typeof v !== 'string')) {
-      throw new errors.InvalidArgumentError(`'appium:environment' must map names to string values`);
-    }
-    const timeoutMs = (this.opts.launchTimeout as number | undefined) ?? DEFAULT_LAUNCH_TIMEOUT_MS;
-
+    const target = readAppTarget(this.opts as LinuxDriverOpts);
+    const launchOptions = readLaunchOptions(this.opts as LinuxDriverOpts);
     try {
       this.atspi = await AtspiSession.connect();
     } catch (e) {
       throw new errors.SessionNotCreatedError((e as Error).message);
     }
+    this.apps = new AppManager(this.atspi, this.log);
     // Toolkits that check the flag at startup (Qt, Chromium) must see it before the app starts
     await this.atspi.enableAccessibility();
-
-    let pid = processId as number | undefined;
-    if (appPath) {
-      this.log.info(`Launching '${appPath}'`);
-      this.launched = launchApp({
-        command: appPath,
-        args: (this.opts.arguments as string[] | undefined) ?? [],
-        env: (this.opts.environment as Record<string, string> | undefined) ?? {},
-      });
-      await new Promise<void>((resolve, reject) => {
-        this.launched?.once('spawn', resolve);
-        this.launched?.once('error', (e) =>
-          reject(new errors.SessionNotCreatedError(`Cannot start '${appPath}': ${e.message}`)),
-        );
-      });
-      pid = this.launched.pid;
+    if (!target) {
+      this.log.info(`No application under test; start one with 'linux: launchApp'`);
+      return;
     }
-    try {
-      this.appInfo = await this.atspi.waitForApplication(pid as number, timeoutMs);
-    } catch (e) {
-      throw new errors.SessionNotCreatedError((e as Error).message);
-    }
-    this.appRef = this.appInfo.ref;
-    const nodeCount = await this.atspi.waitForStableTree(this.appRef, timeoutMs);
-    this.log.info(`Attached to '${this.appInfo.name}' (pid ${pid}); its accessibility tree has ${nodeCount} nodes`);
+    await this.openApplication({...target, ...launchOptions, reuseRunning: Boolean(this.opts.noReset)});
   }
 
   private resetState(): void {
@@ -230,7 +263,7 @@ export class LinuxDriver
     this.appInfo = null;
     this.currentWindowRef = null;
     this.pointerAt = null;
-    this.launched = null;
+    this.apps = null;
     this.elements.clear();
   }
 }
@@ -241,7 +274,11 @@ Object.assign(LinuxDriver.prototype, {
   releaseActions,
   linuxScroll,
   // applications
+  linuxActivateApp,
+  linuxLaunchApp,
   linuxListApplications,
+  linuxQueryAppState,
+  linuxTerminateApp,
   // element
   active,
   click,
@@ -271,6 +308,7 @@ Object.assign(LinuxDriver.prototype, {
   // source
   getPageSource,
   // window
+  activateCurrentWindow,
   getWindowHandle,
   getWindowHandles,
   getWindowRect,

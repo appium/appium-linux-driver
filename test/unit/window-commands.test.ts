@@ -7,7 +7,13 @@ import {AtspiSession} from '../../lib/atspi/session.js';
 import {matchWindow} from '../../lib/commands/window-match.js';
 import {LinuxDriver} from '../../lib/driver.js';
 import {HelperRequestError} from '../../lib/helper/client.js';
-import {ERROR_INTERNAL, ERROR_INVALID_PARAMS, ERROR_UNAVAILABLE} from '../../lib/helper/protocol.js';
+import {
+  ACTIVATE_PROTOCOL,
+  ERROR_INTERNAL,
+  ERROR_INVALID_PARAMS,
+  ERROR_UNAVAILABLE,
+  WINDOW_PROTOCOL,
+} from '../../lib/helper/protocol.js';
 import {HelperWindows} from '../../lib/helper/windows.js';
 import type {CompositorWindow} from '../../lib/helper/windows.js';
 import {FakeHelper, createHelperManager, createIdleHelperManager} from '../helpers/fake-helper.js';
@@ -28,6 +34,7 @@ function buildWindow(id: string, title: string, overrides: Partial<CompositorWin
     minimized: false,
     fullscreen: false,
     maximized: false,
+    active: false,
     ...overrides,
   };
 }
@@ -44,6 +51,7 @@ function createDriver(helper: FakeHelper, names = ['Main']): LinuxDriver {
   driver.opts = {} as any;
   // The process of the application, which the compositor's windows are matched by
   (driver as any).appInfo = {ref: createRef('/root'), name: 'app', pid: PID};
+  driver.isAppRunning = () => true;
   driver.helper = createHelperManager(helper);
   // The test transport has no extents, so every window reports the same
   driver.atspi.getExtents = async () => ({x: 0, y: 0, width: 400, height: 300});
@@ -114,6 +122,31 @@ describe('window geometry', () => {
     assert.deepEqual(helper.requests, ['window.list 4242', 'window.update {1} false false false 20 640']);
     assert.equal(helper.windows[0].maximized, false);
     assert.equal(helper.windows[0].minimized, false);
+  });
+
+  it('activates a window, un-minimizes it and takes the focus from the others', async () => {
+    const helper = new FakeHelper();
+    helper.windows = [
+      buildWindow('{1}', 'Main', {active: true}),
+      buildWindow('{2}', 'Other', {minimized: true, pid: PID + 1}),
+    ];
+    const manager = createHelperManager(helper);
+    const window = await manager.updateWindow('{2}', {activate: true});
+    assert.deepEqual([window.active, window.minimized], [true, false]);
+    assert.equal(helper.windows[0].active, false);
+  });
+
+  it('needs the activate protocol only for an activation', async () => {
+    const helper = new FakeHelper();
+    helper.protocol = WINDOW_PROTOCOL;
+    helper.windows = [buildWindow('{1}', 'Main')];
+    const manager = createHelperManager(helper);
+    await manager.updateWindow('{1}', {maximized: true});
+    await assert.rejects(
+      async () => await manager.updateWindow('{1}', {activate: true}),
+      new RegExp(`protocol ${WINDOW_PROTOCOL}.*needs ${ACTIVATE_PROTOCOL}`),
+    );
+    assert.deepEqual(helper.requests, ['window.update {1} true']);
   });
 
   it('maximizes, minimizes and fills the screen', async () => {

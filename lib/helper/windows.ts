@@ -26,6 +26,8 @@ export interface CompositorWindow {
   minimized: boolean;
   fullscreen: boolean;
   maximized: boolean;
+  /** The window that has the keyboard focus in the compositor; needs protocol 9 */
+  active: boolean;
 }
 
 /** What to change of a window; a field that is left out stays as it is */
@@ -33,6 +35,8 @@ export type WindowChange = Partial<CompositorRect> & {
   maximized?: boolean;
   minimized?: boolean;
   fullscreen?: boolean;
+  /** Bring the window back from minimized and give it the keyboard focus; needs protocol 9 */
+  activate?: true;
 };
 
 /** Window geometry through the native helper. The helper's errors are reported as W3C driver errors */

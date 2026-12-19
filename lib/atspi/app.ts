@@ -3,7 +3,7 @@ import type {ChildProcess} from 'node:child_process';
 
 import {waitForCondition} from 'asyncbox';
 
-import {isSameOrDescendant} from '../utils/index.js';
+import {isProcessAlive, isSameOrDescendant} from '../utils/index.js';
 import {
   ATSPI,
   REGISTRY_ROOT,
@@ -113,19 +113,35 @@ export async function listApplications(a11y: AtspiTransport): Promise<AppInfo[]>
   return apps.filter((a): a is AppInfo => a !== null);
 }
 
+/** Whether the process of the application still exists; true if the process is not known */
+export function isApplicationRunning(app: AppInfo): boolean {
+  return app.pid === null || isProcessAlive(app.pid);
+}
+
+/** @returns The first registered application that `matches`, or null */
+export async function findApplication(
+  a11y: AtspiTransport,
+  matches: (app: AppInfo) => Promise<boolean>,
+): Promise<AppInfo | null> {
+  for (const app of await listApplications(a11y)) {
+    if (await matches(app)) {
+      return app;
+    }
+  }
+  return null;
+}
+
 /** Waits until an application owned by `pid` (or one of its child processes) shows up on the AT-SPI bus */
 export async function waitForApplication(a11y: AtspiTransport, pid: number, timeoutMs: number): Promise<AppInfo> {
-  let found: AppInfo | undefined;
+  let found = null as AppInfo | null;
   try {
     await waitForCondition(
       async () => {
-        for (const app of await listApplications(a11y)) {
-          if (app.pid !== null && (await isSameOrDescendant(app.pid, pid))) {
-            found = app;
-            return true;
-          }
-        }
-        return false;
+        found = await findApplication(
+          a11y,
+          async (app) => app.pid !== null && (await isSameOrDescendant(app.pid, pid)),
+        );
+        return found !== null;
       },
       {waitMs: timeoutMs, intervalMs: 300},
     );

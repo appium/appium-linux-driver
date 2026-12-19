@@ -18,6 +18,8 @@ declare module '../driver.js' {
     minimizeWindow(): Promise<W3CRect>;
     fullScreenWindow(): Promise<W3CRect>;
     /** @internal */
+    activateCurrentWindow(): Promise<void>;
+    /** @internal */
     getCompositorWindow(): Promise<CompositorWindow>;
     /** @internal */
     getWindowOrigin(): Promise<{x: number; y: number}>;
@@ -207,6 +209,18 @@ export async function getElementCenterInWindow(this: LinuxDriver, elementId: str
     const rect = await atspi.getExtents(ref, CoordType.Window);
     return {x: rect.x + rect.width / 2, y: rect.y + rect.height / 2};
   });
+}
+
+/**
+ * Brings the current window to the front and gives it the keyboard focus, restoring it if it is minimized.
+ *
+ * @throws {errors.UnsupportedOperationError} If the session cannot activate windows: no compositor channel, a helper
+ *   without it, or a window that cannot be told from the others of the application
+ * @throws {errors.NoSuchWindowError} If the application has no window
+ */
+export async function activateCurrentWindow(this: LinuxDriver): Promise<void> {
+  const located = await locateWindow(this, await resolveCurrentWindow(this));
+  await this.helper.updateWindow(located.id, {activate: true});
 }
 
 async function readElement<T>(

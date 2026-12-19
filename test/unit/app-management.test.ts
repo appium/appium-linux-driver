@@ -1,0 +1,356 @@
+import assert from 'node:assert/strict';
+import {describe, it} from 'node:test';
+
+import {errors} from 'appium/driver.js';
+
+import {AppManager, readAppTarget, readLaunchOptions} from '../../lib/atspi/index.js';
+import type {AppInfo} from '../../lib/atspi/index.js';
+import {AtspiSession} from '../../lib/atspi/session.js';
+import {LinuxDriver} from '../../lib/driver.js';
+import {FakeHelper, createHelperManager} from '../helpers/fake-helper.js';
+import {FakeTransport, ROLE, createRef} from '../helpers/fake-transport.js';
+
+const PID = 4242;
+const LINUX = process.platform === 'linux';
+
+interface Setup {
+  driver: LinuxDriver;
+  helper: FakeHelper;
+  /** What the AT-SPI registry lists: the apps that `findApplication` matches */
+  registered: AppInfo[];
+  launches: number[];
+}
+
+/** A session with no application under test, whose AT-SPI bus lists `registered` and starts apps as `sleep` does */
+function createSession(): Setup {
+  const fake = new FakeTransport([{path: '/root', role: ROLE.application}]);
+  const driver = new LinuxDriver({} as any);
+  const atspi = new AtspiSession(fake, fake);
+  const registered: AppInfo[] = [];
+  const launches: number[] = [];
+  atspi.findApplication = async (matches) => {
+    for (const app of registered) {
+      if (await matches(app)) {
+        return app;
+      }
+    }
+    return null;
+  };
+  atspi.waitForApplication = async (pid) => {
+    launches.push(pid);
+    const info = {ref: createRef(`/app${pid}`), name: `app ${pid}`, pid};
+    registered.push(info);
+    return info;
+  };
+  atspi.waitForStableTree = async () => 1;
+  driver.atspi = atspi;
+  driver.apps = new AppManager(atspi, driver.log);
+  driver.opts = {} as any;
+  driver.isAppRunning = () => true;
+  const helper = new FakeHelper();
+  driver.helper = createHelperManager(helper);
+  return {driver, helper, registered, launches};
+}
+
+function register(setup: Setup, pid = PID): AppInfo {
+  const info = {ref: createRef('/root'), name: 'app', pid};
+  setup.registered.push(info);
+  return info;
+}
+
+describe('app target', () => {
+  it('reads either an executable or a process', () => {
+    assert.deepEqual(readAppTarget({appPath: 'gedit'}), {appPath: 'gedit'});
+    assert.deepEqual(readAppTarget({processId: 12}), {processId: 12});
+    assert.equal(readAppTarget({}), null);
+  });
+
+  it('refuses both, and values of the wrong type', () => {
+    for (const source of [
+      {appPath: 'a', processId: 1},
+      {appPath: ''},
+      {appPath: 3},
+      {processId: '1'},
+      {processId: 0},
+      {processId: 1.5},
+    ]) {
+      assert.throws(() => readAppTarget(source), errors.InvalidArgumentError, JSON.stringify(source));
+    }
+  });
+
+  it('reads the launch options', () => {
+    assert.deepEqual(readLaunchOptions({arguments: ['-x'], environment: {A: 'b'}}), {
+      arguments: ['-x'],
+      environment: {A: 'b'},
+    });
+    assert.deepEqual(readLaunchOptions({}), {arguments: undefined, environment: undefined});
+    assert.throws(() => readLaunchOptions({arguments: ['a', 1]}), /array of strings/);
+    assert.throws(() => readLaunchOptions({arguments: 'a'}), /array of strings/);
+    assert.throws(() => readLaunchOptions({environment: {A: 1}}), /string values/);
+  });
+});
+
+describe('application under test', () => {
+  it('fails the commands that need the app when the session has none', async () => {
+    const {driver} = createSession();
+    assert.throws(() => driver.requireApp(), /no application under test.*linux: launchApp/);
+    assert.ok(driver.requireSession());
+    await assert.rejects(async () => await driver.getPageSource(), errors.UnknownError);
+    driver.atspi!.listApplications = async () => [];
+    assert.deepEqual(await driver.linuxListApplications(), []);
+  });
+
+  it('says that the app has exited, instead of failing in D-Bus', () => {
+    const {driver} = createSession();
+    driver.setApplication({ref: createRef('/root'), name: 'app', pid: PID});
+    assert.equal(driver.requireApp().appPid, PID);
+    driver.isAppRunning = () => false;
+    assert.throws(() => driver.requireApp(), /process 4242\) has exited/);
+  });
+
+  it('forgets the elements and the window of the previous app when it changes', () => {
+    const {driver} = createSession();
+    driver.setApplication({ref: createRef('/root'), name: 'app', pid: PID});
+    const id = driver.elements.register(createRef('/root'));
+    driver.currentWindowRef = createRef('/w');
+    driver.setApplication({ref: createRef('/other'), name: 'other', pid: PID + 1});
+    assert.equal(driver.currentWindowRef, null);
+    assert.throws(() => driver.elements.resolve(id));
+  });
+});
+
+describe('linux: launchApp', () => {
+  it('needs an app to launch', async () => {
+    await assert.rejects(async () => await createSession().driver.linuxLaunchApp(), /Either 'appPath' or 'processId'/);
+    await assert.rejects(
+      async () => await createSession().driver.linuxLaunchApp('sleep', PID),
+      errors.InvalidArgumentError,
+    );
+  });
+
+  it('starts the app and makes it the application under test', async () => {
+    const setup = createSession();
+    const {driver} = setup;
+    try {
+      await driver.linuxLaunchApp('sleep', undefined, ['30']);
+      assert.equal(setup.launches.length, 1);
+      assert.equal(driver.getApplication()?.pid, setup.launches[0]);
+      assert.deepEqual(driver.requireApp().appRef, driver.getApplication()?.ref);
+      // A fresh app needs no activation
+      assert.deepEqual(setup.helper.requests, []);
+    } finally {
+      await driver.apps?.shutdown(true);
+    }
+  });
+
+  it('attaches to a process', async () => {
+    const setup = createSession();
+    setup.driver.atspi!.listWindows = async () => [];
+    await setup.driver.linuxLaunchApp(undefined, PID);
+    assert.equal(setup.driver.getApplication()?.pid, PID);
+  });
+
+  it('activates a running app instead of starting it', async () => {
+    const setup = createSession();
+    const info = register(setup);
+    setup.driver.atspi!.listWindows = async () => [
+      {ref: createRef('/w'), handle: 'h', name: 'Main', active: false} as any,
+    ];
+    setup.helper.windows = [
+      {
+        id: '{1}',
+        pid: PID,
+        title: 'Main',
+        resourceClass: 'app',
+        desktopFile: 'app',
+        frame: {x: 0, y: 0, width: 10, height: 10},
+        client: {x: 0, y: 0, width: 10, height: 10},
+        popup: false,
+        minimized: true,
+        fullscreen: false,
+        maximized: false,
+        active: false,
+      },
+    ];
+    // sleep is not what is registered; matching is by the executable of the process, which a fake pid has not
+    (setup.driver.apps as any).findByExecutable = async () => info;
+    await setup.driver.linuxLaunchApp('sleep', undefined, ['30']);
+    assert.equal(setup.launches.length, 0);
+    assert.equal(setup.driver.getApplication(), info);
+    assert.deepEqual(setup.helper.requests, ['window.list 4242', 'window.update {1} true']);
+    assert.equal(setup.helper.windows[0].active, true);
+  });
+
+  it('keeps going when the app cannot be brought to the front', async () => {
+    const setup = createSession();
+    const info = register(setup);
+    setup.driver.atspi!.listWindows = async () => [];
+    (setup.driver.apps as any).findByExecutable = async () => info;
+    const warnings: string[] = [];
+    setup.driver.log.warn = (message: unknown) => void warnings.push(String(message));
+    await setup.driver.linuxLaunchApp('sleep');
+    assert.equal(setup.driver.getApplication(), info);
+    assert.match(warnings.join(), /Cannot bring the application to the front/);
+  });
+});
+
+describe('linux: activateApp', () => {
+  it('needs an application under test when it is not told which app', async () => {
+    await assert.rejects(async () => await createSession().driver.linuxActivateApp(), /no application under test/);
+  });
+
+  it('switches to a running app and activates it', async () => {
+    const setup = createSession();
+    const info = register(setup);
+    setup.driver.atspi!.listWindows = async () => [{ref: createRef('/w'), handle: 'h', name: 'Main'} as any];
+    setup.helper.windows = [
+      {
+        id: '{1}',
+        pid: PID,
+        title: 'Main',
+        resourceClass: 'app',
+        desktopFile: 'app',
+        frame: {x: 0, y: 0, width: 10, height: 10},
+        client: {x: 0, y: 0, width: 10, height: 10},
+        popup: false,
+        minimized: false,
+        fullscreen: false,
+        maximized: false,
+        active: false,
+      },
+    ];
+    await setup.driver.linuxActivateApp(undefined, PID);
+    assert.equal(setup.driver.getApplication(), info);
+    assert.equal(setup.helper.windows[0].active, true);
+    // The application under test is activated without naming it
+    setup.helper.windows[0].active = false;
+    await setup.driver.linuxActivateApp();
+    assert.equal(setup.helper.windows[0].active, true);
+  });
+
+  it('starts an app that is not running', async () => {
+    const setup = createSession();
+    try {
+      await setup.driver.linuxActivateApp('sleep');
+      assert.equal(setup.launches.length, 1);
+    } finally {
+      await setup.driver.apps?.shutdown(true);
+    }
+  });
+
+  it('fails when the session cannot activate windows', async () => {
+    const setup = createSession();
+    register(setup);
+    setup.driver.atspi!.listWindows = async () => [{ref: createRef('/w'), handle: 'h', name: 'Main'} as any];
+    setup.helper.protocol = 8;
+    await setup.driver.linuxLaunchApp(undefined, PID);
+    await assert.rejects(async () => await setup.driver.linuxActivateApp(), errors.UnsupportedOperationError);
+  });
+});
+
+describe('linux: queryAppState', () => {
+  it('tells that an app is not running', async () => {
+    const {driver} = createSession();
+    assert.equal(await driver.linuxQueryAppState(undefined, PID), 1);
+  });
+
+  it('tells whether a running app has an active window', async () => {
+    const setup = createSession();
+    register(setup);
+    const windows = [{ref: createRef('/w'), handle: 'h', name: 'Main', active: false}] as any[];
+    setup.driver.atspi!.listWindows = async () => windows;
+    assert.equal(await setup.driver.linuxQueryAppState(undefined, PID), 3);
+    windows[0].active = true;
+    assert.equal(await setup.driver.linuxQueryAppState(undefined, PID), 4);
+  });
+
+  it('asks about the application under test, which is not running once it has exited', async () => {
+    const setup = createSession();
+    setup.driver.setApplication(register(setup));
+    setup.driver.atspi!.listWindows = async () => [];
+    assert.equal(await setup.driver.linuxQueryAppState(), 3);
+    setup.driver.isAppRunning = () => false;
+    assert.equal(await setup.driver.linuxQueryAppState(), 1);
+  });
+
+  it('needs an application under test when it is not told which app', async () => {
+    await assert.rejects(async () => await createSession().driver.linuxQueryAppState(), /no application under test/);
+  });
+
+  it('refuses an executable that does not exist', async () => {
+    await assert.rejects(
+      async () => await createSession().driver.linuxQueryAppState('/no/such/app'),
+      /not an executable file/,
+    );
+  });
+});
+
+describe('linux: terminateApp', {skip: !LINUX}, () => {
+  it('terminates the application under test, which leaves none', async () => {
+    const setup = createSession();
+    const {driver} = setup;
+    try {
+      await driver.linuxLaunchApp('sleep', undefined, ['30']);
+      const pid = driver.getApplication()?.pid as number;
+      driver.isAppRunning = (app) => app.pid !== null && existsPid(app.pid);
+      assert.equal(await driver.linuxTerminateApp(), true);
+      assert.equal(existsPid(pid), false);
+      assert.equal(driver.getApplication(), null);
+      assert.throws(() => driver.requireApp(), /no application under test/);
+      // The registry drops an app whose process has gone
+      setup.registered.length = 0;
+      assert.equal(await driver.linuxQueryAppState(undefined, pid), 1);
+    } finally {
+      await driver.apps?.shutdown(true);
+    }
+  });
+
+  it('terminates an app by its process, and says if it was not running', async () => {
+    const setup = createSession();
+    try {
+      await setup.driver.linuxLaunchApp('sleep', undefined, ['30']);
+      const first = setup.driver.getApplication()?.pid as number;
+      setup.registered.length = 0;
+      assert.equal(await setup.driver.linuxTerminateApp(undefined, first), false);
+    } finally {
+      await setup.driver.apps?.shutdown(true);
+    }
+  });
+
+  it('does nothing without an application under test', async () => {
+    await assert.rejects(async () => await createSession().driver.linuxTerminateApp(), /no application under test/);
+  });
+
+  it('forgets an application under test that has exited', async () => {
+    const setup = createSession();
+    setup.driver.setApplication(register(setup, 2 ** 22 + 1));
+    setup.driver.isAppRunning = () => false;
+    assert.equal(await setup.driver.linuxTerminateApp(), false);
+    assert.equal(setup.driver.getApplication(), null);
+  });
+});
+
+describe('ending a session', {skip: !LINUX}, () => {
+  it('terminates the apps that the driver launched, unless told to keep them', async () => {
+    for (const kill of [true, false]) {
+      const setup = createSession();
+      await setup.driver.linuxLaunchApp('sleep', undefined, ['30']);
+      const pid = setup.driver.getApplication()?.pid as number;
+      await setup.driver.apps?.shutdown(kill);
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      assert.equal(existsPid(pid), !kill, `kill = ${kill}`);
+      if (!kill) {
+        process.kill(pid, 'SIGKILL');
+      }
+    }
+  });
+});
+
+function existsPid(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}

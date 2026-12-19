@@ -78,6 +78,72 @@ For example `[{"id": "DP-1", "rect": {"x": 0, "y": 0, "width": 2048, "height": 1
 "rect": {"x": 2048, "y": 0, "width": 1280, "height": 720}, "scale": 1.25, ...}]`, the first being `primary`. A smaller monitor leaves a gap in the bounding box that
 is on no monitor; a pointer move into it is refused.
 
+## Applications
+
+These commands change or query the [application under test](../guides/app-under-test.md). An app is named by
+`appPath` (an executable: an absolute path, or a name resolved through `PATH`) or by `processId`, never both.
+
+## linux: launchApp
+
+Starts the app and makes it the application under test. If the app is already running, it is activated and used
+instead, and `arguments` and `environment` do not apply. The app that was under test before keeps running.
+
+| Parameter | Meaning |
+|--|--|
+| `appPath` | The executable to start. Required if `processId` is not set |
+| `processId` | A running process, or the parent of one, to attach to. Required if `appPath` is not set |
+| `arguments` | An array of command line arguments. Like [`appium:arguments`](capabilities.md#application) |
+| `environment` | An object of environment variables. Like [`appium:environment`](capabilities.md#application) |
+
+Fails if the app does not show up on the accessibility bus within `appium:launchTimeout`. A running app is
+activated where the compositor allows (see [`linux: activateApp`](#linux-activateapp)); if not, it is used as it is
+and the driver logs a warning. Returns `null`.
+
+## linux: activateApp
+
+Makes the app the application under test and brings its window to the front with the keyboard focus, restoring the
+window if it is minimized. Starts the app if it is not running. Returns `null`.
+
+| Parameter | Meaning |
+|--|--|
+| `appPath`, `processId` | The app. Without both, the application under test |
+
+Wayland does not let a client take the focus, so this goes through the compositor, as the window commands do: KDE
+(KWin), or GNOME with the [extension](../guides/windows.md#gnome-shell-extension), and the [native helper](../getting-started/index.md)
+from protocol 9. Elsewhere it fails with `unsupported operation`.
+
+## linux: terminateApp
+
+Terminates the app: its whole process group if the driver launched it, else the process that owns it. If it is the
+application under test, there is none afterwards.
+
+| Parameter | Meaning |
+|--|--|
+| `appPath`, `processId` | The app. Without both, the application under test |
+
+Returns `true` if the app was running, `false` if it was not (an app under test that has exited counts as not running).
+Fails with `invalid argument` if `appPath` is not an executable file.
+
+## linux: queryAppState
+
+Tells whether the app runs and whether it has the focus. An app counts as running if it is on the accessibility bus.
+
+| Parameter | Meaning |
+|--|--|
+| `appPath`, `processId` | The app. Without both, the application under test |
+
+Returns a number, with the values of `XCUIApplicationState` that the Mac2 driver returns:
+
+| Value | Meaning |
+|--|--|
+| `1` | Not running |
+| `3` | Running, and none of its windows is active |
+| `4` | Running, and one of its windows is active |
+
+The state `4` is what the application reports through AT-SPI. GTK 4 apps in a headless session do not report an active
+window even after [`linux: activateApp`](#linux-activateapp) (see [Headless sessions](../guides/headless-sessions.md)), so
+there the state stays `3`.
+
 ## linux: listApplications
 
 Lists the applications registered on the accessibility bus. Useful to see why attaching fails.

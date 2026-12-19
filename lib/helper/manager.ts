@@ -9,6 +9,7 @@ import {HelperDisplays} from './display.js';
 import type {DisplayInfo} from './display.js';
 import {HelperInput} from './input.js';
 import {
+  ACTIVATE_PROTOCOL,
   CAPTURE_PROTOCOL,
   CLIPBOARD_PROTOCOL,
   DISPLAY_PROTOCOL,
@@ -129,11 +130,12 @@ export class HelperManager {
   /**
    * Changes a window of the compositor; see `HelperWindows.update`.
    *
-   * @throws {errors.UnsupportedOperationError} If the helper is not installed, or the session has no window channel
+   * @throws {errors.UnsupportedOperationError} If the helper is not installed (or too old for `activate`), or the session has no window channel
    * @throws {errors.NoSuchWindowError} If the window is gone
    */
   async updateWindow(id: string, change: WindowChange): Promise<CompositorWindow> {
-    return await new HelperWindows(await this.acquire(WINDOW_PROTOCOL)).update(id, change);
+    const protocol = change.activate ? ACTIVATE_PROTOCOL : WINDOW_PROTOCOL;
+    return await new HelperWindows(await this.acquire(protocol)).update(id, change);
   }
 
   /**

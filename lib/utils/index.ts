@@ -1,2 +1,9 @@
 export {getModuleRoot} from './module.js';
-export {getParentPid, isSameOrDescendant} from './process.js';
+export {
+  getParentPid,
+  isProcessAlive,
+  isRunningExecutable,
+  isSameOrDescendant,
+  resolveExecutable,
+  terminateProcess,
+} from './process.js';

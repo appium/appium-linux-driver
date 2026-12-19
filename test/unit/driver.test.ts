@@ -27,6 +27,7 @@ describe('LinuxDriver', () => {
       'arguments',
       'environment',
       'processId',
+      'noReset',
       'launchTimeout',
       'searchAllWindows',
       'skipAppKill',

@@ -39,6 +39,8 @@ pub struct Window {
     pub minimized: bool,
     pub fullscreen: bool,
     pub maximized: bool,
+    /// The window that has the keyboard focus in the compositor
+    pub active: bool,
 }
 
 /// What `window.update` changes; a field that is `None` stays as it is
@@ -53,6 +55,8 @@ pub struct Change {
     pub maximized: Option<bool>,
     pub minimized: Option<bool>,
     pub fullscreen: Option<bool>,
+    /// Brings the window back if it is minimized and gives it the focus; only `true` is valid
+    pub activate: Option<bool>,
 }
 
 /// Why a `window.*` call failed
@@ -103,6 +107,7 @@ fn is_applied(change: &Change, window: &Window) -> bool {
         && change.maximized.is_none_or(|m| window.maximized == m)
         && change.minimized.is_none_or(|m| window.minimized == m)
         && change.fullscreen.is_none_or(|f| window.fullscreen == f)
+        && change.activate.is_none_or(|a| window.active == a)
 }
 
 /// Follows the window until it shows the change. Wayland clients follow a change some time after the compositor
@@ -227,6 +232,16 @@ fn validate(change: &Change) -> Result<(), WindowError> {
             )));
         }
     }
+    if change.activate == Some(false) {
+        return Err(WindowError::InvalidParams(
+            "activate can only be true".into(),
+        ));
+    }
+    if change.activate == Some(true) && change.minimized == Some(true) {
+        return Err(WindowError::InvalidParams(
+            "a window cannot be activated and minimized at once".into(),
+        ));
+    }
     let unchanged = change
         == &Change {
             id: change.id.clone(),
@@ -295,6 +310,7 @@ mod tests {
             minimized: false,
             fullscreen: false,
             maximized: false,
+            active: false,
         }
     }
 
@@ -477,6 +493,8 @@ mod tests {
             json!({"id": "{1}", "width": 0}),
             json!({"id": "{1}", "height": -5}),
             json!({"id": "{1}", "width": "wide"}),
+            json!({"id": "{1}", "activate": false}),
+            json!({"id": "{1}", "activate": true, "minimized": true}),
             json!({"id": "{1}", "bogus": 1}),
             json!({"x": 1}),
         ] {
@@ -487,6 +505,43 @@ mod tests {
             );
         }
         assert!(log.borrow().is_empty());
+    }
+
+    #[test]
+    fn accepts_a_change_that_only_activates() {
+        let log = Log::default();
+        let params = json!({"id": "{1}", "activate": true});
+        assert_eq!(code(windows(&log).call("window.update", &params)), "ok");
+        assert!(log.borrow()[0].contains("activate: Some(true)"));
+    }
+
+    #[test]
+    fn takes_an_activation_as_applied_once_the_window_is_active() {
+        let change = Change {
+            id: "{a}".into(),
+            activate: Some(true),
+            ..Change::default()
+        };
+        let mut shown = window("{a}");
+        assert!(!is_applied(&change, &shown));
+        shown.active = true;
+        assert!(is_applied(&change, &shown));
+    }
+
+    #[test]
+    fn waits_for_the_window_to_become_active() {
+        let change = Change {
+            id: "{a}".into(),
+            activate: Some(true),
+            ..Change::default()
+        };
+        let first = window("{a}");
+        let mut active = first.clone();
+        active.active = true;
+        let done = wait_until_applied(&change, first, &quick(), replay(vec![active]))
+            .ok()
+            .unwrap();
+        assert!(done.active);
     }
 
     #[test]

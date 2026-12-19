@@ -1,4 +1,4 @@
-import {listApplications, waitForApplication, waitForStableTree} from './app.js';
+import {findApplication, listApplications, waitForApplication, waitForStableTree} from './app.js';
 import type {AppInfo} from './app.js';
 import {
   isElementDisplayed,
@@ -54,6 +54,11 @@ export class AtspiSession {
   /** @returns Applications that are registered with the AT-SPI registry */
   async listApplications(): Promise<AppInfo[]> {
     return await listApplications(this.a11y);
+  }
+
+  /** @returns The first registered application that `matches`, or null */
+  async findApplication(matches: (app: AppInfo) => Promise<boolean>): Promise<AppInfo | null> {
+    return await findApplication(this.a11y, matches);
   }
 
   /** Waits until an application owned by `pid` (or one of its child processes) shows up on the bus */

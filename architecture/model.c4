@@ -18,7 +18,7 @@ model {
       metadata { paths 'lib/element-registry.ts' }
     }
     atspi = component 'atspi' {
-      description 'AT-SPI client: D-Bus transport, tree walking, XML page source, locator strategies, element operations and app launching'
+      description 'AT-SPI client: D-Bus transport, tree walking, XML page source, locator strategies, element operations and the applications (launching, finding, terminating)'
       metadata { paths 'lib/atspi/**' }
     }
     locators = component 'locators' {
@@ -30,7 +30,7 @@ model {
       metadata { paths 'lib/actions/**' }
     }
     helper = component 'helper' {
-      description 'Client of the native sidecar (JSON-RPC over stdio), the keyboard and mouse input that goes through it, the window geometry that it reads and changes, the screenshots that it takes, the clipboard and the monitors that it lists'
+      description 'Client of the native sidecar (JSON-RPC over stdio), the keyboard and mouse input that goes through it, the window geometry that it reads and changes (and the window that it activates), the screenshots that it takes, the clipboard and the monitors that it lists'
       metadata { paths 'lib/helper/**' }
     }
     doctor = component 'doctor' {
