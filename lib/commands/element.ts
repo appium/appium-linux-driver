@@ -1,4 +1,6 @@
+import type {Element} from '@appium/types';
 import {errors} from 'appium/driver.js';
+import {util} from 'appium/support.js';
 
 import {CoordType, isGoneError} from '../atspi/index.js';
 import type {Rect} from '../atspi/index.js';
@@ -7,6 +9,7 @@ import {containsSpecialKeys} from '../helper/index.js';
 
 declare module '../driver.js' {
   interface LinuxDriver {
+    active(): Promise<Element>;
     click(elementId: string): Promise<void>;
     clear(elementId: string): Promise<void>;
     setValue(text: string, elementId: string): Promise<void>;
@@ -18,6 +21,24 @@ declare module '../driver.js' {
     elementEnabled(elementId: string): Promise<boolean>;
     elementSelected(elementId: string): Promise<boolean>;
   }
+}
+
+/**
+ * Looks in the current window, or in the whole application when `searchAllWindows` is set. Where an element and its
+ * ancestors are all focused (a table and its cell), the deepest one is returned.
+ *
+ * @returns The element that has the keyboard focus
+ * @throws {errors.NoSuchElementError} If nothing is focused
+ */
+export async function active(this: LinuxDriver): Promise<Element> {
+  const {atspi, appRef} = this.requireApp();
+  const lookUp = atspi.prepareLookup('-linux predicate string', 'focused == TRUE');
+  const focused = await this.withSearchWindow(async (window) => await lookUp({appRef, window}));
+  if (focused.length === 0) {
+    throw new errors.NoSuchElementError('No element has the keyboard focus');
+  }
+  // Document order puts the descendants after the ancestors
+  return util.wrapElement(this.elements.register(focused[focused.length - 1]));
 }
 
 /**

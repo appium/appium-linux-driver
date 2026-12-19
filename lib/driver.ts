@@ -18,6 +18,7 @@ import {linuxListApplications} from './commands/applications.js';
 import {linuxGetClipboard, linuxSetClipboard} from './commands/clipboard.js';
 import {linuxListDisplays} from './commands/display.js';
 import {
+  active,
   clear,
   click,
   elementDisplayed,
@@ -242,6 +243,7 @@ Object.assign(LinuxDriver.prototype, {
   // applications
   linuxListApplications,
   // element
+  active,
   click,
   clear,
   setValue,

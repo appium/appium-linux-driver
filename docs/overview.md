@@ -33,7 +33,7 @@ and are planned for Mutter (GNOME) first and KWin (KDE) second.
 |--|--|
 | Session start: launch or attach, wait for the app | :white_check_mark: |
 | Element lookup (`xpath`, `id`, `accessibility id`, `name`, `class name`, `-linux predicate string`, `-linux class chain`), page source | :white_check_mark: |
-| Element text, attributes, state, window-relative rect | :white_check_mark: |
+| Element text, attributes, state, window-relative rect, the focused element (`getActiveElement`) | :white_check_mark: |
 | Click through AT-SPI actions | :white_check_mark: |
 | Window handles, switching windows, window size | :white_check_mark: |
 | Window position, `setWindowRect`, maximize, minimize, full screen | :white_check_mark: on KDE and on GNOME with the [extension](guides/windows.md#gnome-shell-extension), needs the native helper |
