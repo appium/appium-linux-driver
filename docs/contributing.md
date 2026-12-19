@@ -68,6 +68,12 @@ When the `devel` run fails, or has a newer GNOME Shell than the metadata lists, 
 the version. Try an image locally with `BASE_IMAGE=ubuntu:devel docker/run-in-docker.sh '...'`, and
 `DOCKERFILE=Dockerfile.rhel BASE_IMAGE=almalinux:latest` for AlmaLinux.
 
+## Versions
+
+The helper carries the version of the driver. Never edit `version` in `native/Cargo.toml` or `native/Cargo.lock`:
+the release bumps `package.json`, and its `version` script (`scripts/ci/sync-helper-version.mjs`) copies the number
+to both files, which the release commit includes.
+
 ## Developing on macOS
 
 The driver talks to the accessibility bus and the native helper to the compositor, so both need Linux. The TypeScript
