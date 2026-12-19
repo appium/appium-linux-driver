@@ -25,19 +25,15 @@ window commands do.
 
 ## linux: screenshots
 
-Takes a screenshot of each display, or of one, in the manner of `macos: screenshots` of the Mac2 driver. Needs the
-native helper.
+Takes a screenshot of each display, or of one. Needs the native helper.
 
 | Parameter | Meaning |
 |--|--|
 | `displayId` | The `id` of a display, as [`linux: listDisplays`](#linux-listdisplays) returns it. By default all displays are taken |
 
-Returns an array ordered by position of `{id, primary, payload}`: the id of the display, whether it is the primary one,
-and the picture as a base64 PNG. A `displayId` that no display has fails with `invalid argument` and names the
+Returns an array ordered by position of `{id, primary, payload}`: the id of the display (a string, the name of the
+connector such as `DP-1`, as in `linux: listDisplays`), whether it is the primary one, and the picture as a base64 PNG. A `displayId` that no display has fails with `invalid argument` and names the
 displays.
-
-Differences from `macos: screenshots`: the `displayId` and the `id` are strings, the name of the connector such as
-`DP-1`, not numbers, and the flag is `primary`, as in `linux: listDisplays`, not `isMain`.
 
 The picture of a display is the area that its `rect` covers, so its size depends on the compositor when the monitor has
 a scale. For a 1280x720 (logical) monitor of 1600x900 pixels at 125%, GNOME gives 1600x900, the pixels of the monitor,
