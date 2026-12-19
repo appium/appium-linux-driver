@@ -44,6 +44,7 @@ declare module '../driver.js' {
 export const NATIVE_APP = 'NATIVE_APP';
 export const WEBVIEW_PREFIX = 'WEBVIEW_';
 const CHROMEDRIVER_AUTODOWNLOAD_FEATURE = 'chromedriver_autodownload';
+const CHROMEDRIVER_ANY_EXECUTABLE_FEATURE = 'chromedriver_allow_any_executable';
 const CDP_REQUEST_TIMEOUT_MS = 10_000;
 const WEBVIEW_POLL_INTERVAL_MS = 500;
 
@@ -143,7 +144,8 @@ export async function switchToPage(cd: Pick<Chromedriver, 'jwproxy'>, pageId: st
 
 /**
  * @param details - The web view details
- * @returns Chromedriver options. The download is only enabled by the `chromedriver_autodownload` feature.
+ * @returns Chromedriver options. The download is only enabled by the `chromedriver_autodownload` feature, and an
+ *   executable that is not a known Chromedriver build is only run with `chromedriver_allow_any_executable`.
  */
 export function getChromedriverOpts(this: LinuxDriver, details: WebViewDetails): ChromedriverOpts {
   const {chromedriverExecutable, chromedriverExecutableDir} = this.opts;
@@ -153,6 +155,7 @@ export function getChromedriverOpts(this: LinuxDriver, details: WebViewDetails):
     // Any explicit dir makes Chromedriver select a version matching the app instead of a fixed default
     executableDir: chromedriverExecutableDir ?? path.join(getModuleRoot(), 'chromedriver'),
     isAutodownloadEnabled: this.isFeatureEnabled(CHROMEDRIVER_AUTODOWNLOAD_FEATURE),
+    allowUnverifiedExecutable: this.isFeatureEnabled(CHROMEDRIVER_ANY_EXECUTABLE_FEATURE),
     ...(this.basePath ? {reqBasePath: this.basePath} : {}),
   };
 }

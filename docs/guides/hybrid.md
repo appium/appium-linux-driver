@@ -67,9 +67,18 @@ The downloaded executables are stored in the directory of
 
 An executable that is already on the host is given with
 [`appium:chromedriverExecutable`](../reference/capabilities.md#web-context). A directory with several of them, from which the
-one that fits is used, is given with `appium:chromedriverExecutableDir`. See the
-[version selection](https://developer.chrome.com/docs/chromedriver/downloads/version-selection) guide of Chromedriver for
-getting the right one by hand.
+one that fits is used, is given with `appium:chromedriverExecutableDir`.
+
+Only the official builds of Chromedriver, which `appium-chromedriver` knows by their checksums, are run. A custom or patched
+build is rejected, unless the server enables the
+[`chromedriver_allow_any_executable`](../reference/insecure-features.md#chromedriver_allow_any_executable) feature:
+
+```sh
+appium server --allow-insecure linux:chromedriver_allow_any_executable
+```
+
+See the [version selection](https://developer.chrome.com/docs/chromedriver/downloads/version-selection) guide of
+Chromedriver for getting the right one by hand.
 
 ## Troubleshooting
 

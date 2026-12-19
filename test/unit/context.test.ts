@@ -170,6 +170,16 @@ describe('web view contexts', () => {
       assert.equal(getChromedriverOpts.call(driver, details).isAutodownloadEnabled, true);
     });
 
+    it('runs an unknown Chromedriver build only if the feature is enabled', () => {
+      const driver = makeDriver();
+      driver.isFeatureEnabled = () => false;
+      assert.equal(getChromedriverOpts.call(driver, details).allowUnverifiedExecutable, false);
+      driver.isFeatureEnabled = (name: string) => name === 'chromedriver_allow_any_executable';
+      const opts = getChromedriverOpts.call(driver, details);
+      assert.equal(opts.allowUnverifiedExecutable, true);
+      assert.equal(opts.isAutodownloadEnabled, false);
+    });
+
     it('uses the capabilities when provided', () => {
       const driver = makeDriver({
         webviewEnabled: true,
