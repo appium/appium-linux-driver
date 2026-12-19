@@ -67,6 +67,11 @@ export default class WindowsExtension extends Extension {
     if (!window) {
       return JSON.stringify({gone: true});
     }
+    const wasNormal = !window.is_maximized() && !window.is_fullscreen();
+    // The frame that the window has in no special state is what a later restore goes back to
+    if (wasNormal && (change.maximized === true || change.fullscreen === true)) {
+      normalFrames.set(window, toRect(window.get_frame_rect()));
+    }
     // Leave the states that the change drops first, then take the ones it asks for; the same order as the KWin script
     if (change.minimized === false) window.unminimize();
     if (change.fullscreen === false) window.unmake_fullscreen();
@@ -75,8 +80,13 @@ export default class WindowsExtension extends Extension {
     if (change.fullscreen === true) window.make_fullscreen();
     const keep = window.get_frame_rect();
     const {x, y, width, height} = change;
-    if (x != null || y != null || width != null || height != null) {
+    const moves = x != null || y != null || width != null || height != null;
+    if (moves) {
       window.move_resize_frame(false, x ?? keep.x, y ?? keep.y, width ?? keep.width, height ?? keep.height);
+    } else if (!wasNormal && !window.is_maximized() && !window.is_fullscreen() && normalFrames.has(window)) {
+      // GNOME Shell 51 leaves the full screen at the size of the work area, not at the frame that it had before
+      const frame = normalFrames.get(window);
+      window.move_resize_frame(false, frame.x, frame.y, frame.width, frame.height);
     }
     if (change.minimized === true) window.minimize();
     return JSON.stringify({window: describe(window)});
@@ -246,6 +256,9 @@ function describe(w) {
 }
 
 class NoSuchWindow extends Error {}
+
+/** The frame of each window before it was maximized or made full screen */
+const normalFrames = new WeakMap();
 
 /** The text types that the clipboard is read as; the driver reads the same on KDE */
 const TEXT_TYPES = ['text/plain;charset=utf-8', 'UTF8_STRING', 'text/plain', 'STRING'];
