@@ -35,8 +35,8 @@ Alpine, or another architecture), build the helper from source with `appium driv
 run the build, which needs Rust 1.89 or newer. Without a working binary only pointer and keyboard input and screen
 capture are unavailable. You can also point `APPIUM_LINUX_HELPER` to your own binary.
 
-The driver is tested on Ubuntu 26.04 (GNOME Shell 50 and KDE Plasma 6.6) and on AlmaLinux 10.3, which is RHEL 10 (GNOME
-Shell 49); see [Headless Sessions](../guides/headless-sessions.md#rhel-almalinux-rocky-and-fedora) for what SELinux changes.
+The driver is tested on recent Ubuntu releases, on Ubuntu's development release and on AlmaLinux, which is the RHEL family;
+see [Headless Sessions](../guides/headless-sessions.md#rhel-almalinux-rocky-and-fedora) for what SELinux changes.
 
 Run `appium driver doctor linux` to check all of this.
 

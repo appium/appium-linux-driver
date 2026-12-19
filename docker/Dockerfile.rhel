@@ -1,0 +1,30 @@
+# Test environment of the RHEL family: headless GNOME Shell (Mutter) + AT-SPI + GTK4 demo app + Node.js + Rust on
+# the newest AlmaLinux, a rebuild of RHEL. It has the `gnome` target only: Plasma comes from EPEL there.
+# Build it with `docker build -f docker/Dockerfile.rhel --target gnome docker`. A container has no SELinux policy of its
+# own, so what it enforces on a host (see docs/guides/headless-sessions.md) is not tested here.
+ARG BASE_IMAGE=almalinux:latest
+FROM ${BASE_IMAGE} AS gnome
+# The e2e image runs against the sources; the install hook would only add a needless cargo build
+ENV APPIUM_LINUX_SKIP_HELPER_BUILD=1
+ARG NODE_VERSION=24.15.0
+
+# python3-dbusmock is not packaged for RHEL; the logind mock of scripts/ci/headless-gnome.sh needs it
+RUN dnf -y install --setopt=install_weak_deps=False \
+      ca-certificates curl xz tar gzip git rsync gcc gcc-c++ make pkgconf-pkg-config rust cargo \
+      gnome-shell gnome-calculator python3 python3-pip python3-gobject gtk4 at-spi2-core dbus-daemon dbus-tools glib2 \
+      mesa-dri-drivers mesa-libEGL mesa-libgbm dejavu-sans-fonts adwaita-icon-theme gsettings-desktop-schemas \
+      procps-ng psmisc shadow-utils \
+    && pip3 install --no-cache-dir python-dbusmock \
+    && dnf clean all && rm -rf /var/cache/dnf
+
+# Node.js from nodejs.org: the distro package lags behind the versions that Appium requires
+RUN arch="$(uname -m | sed 's/x86_64/x64/;s/aarch64/arm64/')" \
+    && curl -fsSL "https://nodejs.org/dist/v${NODE_VERSION}/node-v${NODE_VERSION}-linux-${arch}.tar.xz" \
+       | tar -xJ -C /usr/local --strip-components=1
+
+# The npm and cargo caches are named volumes in docker/run-in-docker.sh; creating the directories here makes them writable.
+# The user has the id 1001 as in the Ubuntu image, where the first one is taken by `ubuntu`, so that the caches fit both
+RUN useradd -m -u 1001 -s /bin/bash tester && mkdir -p /home/tester/.npm /home/tester/.cargo-cache \
+    && chown tester:tester /home/tester/.npm /home/tester/.cargo-cache
+USER tester
+WORKDIR /home/tester

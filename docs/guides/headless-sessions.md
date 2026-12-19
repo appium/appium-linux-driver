@@ -56,7 +56,7 @@ The distro's Rust (`dnf install rust cargo`) builds the helper, and GNOME Shell 
 
 ## Containers
 
-`docker/Dockerfile` builds a test image with GNOME Shell, GNOME Calculator, Node.js and Rust (Ubuntu 26.04).
+`docker/Dockerfile` builds a test image with GNOME Shell, GNOME Calculator, Node.js and Rust (the newest Ubuntu LTS).
 
 ```bash
 export DOCKER_HOST=unix://$HOME/.colima/default/docker.sock   # when using Colima on macOS

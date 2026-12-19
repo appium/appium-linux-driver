@@ -54,13 +54,18 @@ scripts/ci/run-e2e.sh                           # GNOME
 
 The tests read the size of the screen from the session, so a VM window of any size works.
 
-### New GNOME Shell versions
+### New desktop versions
 
 GNOME Shell loads the window extension only if `native/shell-extension/metadata.json` lists its major version, and GNOME
-releases one in March and one in September. The GNOME functional tests run on Ubuntu 26.04 and, without holding a pull
-request back, on `ubuntu:devel`, which has the newest GNOME Shell that Ubuntu packages. When the second one fails or a
-newer GNOME Shell is in it, check the extension against that version and list it in the metadata. Try it locally with
-`UBUNTU_IMAGE=ubuntu:devel docker/run-in-docker.sh '...'`.
+releases one in March and one in September. The images of the functional tests are not written down: the job
+`prepare_matrix` of `functional-test.yml` runs `scripts/ci/test-matrix.mjs`, which reads the versions of GNOME Shell and
+KWin from `ubuntu:devel`, `ubuntu:rolling` and `ubuntu:latest`. GNOME and KDE each run on `ubuntu:devel`, which has the
+newest desktop that Ubuntu packages, without holding a pull request back, and on the newest Ubuntu image whose desktop
+is older than that one, which a pull request needs to pass. GNOME also runs, without holding a pull request back, on
+AlmaLinux (`docker/Dockerfile.rhel`) for the RHEL family. A new Ubuntu release therefore needs no change. When the
+`devel` run fails, or has a newer GNOME Shell than the metadata lists, check the extension against it and list the
+version. Try an image locally with `BASE_IMAGE=ubuntu:devel docker/run-in-docker.sh '...'`, and
+`DOCKERFILE=Dockerfile.rhel BASE_IMAGE=almalinux:latest` for AlmaLinux.
 
 ## Developing on macOS
 

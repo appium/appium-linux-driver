@@ -20,37 +20,28 @@ permissions:
   contents: read
 
 jobs:
+  # The images come from a script, like the Node.js versions of the unit tests: see scripts/ci/test-matrix.mjs
+  prepare:
+    name: prepare_matrix
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.matrix.outputs.matrix }}
+    steps:
+    - uses: actions/checkout@v7
+    - id: matrix
+      run: node scripts/ci/test-matrix.mjs >> "$GITHUB_OUTPUT"
+
   e2e:
     name: e2e (headless ${{ matrix.label }})
+    needs: prepare
     runs-on: ubuntu-latest
-    # The newest GNOME Shell comes with Ubuntu's development release, whose packages change under us: it reports a
-    # break of the extension early, but does not hold a pull request back
+    # The newest desktops come with Ubuntu's development release, whose packages change under us, and the RHEL family
+    # has older ones: they report a break early, but do not hold a pull request back
     continue-on-error: ${{ matrix.experimental }}
     strategy:
       fail-fast: false
       matrix:
-        include:
-        - label: GNOME
-          target: gnome
-          base: ubuntu:26.04
-          scope: gnome
-          experimental: false
-          session: headless-gnome.sh
-          tests: run-e2e.sh
-        - label: GNOME on Ubuntu devel
-          target: gnome
-          base: ubuntu:devel
-          scope: gnome-devel
-          experimental: true
-          session: headless-gnome.sh
-          tests: run-e2e.sh
-        - label: KDE
-          target: kde
-          base: ubuntu:26.04
-          scope: kde
-          experimental: false
-          session: headless-kwin.sh
-          tests: run-kde-e2e.sh
+        include: ${{ fromJSON(needs.prepare.outputs.matrix) }}
     steps:
     - uses: actions/checkout@v7
     # The test image holds the compositor, Node.js and Rust; the sources are copied in, its layers come from the Actions cache
@@ -59,8 +50,9 @@ jobs:
       uses: docker/build-push-action@v7
       with:
         context: docker
+        file: docker/${{ matrix.dockerfile }}
         target: ${{ matrix.target }}
-        build-args: UBUNTU_IMAGE=${{ matrix.base }}
+        build-args: BASE_IMAGE=${{ matrix.base }}
         load: true
         tags: appium-linux-driver-${{ matrix.target }}
         cache-from: type=gha,scope=${{ matrix.scope }}
