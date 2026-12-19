@@ -19,7 +19,7 @@ use zbus::zvariant::{OwnedFd as DbusFd, OwnedObjectPath, Value};
 
 use super::keymap::{keysym_of, scratch_keysym, Keymap};
 use super::keys::layout_of_keymap;
-use super::{bounding_box, ensure_inside, Area, Backend, BackendError, Keysyms, Unicode};
+use super::{ensure_inside, Area, Backend, BackendError, Keysyms, Unicode};
 
 const DESTINATION: &str = "org.gnome.Mutter.RemoteDesktop";
 /// Bounds the handshake and the arrival of the devices
@@ -439,10 +439,6 @@ impl Backend for Libei {
         "libei"
     }
 
-    fn region(&self) -> Area {
-        bounding_box(&self.areas())
-    }
-
     fn areas(&self) -> Vec<Area> {
         let signed = |v: u32| i32::try_from(v).unwrap_or(i32::MAX);
         self.find(DeviceCapability::PointerAbsolute)
@@ -458,7 +454,7 @@ impl Backend for Libei {
     }
 
     fn pointer_move(&mut self, x: f64, y: f64) -> Result<(), BackendError> {
-        // The server silently discards a position outside the regions
+        // Mutter drops an absolute position that is on none of the regions
         ensure_inside(&self.areas(), x, y)?;
         self.emulate(DeviceCapability::PointerAbsolute, Held::Same, |device| {
             if let Some(pointer) = device.interface::<ei::PointerAbsolute>() {

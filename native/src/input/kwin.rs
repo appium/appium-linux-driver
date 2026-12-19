@@ -25,9 +25,7 @@ use zbus::blocking::Proxy as BusProxy;
 use super::fake_input::org_kde_kwin_fake_input::OrgKdeKwinFakeInput;
 use super::keymap::{keysym_of, Keymap};
 use super::keys::layout_of_keymap;
-use super::{
-    bounding_box, ensure_inside, wait_readable, Area, Backend, BackendError, Keysyms, Unicode,
-};
+use super::{ensure_inside, wait_readable, Area, Backend, BackendError, Keysyms, Unicode};
 
 const CLIENT_NAME: &str = "appium-linux-helper";
 const MAX_KEYMAP_BYTES: usize = 1 << 20;
@@ -304,10 +302,6 @@ impl Kwin {
 impl Backend for Kwin {
     fn name(&self) -> &'static str {
         "kwin"
-    }
-
-    fn region(&self) -> Area {
-        bounding_box(&self.areas())
     }
 
     fn areas(&self) -> Vec<Area> {

@@ -13,7 +13,7 @@ The driver starts it on demand and talks to it with newline-delimited JSON-RPC o
 |Method|Parameters|Notes|
 |---|---|---|
 |`ping`, `version`||`version` returns the helper and protocol versions|
-|`input.info`||`{backend, region, layout, unicode}`: the backend in use (`libei` or `kwin`), the logical screen area that pointer coordinates refer to (a position outside it is rejected), the keyboard layout of the session (`null` if unknown), and which characters beyond the US layout it types by keysym: `any`, `layout` (only those on the layout) or `none`|
+|`input.info`||`{backend, region, layout, unicode}`: the backend in use (`libei` or `kwin`), the bounding box of the monitors in logical pixels (only a position on a monitor is accepted, so one in the gap beside a smaller monitor is rejected too), the keyboard layout of the session (`null` if unknown), and which characters beyond the US layout it types by keysym: `any`, `layout` (only those on the layout) or `none`|
 |`input.pointerMove`|`x`, `y`|Moves the pointer to absolute logical coordinates|
 |`input.button`|`button`, `down`|`button` is 0 left, 1 middle, 2 right, 3 back, 4 forward. Returns `{changed}`: a press of a button that is down, and a release of one that is up, do nothing|
 |`input.key`|`code` or `char`, `down`|`code` is a Linux evdev key code; `char` is one character, pressed with Shift when it needs it; one beyond the US layout is typed at the press by its keysym, and its release only ends it. Held keys are remembered: a release of a key that is not held, and a repeated press, do nothing. Answers `{changed}`, whether the key changed its state|

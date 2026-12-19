@@ -58,12 +58,11 @@ pub type Area = (i32, i32, u32, u32);
 /// A compositor-specific way to inject input
 pub trait Backend {
     fn name(&self) -> &'static str;
-    /// The logical screen area that absolute pointer coordinates refer to: x, y, width, height. With several
-    /// monitors it is the bounding box of them, which can hold positions that no monitor shows
-    fn region(&self) -> (i32, i32, u32, u32);
-    /// The areas of the individual monitors, which are where the pointer can be; the region if there is no better knowledge
-    fn areas(&self) -> Vec<Area> {
-        vec![self.region()]
+    /// The logical areas of the individual monitors: x, y, width, height. These are where the pointer can be
+    fn areas(&self) -> Vec<Area>;
+    /// The bounding box of the areas, which can hold positions that no monitor shows
+    fn region(&self) -> Area {
+        bounding_box(&self.areas())
     }
     /// The keyboard layout of the session, e.g. `us`, if the compositor tells it
     fn layout(&self) -> Option<String>;
@@ -475,9 +474,15 @@ pub fn handles(method: &str) -> bool {
     method.starts_with("input.")
 }
 
-/// The smallest area that holds all of the areas; empty if there are none
+/// An area that a monitor can have: the compositor can report an empty one
+fn has_size(&(_, _, width, height): &Area) -> bool {
+    width > 0 && height > 0
+}
+
+/// The smallest area that holds all of the areas that have a size; empty if there are none
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub fn bounding_box(areas: &[Area]) -> Area {
+    let areas: Vec<Area> = areas.iter().copied().filter(has_size).collect();
     let edges = |&(x, y, w, h): &Area| {
         (
             i64::from(x),
@@ -502,10 +507,10 @@ pub fn bounding_box(areas: &[Area]) -> Area {
 }
 
 /// Checks that a pointer position is on one of the screen areas; a compositor moves a pointer that is on none of
-/// them, such as in the gap beside a smaller monitor, to the nearest edge, so the click would land elsewhere
+/// them, such as in the gap beside a smaller monitor, somewhere else, so the click would land elsewhere
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub fn ensure_inside(areas: &[Area], x: f64, y: f64) -> Result<(), BackendError> {
-    let areas: Vec<&Area> = areas.iter().filter(|a| a.2 > 0 && a.3 > 0).collect();
+    let areas: Vec<&Area> = areas.iter().filter(|a| has_size(a)).collect();
     if areas.is_empty() {
         return Err(BackendError::Failed(
             "the pointer has no screen area".into(),
@@ -877,8 +882,8 @@ mod tests {
         fn name(&self) -> &'static str {
             "recorder"
         }
-        fn region(&self) -> (i32, i32, u32, u32) {
-            (0, 0, 1280, 800)
+        fn areas(&self) -> Vec<Area> {
+            vec![(0, 0, 1280, 800)]
         }
         fn layout(&self) -> Option<String> {
             self.behaviour.layout.clone()
@@ -1242,6 +1247,11 @@ mod tests {
             (-100, -100, 200, 200)
         );
         assert_eq!(bounding_box(&[]), (0, 0, 0, 0));
+        // An output without a size is on no monitor, so it does not widen the region either
+        assert_eq!(
+            bounding_box(&[(0, 0, 100, 100), (5000, 5000, 0, 0)]),
+            (0, 0, 100, 100)
+        );
     }
 
     #[test]

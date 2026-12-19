@@ -39,7 +39,7 @@ stays where the pointer is is not sent; the last one is the exact target:
 | an element | The center of the element, measured in the window that contains it (not necessarily the current one) |
 
 A position that is on no monitor fails with `move target out of bounds`, also one in the gap beside a smaller
-monitor, where the compositor would move the pointer to the nearest edge. All positions are logical pixels, so a monitor
+monitor, where the compositor would move the pointer somewhere else. All positions are logical pixels, so a monitor
 at 125% scale counts as its logical size, and the monitors share one coordinate space. Where the window is on the screen comes from the
 compositor, so pointer moves need KDE (KWin) or GNOME with the [window extension](windows.md#gnome-shell-extension); elsewhere they fail with `unsupported operation` and the reason, because a
 wrong position would click the wrong thing. Presses and releases do not need it. KWin excludes the title bar that it

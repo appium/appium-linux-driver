@@ -34,10 +34,12 @@ gdbus wait --system --timeout 10 org.freedesktop.login1
 node "$root/scripts/configure-gnome-session.mjs" >/dev/null
 
 # VIRTUAL_MONITOR lists the monitors, e.g. "1280x800 1600x900"
+read -ra sizes <<<"${VIRTUAL_MONITOR:-}"
 monitors=()
-for size in ${VIRTUAL_MONITOR:-1280x800}; do
+for size in ${sizes[@]+"${sizes[@]}"}; do
   monitors+=(--virtual-monitor "$size")
 done
+[ ${#monitors[@]} -gt 0 ] || monitors=(--virtual-monitor 1280x800)
 gnome-shell --headless --wayland --no-x11 "${monitors[@]}" --wayland-display "$WAYLAND_DISPLAY" >"$log" 2>&1 &
 shell_pid=$!
 
