@@ -2,9 +2,8 @@
 title: Clipboard
 ---
 
-`linux: setClipboard` and `linux: getClipboard` set and read the text of the clipboard of the session, like the
-`macos:` methods of the Mac2 driver (see [execute methods](../reference/execute-methods.md#linux-setclipboard)).
-The content is base64 of UTF-8 text. Only the regular clipboard is used, not the primary selection of the mouse.
+`linux: setClipboard` and `linux: getClipboard` set and read the text of the clipboard of the session (see
+[execute methods](../reference/execute-methods.md#linux-setclipboard)). The content is base64 of UTF-8 text. Only the regular clipboard is used, not the primary selection of the mouse.
 
 ```python
 driver.execute_script('linux: setClipboard', {'content': base64.b64encode('héllo'.encode()).decode()})
