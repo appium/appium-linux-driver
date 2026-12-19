@@ -32,8 +32,12 @@ coordinates under Wayland.
 ## Active element
 
 `getActiveElement` returns the element with the `focused` state in the current window, or in the whole application
-when `appium:searchAllWindows` is set. When a container and its descendant are both focused, it returns the
-descendant. It fails with `no such element` if nothing is focused.
+when `appium:searchAllWindows` is set. Only the innermost focused elements count: when a container and its
+descendant are both focused, the descendant is returned. A table cell counts only when its table is focused too,
+because Qt marks the current cell of a view as focused even when the focus is in another widget. If several elements
+remain, the first one in the active window is returned, else the first one in document order. It fails with
+`no such element` if nothing is focused.
 
 Toolkits report `focused` only for the window that the compositor has activated, so a window of a session that no
 one has focused (for instance a freshly started headless session) has no active element, even after `grabFocus`.
+Each call reads the accessibility tree of the scope, like a lookup with XPath.

@@ -7,6 +7,9 @@ import type {Rect} from '../atspi/index.js';
 import type {LinuxDriver} from '../driver.js';
 import {containsSpecialKeys} from '../helper/index.js';
 
+const FOCUSED_XPATH =
+  "//*[@focused='true' and not(.//*[@focused='true']) and (@role != 'table cell' or ancestor::*[@focused='true'])]";
+
 declare module '../driver.js' {
   interface LinuxDriver {
     active(): Promise<Element>;
@@ -24,21 +27,32 @@ declare module '../driver.js' {
 }
 
 /**
- * Looks in the current window, or in the whole application when `searchAllWindows` is set. Where an element and its
- * ancestors are all focused (a table and its cell), the deepest one is returned.
+ * Looks in the current window, or in the whole application when `appium:searchAllWindows` is set. Only the innermost
+ * focused elements count, and a table cell does only if its table is focused too: Qt marks the current cell focused
+ * even when the focus is elsewhere. With several candidates, the first one in the active window wins, else the first.
  *
  * @returns The element that has the keyboard focus
  * @throws {errors.NoSuchElementError} If nothing is focused
  */
 export async function active(this: LinuxDriver): Promise<Element> {
   const {atspi, appRef} = this.requireApp();
-  const lookUp = atspi.prepareLookup('-linux predicate string', 'focused == TRUE');
-  const focused = await this.withSearchWindow(async (window) => await lookUp({appRef, window}));
-  if (focused.length === 0) {
+  const lookUp = atspi.prepareLookup('xpath', FOCUSED_XPATH);
+  const candidates = await this.withSearchWindow(async (window) => await lookUp({appRef, window}));
+  if (candidates.length === 0) {
     throw new errors.NoSuchElementError('No element has the keyboard focus');
   }
-  // Document order puts the descendants after the ancestors
-  return util.wrapElement(this.elements.register(focused[focused.length - 1]));
+  let focused = candidates[0];
+  if (candidates.length > 1) {
+    focused = await runGuarded(async () => {
+      for (const candidate of candidates) {
+        if ((await atspi.findWindowOf(appRef, candidate))?.active) {
+          return candidate;
+        }
+      }
+      return candidates[0];
+    });
+  }
+  return util.wrapElement(this.elements.register(focused));
 }
 
 /**
