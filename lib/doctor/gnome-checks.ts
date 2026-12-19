@@ -1,10 +1,10 @@
-import os from 'node:os';
 import path from 'node:path';
 
 import type {DoctorCheckResult} from '@appium/types';
 import {console as cliConsole, doctor} from 'appium/support.js';
 
 import {BUNDLED_EXTENSION, CONFIGURE_GNOME, EXTENSION_UUID} from './constants.js';
+import {getDataDirectories} from './data-directories.js';
 import {systemProbe} from './probe.js';
 import type {Probe} from './probe.js';
 import {OptionalSessionCheck} from './session-check.js';
@@ -84,12 +84,7 @@ export class OptionalGnomeExtensionCheck extends OptionalSessionCheck {
 
   /** @returns The directory of the first installation, the one of the user or a system-wide one; null if none */
   private async findInstalled(): Promise<string | null> {
-    const {XDG_DATA_HOME: data, HOME: home, XDG_DATA_DIRS: dirs} = this.probe.env;
-    const roots = [
-      data || path.join(home || os.homedir(), '.local', 'share'),
-      ...(dirs || '/usr/local/share:/usr/share').split(':').filter(Boolean),
-    ];
-    for (const root of roots) {
+    for (const root of getDataDirectories(this.probe.env)) {
       const directory = path.join(root, 'gnome-shell', 'extensions', EXTENSION_UUID);
       if (await this.probe.exists(path.join(directory, 'extension.js'))) {
         return directory;

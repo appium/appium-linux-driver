@@ -17,7 +17,8 @@ export function createProbe({env = {}, commands = {}, files = {}, directories = 
     run: async (command, args) => commands[[command, ...args].join(' ')] ?? null,
     readText: async (path) => files[path] ?? null,
     isWritableDirectory: async (path) => directories.includes(path),
-    exists: async (path) => directories.includes(path) || path in files,
+    exists: async (path) =>
+      directories.includes(path) || path in files || Object.keys(files).some((file) => file.startsWith(`${path}/`)),
     resolveRealPath: async (path) => links[path] ?? (directories.includes(path) || path in files ? path : null),
     listDirectory: async (directory) => [
       ...new Set(

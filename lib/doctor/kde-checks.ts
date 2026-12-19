@@ -1,4 +1,3 @@
-import os from 'node:os';
 import path from 'node:path';
 
 import type {DoctorCheckResult} from '@appium/types';
@@ -6,6 +5,7 @@ import {console as cliConsole, doctor} from 'appium/support.js';
 
 import {resolveHelperPath} from '../helper/index.js';
 import {CONFIGURE_KDE} from './constants.js';
+import {getDataDirectories} from './data-directories.js';
 import {isListedByKde, parseCommaList, parseDesktopEntry, parseExecProgram} from './desktop-file.js';
 import {systemProbe} from './probe.js';
 import type {Probe} from './probe.js';
@@ -108,15 +108,9 @@ export class OptionalKdeAuthorizationCheck extends OptionalSessionCheck {
     return found;
   }
 
-  /** The `applications` directories of the user and of `XDG_DATA_DIRS`; the specification ignores relative ones */
+  /** The `applications` directories of the user and of `XDG_DATA_DIRS` */
   private getApplicationDirectories(): string[] {
-    const {env} = this.probe;
-    const data =
-      env.XDG_DATA_HOME && path.isAbsolute(env.XDG_DATA_HOME)
-        ? env.XDG_DATA_HOME
-        : path.join(env.HOME || os.homedir(), '.local', 'share');
-    const dirs = (env.XDG_DATA_DIRS || '/usr/local/share:/usr/share').split(':').filter((d) => path.isAbsolute(d));
-    return [data, ...dirs].map((d) => path.join(d, 'applications'));
+    return getDataDirectories(this.probe.env).map((d) => path.join(d, 'applications'));
   }
 
   /** Whether the `TryExec` of an entry exists, as a path or in the `PATH` */
@@ -142,26 +136,29 @@ export class OptionalKdeDecorationCheck extends OptionalSessionCheck {
     if (!(await this.isKde())) {
       return doctor.okOptional('Skipped: the session is not KDE');
     }
-    const pluginDir = await findQtPluginDirectory(this.probe);
-    if (!pluginDir) {
+    const pluginDirs = await findQtPluginDirectories(this.probe);
+    if (pluginDirs.length === 0) {
       return doctor.okOptional(
-        'Skipped: the Qt 6 plugin directory was not found (neither qtpaths6 nor qmake6 answers)',
+        'Skipped: no Qt 6 plugin directory was found (qtpaths6 and qmake6 are not installed, and none of the usual ' +
+          'directories exists)',
       );
     }
     const themes: string[] = [];
-    for (const kind of KDE_DECORATION_KINDS) {
-      for (const file of await this.probe.listDirectory(path.join(pluginDir, kind))) {
-        // The Aurorae plugins load themes from files; they are not a theme themselves
-        if (file.endsWith('.so') && !file.includes('aurorae')) {
-          themes.push(file.slice(0, -'.so'.length));
+    for (const pluginDir of pluginDirs) {
+      for (const kind of KDE_DECORATION_KINDS) {
+        for (const file of await this.probe.listDirectory(path.join(pluginDir, kind))) {
+          // The Aurorae plugins load themes from files; they are not a theme themselves
+          if (file.endsWith('.so') && !file.includes('aurorae')) {
+            themes.push(file.slice(0, -'.so'.length));
+          }
         }
       }
     }
     return themes.length > 0
       ? doctor.okOptional(`KWin has a decoration theme: ${themes.join(', ')}`)
       : doctor.nokOptional(
-          `No decoration theme for KWin was found in '${pluginDir}'. Without one, an application that draws its own ` +
-            'title bar has it in its window, and pointer positions are off by its height',
+          `No decoration theme for KWin was found in ${pluginDirs.map((d) => `'${d}'`).join(', ')}. Without one, an ` +
+            'application that draws its own title bar has it in its window, and pointer positions are off by its height',
         );
   }
 
@@ -176,9 +173,30 @@ export class OptionalKdeDecorationCheck extends OptionalSessionCheck {
 /** Instance registered in the driver's doctor checks */
 export const optionalKdeDecorationCheck = new OptionalKdeDecorationCheck();
 
-/** @returns The directory of the Qt 6 plugins, which `qtpaths6` or else `qmake6` tells, or null */
-async function findQtPluginDirectory(probe: Probe): Promise<string | null> {
-  return (
-    (await probe.run('qtpaths6', ['--plugin-dir'])) || (await probe.run('qmake6', ['-query', 'QT_INSTALL_PLUGINS']))
-  );
+/**
+ * @returns The existing directories of the Qt 6 plugins: those that `qtpaths6` or else `qmake6` tells, and
+ *   `QT_PLUGIN_PATH`; when neither tool is installed, the usual places of the distributions (`/usr/lib/qt6/plugins`,
+ *   `/usr/lib64/qt6/plugins`, `/usr/lib/<architecture>-linux-gnu/qt6/plugins`)
+ */
+async function findQtPluginDirectories(probe: Probe): Promise<string[]> {
+  const told =
+    (await probe.run('qtpaths6', ['--plugin-dir'])) || (await probe.run('qmake6', ['-query', 'QT_INSTALL_PLUGINS']));
+  const candidates = [...(told ? [told] : []), ...(probe.env.QT_PLUGIN_PATH ?? '').split(':').filter(Boolean)];
+  if (!told) {
+    for (const lib of ['/usr/lib', '/usr/lib64', '/usr/local/lib']) {
+      candidates.push(path.join(lib, 'qt6', 'plugins'));
+      for (const entry of await probe.listDirectory(lib)) {
+        if (entry.includes('-linux-')) {
+          candidates.push(path.join(lib, entry, 'qt6', 'plugins'));
+        }
+      }
+    }
+  }
+  const found: string[] = [];
+  for (const candidate of new Set(candidates)) {
+    if (await probe.exists(candidate)) {
+      found.push(candidate);
+    }
+  }
+  return found;
 }

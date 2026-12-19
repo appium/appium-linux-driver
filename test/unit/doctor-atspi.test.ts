@@ -32,6 +32,30 @@ describe('OptionalAtspiPackageCheck', () => {
     assert.equal((await new OptionalAtspiPackageCheck(probe).diagnose()).ok, true);
   });
 
+  it('uses the default data directories when XDG_DATA_DIRS is set but empty', async () => {
+    const probe = createProbe({
+      env: {XDG_DATA_DIRS: ''},
+      files: {[SERVICE]: service(LAUNCHER), [LAUNCHER]: '', '/usr/libexec/at-spi2-registryd': ''},
+    });
+    assert.equal((await new OptionalAtspiPackageCheck(probe).diagnose()).ok, true);
+  });
+
+  it('ignores a relative data directory and finds the service in the data directory of the user', async () => {
+    const exec = '/home/u/atspi/at-spi-bus-launcher';
+    const probe = createProbe({
+      env: {XDG_DATA_HOME: '/home/u/share', XDG_DATA_DIRS: 'share:/nowhere'},
+      files: {
+        '/home/u/share/dbus-1/services/org.a11y.Bus.service': service(exec),
+        [exec]: '',
+        '/home/u/atspi/at-spi2-registryd': '',
+        'share/dbus-1/services/org.a11y.Bus.service': service('/relative/launcher'),
+      },
+    });
+    const result = await new OptionalAtspiPackageCheck(probe).diagnose();
+    assert.equal(result.ok, true);
+    assert.match(result.message, /\/home\/u\/atspi/);
+  });
+
   it('fails when there is no service file', async () => {
     const result = await new OptionalAtspiPackageCheck(createProbe({})).diagnose();
     assert.equal(result.ok, false);

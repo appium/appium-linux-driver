@@ -226,9 +226,33 @@ describe('OptionalKdeDecorationCheck', () => {
     assert.equal(result.ok, true);
   });
 
-  it('skips when the plugin directory cannot be found', async () => {
+  it('scans the usual directories when neither Qt tool is installed', async () => {
+    const result = await check({
+      env: KDE.env,
+      files: {'/usr/lib/x86_64-linux-gnu/qt6/plugins/org.kde.kdecoration3/org.kde.breeze.so': ''},
+    });
+    assert.equal(result.ok, true);
+    assert.match(result.message, /org\.kde\.breeze/);
+  });
+
+  it('reports a missing theme in the usual directories as well', async () => {
+    const result = await check({env: KDE.env, files: {'/usr/lib64/qt6/plugins/platforms/libqxcb.so': ''}});
+    assert.equal(result.ok, false);
+    assert.match(result.message, /'\/usr\/lib64\/qt6\/plugins'/);
+  });
+
+  it('looks in QT_PLUGIN_PATH too', async () => {
+    const result = await check({
+      env: {...KDE.env, QT_PLUGIN_PATH: '/opt/qt/plugins'},
+      commands: KDE.commands,
+      files: {[`${PLUGINS}/x`]: '', '/opt/qt/plugins/org.kde.kdecoration3/org.kde.breeze.so': ''},
+    });
+    assert.equal(result.ok, true);
+  });
+
+  it('skips when no plugin directory exists', async () => {
     const result = await check({env: KDE.env});
     assert.equal(result.ok, true);
-    assert.match(result.message, /Skipped/);
+    assert.match(result.message, /Skipped: no Qt 6 plugin directory was found/);
   });
 });

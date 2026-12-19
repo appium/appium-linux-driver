@@ -4,9 +4,9 @@ import type {AppiumLogger, DoctorCheckResult, IDoctorCheck} from '@appium/types'
 import {console as cliConsole, doctor} from 'appium/support.js';
 
 import {AtspiSession} from '../atspi/index.js';
+import {getDataDirectories} from './data-directories.js';
 import {OptionalSessionCheck} from './session-check.js';
 
-const DEFAULT_DATA_DIRS = ['/usr/local/share', '/usr/share'];
 /** The D-Bus service that starts the accessibility bus; every distribution installs its file under this name */
 const ATSPI_SERVICE = 'org.a11y.Bus.service';
 const ATSPI_REGISTRY = 'at-spi2-registryd';
@@ -58,7 +58,7 @@ export const atspiBusCheck = new AtspiBusCheck();
 export class OptionalAtspiPackageCheck extends OptionalSessionCheck {
   /** Runs the check */
   async diagnose(): Promise<DoctorCheckResult> {
-    const dataDirs = this.probe.env.XDG_DATA_DIRS?.split(':').filter(Boolean) ?? DEFAULT_DATA_DIRS;
+    const dataDirs = getDataDirectories(this.probe.env);
     const launcher = await this.findLauncher(dataDirs);
     if (!launcher) {
       return doctor.nokOptional(
