@@ -16,6 +16,10 @@
         "reason": "Mixin: the module types `this` as the driver class that attaches it."
       },
       {
+        "cycle": ["lib/commands/display.ts", "lib/driver.ts"],
+        "reason": "Mixin: the module types `this` as the driver class that attaches it."
+      },
+      {
         "cycle": ["lib/commands/element.ts", "lib/driver.ts"],
         "reason": "Mixin: the module types `this` as the driver class that attaches it."
       },
