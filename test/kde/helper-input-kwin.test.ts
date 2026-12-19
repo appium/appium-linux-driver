@@ -26,10 +26,7 @@ interface InputInfo {
 
 interface DisplayInfo {
   id: string;
-  x: number;
-  y: number;
-  width: number;
-  height: number;
+  rect: {x: number; y: number; width: number; height: number};
   pixelWidth: number;
   scale: number;
   primary: boolean;
@@ -97,10 +94,10 @@ describe('native helper - input on KWin', {timeout: 120_000}, () => {
     const {region} = await helper.request<InputInfo>('input.info');
     const {displays} = await helper.request<{displays: DisplayInfo[]}>('display.list');
     assert.ok(displays.length > 0);
-    const right = Math.max(...displays.map((d) => d.x + d.width));
-    const bottom = Math.max(...displays.map((d) => d.y + d.height));
+    const right = Math.max(...displays.map((d) => d.rect.x + d.rect.width));
+    const bottom = Math.max(...displays.map((d) => d.rect.y + d.rect.height));
     assert.deepEqual(
-      [Math.min(...displays.map((d) => d.x)), Math.min(...displays.map((d) => d.y)), right, bottom],
+      [Math.min(...displays.map((d) => d.rect.x)), Math.min(...displays.map((d) => d.rect.y)), right, bottom],
       [region.x, region.y, region.x + region.width, region.y + region.height],
     );
     assert.equal(displays.filter((d) => d.primary).length, 1, JSON.stringify(displays));

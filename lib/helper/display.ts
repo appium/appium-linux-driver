@@ -11,12 +11,8 @@ export interface DisplayInfo {
   id: string;
   /** What the compositor says about the monitor; the id if it says nothing */
   name: string;
-  /** The position of the top-left corner in logical pixels, which pointer, window and screenshot coordinates use */
-  x: number;
-  y: number;
-  /** The size in logical pixels */
-  width: number;
-  height: number;
+  /** The position and size in logical pixels, which pointer, window and screenshot coordinates use */
+  rect: {x: number; y: number; width: number; height: number};
   /** The size of the current mode in pixels, turned like the monitor */
   pixelWidth: number;
   pixelHeight: number;

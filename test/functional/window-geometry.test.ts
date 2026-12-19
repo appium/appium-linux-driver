@@ -40,19 +40,13 @@ describe('window geometry on GNOME Shell', {timeout: TEST_TIMEOUT}, () => {
   it('lists the monitor that the screen size comes from', async () => {
     const displays = (await driver.executeScript('linux: listDisplays', [])) as Array<{
       id: string;
-      x: number;
-      y: number;
-      width: number;
-      height: number;
+      rect: {x: number; y: number; width: number; height: number};
       scale: number;
       primary: boolean;
     }>;
     const screen = await readScreenSize();
     assert.equal(displays.length, 1, JSON.stringify(displays));
-    assert.deepEqual(
-      {x: displays[0].x, y: displays[0].y, width: displays[0].width, height: displays[0].height},
-      {x: 0, y: 0, ...screen},
-    );
+    assert.deepEqual(displays[0].rect, {x: 0, y: 0, ...screen});
     assert.ok(displays[0].id && displays[0].scale >= 1 && displays[0].primary);
   });
 

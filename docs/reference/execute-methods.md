@@ -47,13 +47,13 @@ Returns an array of monitors ordered by position, each with:
 |--|--|
 | `id` | The name of the connector, such as `DP-1` or `Virtual-2`; `output-<n>` if the compositor gives none |
 | `name` | What the compositor says about the monitor; the `id` if it says nothing |
-| `x`, `y`, `width`, `height` | The position and size in logical pixels, which pointer, window and screenshot coordinates use |
+| `rect` | The position and size as `{x, y, width, height}` in logical pixels, which pointer, window and screenshot coordinates use; the same shape as a window rect |
 | `pixelWidth`, `pixelHeight` | The size of the current mode in pixels, turned like the monitor |
 | `scale` | Pixels per logical pixel, such as `1.25` |
 | `primary` | `true` for the main monitor, which is exactly one. KWin and Mutter say which; if the compositor does not, it is the first by position |
 
-For example `[{"id": "DP-1", "x": 0, "y": 0, "width": 2048, "height": 1152, "scale": 1, ...}, {"id": "DP-2", "x": 2048,
-"y": 0, "width": 1280, "height": 720, "scale": 1.25, ...}]`, the first being `primary`. A smaller monitor leaves a gap in the bounding box that
+For example `[{"id": "DP-1", "rect": {"x": 0, "y": 0, "width": 2048, "height": 1152}, "scale": 1, ...}, {"id": "DP-2",
+"rect": {"x": 2048, "y": 0, "width": 1280, "height": 720}, "scale": 1.25, ...}]`, the first being `primary`. A smaller monitor leaves a gap in the bounding box that
 is on no monitor; a pointer move into it is refused.
 
 ## linux: listApplications

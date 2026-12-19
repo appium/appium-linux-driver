@@ -37,7 +37,6 @@ describe('window geometry on KWin', {timeout: 120_000}, () => {
     assert.deepEqual(actual, expected);
   };
 
-  // A maximized window leaves out what the desktop keeps for itself, such as a panel; a full screen window does not
   // The monitor that has the middle of the window; the window may be on any monitor of the session
   const monitorOf = (rect: Rect): Rect => {
     const [cx, cy] = [rect.x + rect.width / 2, rect.y + rect.height / 2];
@@ -45,6 +44,7 @@ describe('window geometry on KWin', {timeout: 120_000}, () => {
     assert.ok(monitor, `no monitor has the middle of ${JSON.stringify(rect)}`);
     return monitor;
   };
+  // A maximized window leaves out what the desktop keeps for itself, such as a panel; a full screen window does not
   const assertFillsWorkArea = (rect: Rect) => {
     const m = monitorOf(rect);
     const inside =
@@ -57,7 +57,7 @@ describe('window geometry on KWin', {timeout: 120_000}, () => {
     assert.ok(path, 'build the helper first (npm run build:helper), or point APPIUM_LINUX_HELPER to a build');
     const helper = HelperClient.start(path, {debug() {}, warn() {}} as any);
     try {
-      displays = (await helper.request<{displays: Rect[]}>('display.list')).displays;
+      displays = (await helper.request<{displays: Array<{rect: Rect}>}>('display.list')).displays.map((d) => d.rect);
     } finally {
       await helper.stop();
     }

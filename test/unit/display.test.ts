@@ -12,10 +12,7 @@ const MONITORS = [
   {
     id: 'DP-1',
     name: 'DP-1',
-    x: 0,
-    y: 0,
-    width: 2048,
-    height: 1152,
+    rect: {x: 0, y: 0, width: 2048, height: 1152},
     pixelWidth: 2048,
     pixelHeight: 1152,
     scale: 1,
@@ -24,10 +21,7 @@ const MONITORS = [
   {
     id: 'DP-2',
     name: 'DP-2',
-    x: 2048,
-    y: 0,
-    width: 1280,
-    height: 720,
+    rect: {x: 2048, y: 0, width: 1280, height: 720},
     pixelWidth: 1600,
     pixelHeight: 900,
     scale: 1.25,

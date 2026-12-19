@@ -9,6 +9,8 @@ mod wayland;
 use serde::Serialize;
 use serde_json::{json, Value};
 
+use crate::compositor::Rect;
+
 /// Why a `display.*` call failed
 #[derive(Debug)]
 pub enum DisplayError {
@@ -28,10 +30,7 @@ pub struct Display {
     /// What the compositor says about the monitor, such as its make and model; the id if it says nothing
     pub name: String,
     /// The position and size in logical pixels, which is what pointer, window and area coordinates use
-    pub x: i32,
-    pub y: i32,
-    pub width: i32,
-    pub height: i32,
+    pub rect: Rect,
     /// The size of the current mode in pixels, turned like the monitor
     pub pixel_width: i32,
     pub pixel_height: i32,
@@ -89,7 +88,7 @@ pub struct Raw {
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub fn describe(raws: &[Raw], primary: Option<&str>) -> Vec<Display> {
     let mut displays: Vec<Display> = raws.iter().filter_map(describe_one).collect();
-    displays.sort_by(|a, b| (a.x, a.y, &a.id).cmp(&(b.x, b.y, &b.id)));
+    displays.sort_by(|a, b| (a.rect.x, a.rect.y, &a.id).cmp(&(b.rect.x, b.rect.y, &b.id)));
     // A name that no monitor has is as good as none
     let index = primary
         .and_then(|name| displays.iter().position(|d| d.id == name))
@@ -147,10 +146,12 @@ fn describe_one(raw: &Raw) -> Option<Display> {
             .filter(|d| !d.is_empty())
             .map_or_else(|| id.clone(), str::to_string),
         id,
-        x,
-        y,
-        width,
-        height,
+        rect: Rect {
+            x,
+            y,
+            width,
+            height,
+        },
         pixel_width,
         pixel_height,
         scale: scale_of(pixel_width, width),
@@ -195,9 +196,25 @@ mod tests {
         assert_eq!(displays.len(), 1);
         let d = &displays[0];
         assert_eq!((d.id.as_str(), d.name.as_str()), ("Virtual-2", "Virtual-2"));
-        assert_eq!((d.x, d.y, d.width, d.height), (2048, 0, 1280, 720));
+        assert_eq!(
+            d.rect,
+            Rect {
+                x: 2048,
+                y: 0,
+                width: 1280,
+                height: 720
+            }
+        );
         assert_eq!((d.pixel_width, d.pixel_height), (1600, 900));
         assert_eq!(d.scale, 1.25);
+        // The rect is nested like the rect of a window, and the other fields are in camel case
+        let json = serde_json::to_value(d).unwrap();
+        assert_eq!(
+            json["rect"],
+            json!({"x": 2048, "y": 0, "width": 1280, "height": 720})
+        );
+        assert_eq!(json["pixelWidth"], 1600);
+        assert_eq!(json["primary"], true);
     }
 
     #[test]
@@ -240,7 +257,15 @@ mod tests {
         old.geometry_position = Some((10, 20));
         old.integer_scale = 2;
         let d = &describe(&[old], None)[0];
-        assert_eq!((d.x, d.y, d.width, d.height), (10, 20, 1280, 800));
+        assert_eq!(
+            d.rect,
+            Rect {
+                x: 10,
+                y: 20,
+                width: 1280,
+                height: 800
+            }
+        );
         assert_eq!(d.scale, 2.0);
     }
 
