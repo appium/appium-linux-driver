@@ -2,7 +2,9 @@
 # Runs the same on Apple Silicon (arm64) and CI (amd64).  See docs/guides/headless-sessions.md
 # Stages: `gnome` is the test image; `kde` adds KWin (Plasma's compositor) and KCalc, a Qt application.
 # Build one with `docker build --target gnome|kde`; without a target the last stage, `kde`, is built.
-FROM ubuntu:26.04 AS gnome
+# UBUNTU_IMAGE=ubuntu:devel builds the image with the newest GNOME Shell, see .github/workflows/gnome-shell-watch.yml
+ARG UBUNTU_IMAGE=ubuntu:26.04
+FROM ${UBUNTU_IMAGE} AS gnome
 ENV DEBIAN_FRONTEND=noninteractive
 # The e2e image runs against the sources; the install hook would only add a needless cargo build
 ENV APPIUM_LINUX_SKIP_HELPER_BUILD=1

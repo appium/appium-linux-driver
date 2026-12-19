@@ -54,6 +54,14 @@ scripts/ci/run-e2e.sh                           # GNOME
 
 The tests read the size of the screen from the session, so a VM window of any size works.
 
+### New GNOME Shell versions
+
+GNOME Shell loads the window extension only if `native/shell-extension/metadata.json` lists its major version, and GNOME
+releases one in March and one in September. The GNOME functional tests run on Ubuntu 26.04 and, without holding a pull
+request back, on `ubuntu:devel`, which has the newest GNOME Shell that Ubuntu packages. When the second one fails or a
+newer GNOME Shell is in it, check the extension against that version and list it in the metadata. Try it locally with
+`UBUNTU_IMAGE=ubuntu:devel docker/run-in-docker.sh '...'`.
+
 ## Developing on macOS
 
 The driver talks to the accessibility bus and the native helper to the compositor, so both need Linux. The TypeScript

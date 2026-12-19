@@ -6,6 +6,7 @@
 # Works with Colima: export DOCKER_HOST=unix://$HOME/.colima/default/docker.sock
 # IMAGE_TARGET selects the stage of docker/Dockerfile, `gnome` (default) or `kde`;
 # SKIP_IMAGE_BUILD=1 uses the image that is already loaded (CI builds it with a layer cache);
+# UBUNTU_IMAGE=<image> builds on another base image than the default (ubuntu:devel has the newest GNOME Shell);
 # NPM_CACHE_DIR and CARGO_CACHE_DIR=<directory> keep the npm cache and the cargo registry and build output there
 # instead of in named volumes (CI restores them between runs).
 set -euo pipefail
@@ -16,7 +17,7 @@ image="appium-linux-driver-$target"
 # KWin needs SYS_NICE; GNOME does not
 caps=()
 [ "$target" != kde ] || caps=(--cap-add=SYS_NICE)
-[ -n "${SKIP_IMAGE_BUILD:-}" ] || docker build --target "$target" -t "$image" "$root/docker"
+[ -n "${SKIP_IMAGE_BUILD:-}" ] || docker build --target "$target" ${UBUNTU_IMAGE:+--build-arg "UBUNTU_IMAGE=$UBUNTU_IMAGE"} -t "$image" "$root/docker"
 docker run --rm ${caps[@]+"${caps[@]}"} -v "$root":/src:ro -v "${NPM_CACHE_DIR:-appium-linux-driver-npm-cache}":/home/tester/.npm \
   -v "${CARGO_CACHE_DIR:-appium-linux-driver-cargo-cache}":/home/tester/.cargo-cache \
   -e CARGO_HOME=/home/tester/.cargo-cache -e CARGO_TARGET_DIR=/home/tester/.cargo-cache/target \
