@@ -20,11 +20,20 @@ launches (with `appium:appPath` or [`linux: launchApp`](../reference/execute-met
 `--remote-debugging-port=<port>`. The port is the same for the whole session, so only one app at a time can offer
 web views.
 
+!!! warning
+
+    The debugging port has no authentication: every local user can read the pages of the app and drive them through
+    it. It listens on `127.0.0.1` only. Use web views on hosts that you trust, such as a test machine.
+
 An app that is already running (`appium:noReset` or `appium:processId`) may not have the flag, so the port is given
 with [`appium:webviewDevtoolsPort`](../reference/capabilities.md#web-context), and the app must have been started with it. The
-session fails without it. Chromium needs its own profile directory to start a second instance, so
-`appium:arguments` may carry `--user-data-dir=/tmp/profile`. Electron apps also need
-`--force-renderer-accessibility` for the native tree.
+session fails without it.
+
+Chrome 136 and later ignores `--remote-debugging-port` when it runs with its default user data directory, so a Chrome
+that the driver starts needs a directory of its own, such as a fresh one from `mktemp -d`, in `appium:arguments`
+(`--user-data-dir=<directory>`). Without it, the web views are not listed. That also lets a second instance start next
+to a running one. Electron and CEF apps are not affected. Electron apps need `--force-renderer-accessibility` for the
+native tree.
 
 ## Contexts
 
@@ -43,7 +52,9 @@ So the web view gives the DOM page source, the W3C locator strategies (CSS and X
 driver-specific ones such as `-linux predicate string`.
 
 The native context is back with `NATIVE_APP`, which stops the Chromedriver, and also when the application under test
-changes or ends, or when the Chromedriver exits. A switch to another web view replaces the Chromedriver.
+changes, is terminated or exits (the driver notices that at the next command), or when the Chromedriver exits. A switch
+to another web view replaces the Chromedriver once the new one runs, so a switch that fails leaves the current context
+as it was; a switch to the web view that is selected does nothing.
 
 ## Managing Chromedriver
 

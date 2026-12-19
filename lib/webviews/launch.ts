@@ -3,7 +3,7 @@ import {errors} from 'appium/driver.js';
 import {net} from 'appium/support.js';
 
 /** The command line flag that makes a Chromium-based app serve the DevTools protocol */
-export const DEBUGGING_PORT_FLAG = '--remote-debugging-port';
+const DEBUGGING_PORT_FLAG = '--remote-debugging-port';
 /** The host of the debugging endpoints: they are never reached over the network */
 export const CDP_HOST = '127.0.0.1';
 const PORT_RANGE_START = 10_900;
@@ -74,15 +74,25 @@ function removeDebuggingPortArgs(args: readonly string[]): string[] {
   return result;
 }
 
-// Probing is async, so a port is reserved right after it is found
+// Probing does not reserve a port, so the start is random: processes that start sessions together do not all try the first one
 async function reserveFreePort(): Promise<number> {
-  for (let start = PORT_RANGE_START; start <= PORT_RANGE_END; start++) {
-    const port = await net.getFreePort({port: [start, PORT_RANGE_END], host: CDP_HOST});
+  const count = PORT_RANGE_END - PORT_RANGE_START + 1;
+  const offset = Math.floor(Math.random() * count);
+  for (let i = 0; i < count; i++) {
+    const port = PORT_RANGE_START + ((offset + i) % count);
+    if (reservedPorts.has(port)) {
+      continue;
+    }
+    try {
+      await net.getFreePort({port, host: CDP_HOST});
+    } catch {
+      continue; // in use
+    }
+    // Probing is async: another session may have taken the port meanwhile
     if (!reservedPorts.has(port)) {
       reservedPorts.add(port);
       return port;
     }
-    start = port;
   }
   throw new errors.InvalidArgumentError(`No free port for the web views in ${PORT_RANGE_START}..${PORT_RANGE_END}`);
 }

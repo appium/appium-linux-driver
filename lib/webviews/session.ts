@@ -1,21 +1,20 @@
 import path from 'node:path';
 
-import type {AppiumLogger, HTTPBody, HTTPMethod, StringRecord, TimeoutValue} from '@appium/types';
-import {Chromedriver} from 'appium-chromedriver';
-import type {ChromedriverOpts} from 'appium-chromedriver';
+import type {AppiumLogger, HTTPBody, HTTPMethod, RouteMatcher, StringRecord, TimeoutValue} from '@appium/types';
+import type {Chromedriver, ChromedriverOpts} from 'appium-chromedriver';
 import {errors} from 'appium/driver.js';
 import {net} from 'appium/support.js';
 
 import {getModuleRoot} from '../utils/index.js';
-import {CDP_HOST, pickWebviewPort, releaseWebviewPort, setDebuggingPort} from './webview-launch.js';
+import {CDP_HOST, pickWebviewPort, releaseWebviewPort, setDebuggingPort} from './launch.js';
 
 /** The name of the context of the accessibility tree */
-export const NATIVE_APP = 'NATIVE_APP';
+const NATIVE_APP = 'NATIVE_APP';
 /** The prefix of the name of a context of a web view; the rest is the id of its page */
-export const WEBVIEW_PREFIX = 'WEBVIEW_';
+const WEBVIEW_PREFIX = 'WEBVIEW_';
 
 /** A debuggable target reported by the CDP `/json/list` endpoint */
-export interface CdpPage {
+interface CdpPage {
   id: string;
   type: string;
   title?: string;
@@ -25,7 +24,7 @@ export interface CdpPage {
 }
 
 /** What the session reads of the driver */
-export interface WebViewHost {
+interface WebViewHost {
   readonly log: AppiumLogger;
   readonly opts: StringRecord;
   readonly basePath: string;
@@ -35,12 +34,18 @@ export interface WebViewHost {
   isFeatureEnabled(name: string): boolean;
 }
 
-/** The timeouts to hand to Chromedriver; a missing one is left as it is */
-export interface TimeoutValues {
-  script?: TimeoutValue;
-  pageLoad?: TimeoutValue;
-  implicit?: TimeoutValue;
-}
+/** Everything but the driver's own routes goes to Chromedriver while a web view is selected, including find and `execute/async` */
+export const WEBVIEW_PROXY_AVOID_LIST: RouteMatcher[] = [
+  ['GET', new RegExp('^/session/[^/]+/appium')],
+  ['POST', new RegExp('^/session/[^/]+/appium')],
+  ['GET', new RegExp('^/session/[^/]+/context')],
+  ['POST', new RegExp('^/session/[^/]+/context')],
+  ['POST', new RegExp('^/session/[^/]+/execute$')],
+  ['POST', new RegExp('^/session/[^/]+/execute/sync$')],
+  // Handled by the driver to keep the session timeouts across contexts
+  ['GET', new RegExp('^/session/[^/]+/timeouts$')],
+  ['POST', new RegExp('^/session/[^/]+/timeouts$')],
+];
 
 const CHROMEDRIVER_AUTODOWNLOAD_FEATURE = 'chromedriver_autodownload';
 const CHROMEDRIVER_ANY_EXECUTABLE_FEATURE = 'chromedriver_allow_any_executable';
@@ -57,18 +62,31 @@ export class WebViewSession {
   private pageId: string | null = null;
   private port: number | null = null;
   private pickedPort = false;
+  /** The Chromedriver that was found for a browser, so that the next one for it need not look for it again */
+  private found: {browser: string; executable: string} | null = null;
+  /** What the last request to the debugging endpoint ended with; null if it answered */
+  private endpointError: string | null = null;
   /** The Chromedrivers that are being stopped in the background; their processes may still exist */
   private readonly stopping = new Set<Promise<void>>();
 
-  constructor(private readonly host: WebViewHost) {}
+  /**
+   * @param host - The driver
+   * @param isAppRunning - Tells whether the application under test is running, as a web view ends with it
+   */
+  constructor(
+    private readonly host: WebViewHost,
+    private readonly isAppRunning: () => boolean,
+  ) {}
 
   /** @returns Whether the commands go to Chromedriver, which they do while a web view is selected */
   get isActive(): boolean {
+    this.dropIfAppExited();
     return this.chromedriver !== null;
   }
 
   /** @returns `NATIVE_APP`, or `WEBVIEW_<id>` of the selected web view */
   get contextName(): string {
+    this.dropIfAppExited();
     return this.pageId === null ? NATIVE_APP : `${WEBVIEW_PREFIX}${this.pageId}`;
   }
 
@@ -90,6 +108,7 @@ export class WebViewSession {
 
   /** @returns `NATIVE_APP` followed by one `WEBVIEW_<id>` entry per page that the app exposes */
   async listContexts(): Promise<string[]> {
+    this.dropIfAppExited();
     if (!this.isEnabled()) {
       return [NATIVE_APP];
     }
@@ -98,20 +117,22 @@ export class WebViewSession {
   }
 
   /**
-   * @param waitMs - How long to wait for at least one web view to appear
+   * @param waitMs - How long to wait for at least one web view to appear, in milliseconds
    * @returns The contexts with the details of each web view
    * @throws {errors.InvalidArgumentError} If web views are not enabled
    */
   async describeContexts(waitMs: number): Promise<{id: string; [key: string]: unknown}[]> {
     this.assertEnabled();
     const deadline = Date.now() + waitMs;
-    let pages = await this.readPages(CDP_REQUEST_TIMEOUT_MS);
+    // A hung endpoint must not hold the command past the time that it was given
+    const requestTimeout = () =>
+      waitMs > 0
+        ? Math.min(CDP_REQUEST_TIMEOUT_MS, Math.max(MIN_CDP_REQUEST_TIMEOUT_MS, deadline - Date.now()))
+        : CDP_REQUEST_TIMEOUT_MS;
+    let pages = await this.readPages(requestTimeout());
     while (!pages.length && Date.now() < deadline) {
       await new Promise((resolve) => setTimeout(resolve, Math.min(WEBVIEW_POLL_INTERVAL_MS, deadline - Date.now())));
-      // A hung endpoint must not hold the command past the time that it was given
-      pages = await this.readPages(
-        Math.min(CDP_REQUEST_TIMEOUT_MS, Math.max(MIN_CDP_REQUEST_TIMEOUT_MS, deadline - Date.now())),
-      );
+      pages = await this.readPages(requestTimeout());
     }
     return [{id: NATIVE_APP}, ...pages.map((page) => ({...page, id: `${WEBVIEW_PREFIX}${page.id}`}))];
   }
@@ -131,9 +152,18 @@ export class WebViewSession {
     }
     this.assertEnabled();
     const pageId = name.startsWith(WEBVIEW_PREFIX) ? name.slice(WEBVIEW_PREFIX.length) : name;
+    this.dropIfAppExited();
     const page = (await this.readPages(CDP_REQUEST_TIMEOUT_MS)).find((p) => p.id === pageId);
     if (!page) {
-      throw new errors.InvalidArgumentError(`Web view not found: ${name}`);
+      throw new errors.InvalidArgumentError(
+        `Web view not found: ${name}` +
+          (this.endpointError
+            ? `. The debugging endpoint at ${CDP_HOST}:${this.port} does not answer: ${this.endpointError}`
+            : ''),
+      );
+    }
+    if (this.chromedriver && this.pageId === page.id) {
+      return; // already there
     }
     const browser = await this.readBrowser();
     if (/\bEdg\//.test(browser ?? '')) {
@@ -142,7 +172,13 @@ export class WebViewSession {
     await this.settleStops();
 
     const port = String(await net.getFreePort({host: CDP_HOST})); // each Chromedriver has its own
-    const cd = new Chromedriver(getChromedriverOpts(this.host, browser, port));
+    const {Chromedriver} = await import('appium-chromedriver'); // it is heavy, and most sessions have no web view
+    const opts = getChromedriverOpts(this.host, browser, port);
+    // The one that was found for this browser is used again, without looking at the executables once more
+    if (this.found && this.found.browser === browser && !opts.executable) {
+      opts.executable = this.found.executable;
+    }
+    const cd = new Chromedriver(opts);
     cd.on(Chromedriver.EVENT_CHANGED, (msg: {state: string}) => {
       // An unexpected exit must not leave the proxy pointing at a dead process
       if (msg.state === Chromedriver.STATE_STOPPED && this.chromedriver === cd) {
@@ -155,19 +191,21 @@ export class WebViewSession {
       await cd.start({'goog:chromeOptions': {debuggerAddress: `${CDP_HOST}:${this.port}`}});
       await selectPage(cd, page.id);
       // Timeouts belong to the session, but a new Chromedriver session starts with its defaults
-      await cd.jwproxy.command('/timeouts', 'POST', {
-        implicit: this.host.implicitWaitMs,
-        pageLoad: this.host.pageLoadTimeoutMs,
-        script: this.host.scriptTimeoutMs,
-      });
+      await cd.jwproxy.command('/timeouts', 'POST', this.currentTimeouts());
     } catch (e) {
       await this.stopQuietly(cd);
       throw e;
     }
+    if (browser && cd.chromedriver) {
+      this.found = {browser, executable: cd.chromedriver};
+    }
     const previous = this.chromedriver;
     this.chromedriver = cd;
     this.pageId = page.id;
-    await this.stopQuietly(previous);
+    // The new context is usable already; the next start waits for the old process
+    if (previous) {
+      void this.stopInBackground(previous);
+    }
   }
 
   /** Goes back to the native context and waits for Chromedriver to stop */
@@ -180,6 +218,7 @@ export class WebViewSession {
 
   /** Goes back to the native context at once; Chromedriver is stopped in the background */
   release(): void {
+    this.found = null;
     const cd = this.chromedriver;
     this.forget();
     if (cd) {
@@ -190,6 +229,7 @@ export class WebViewSession {
   /** Ends the use of web views by the session: stops Chromedriver and frees the port */
   async dispose(): Promise<void> {
     await this.leave();
+    this.found = null;
     if (this.pickedPort) {
       releaseWebviewPort(this.port);
     }
@@ -203,7 +243,7 @@ export class WebViewSession {
   }
 
   /** Sends a command to the Chromedriver of the selected web view */
-  async command(url: string, method: HTTPMethod, body: HTTPBody = null): Promise<any> {
+  async sendCommand(url: string, method: HTTPMethod, body: HTTPBody = null): Promise<any> {
     return await this.requireChromedriver().jwproxy.command(url, method, body);
   }
 
@@ -213,21 +253,25 @@ export class WebViewSession {
     return (cd.proxyReq as (...a: any[]) => any).apply(cd, args);
   }
 
-  /** Sets the timeouts of the Chromedriver of the selected web view, as far as it goes: a failure is logged */
-  async mirrorTimeouts(values: TimeoutValues): Promise<void> {
+  /** Gives the Chromedriver of the selected web view the timeouts of the session, as far as it goes: a failure is logged */
+  async mirrorTimeouts(): Promise<void> {
     if (!this.chromedriver) {
       return;
     }
-    for (const [name, value] of Object.entries(values)) {
-      if (value === undefined) {
-        continue;
-      }
-      try {
-        await this.chromedriver.jwproxy.command('/timeouts', 'POST', {[name]: value});
-      } catch (e) {
-        this.host.log.warn(`Cannot set the ${name} timeout of the web view: ${(e as Error).message}`);
-      }
+    try {
+      await this.chromedriver.jwproxy.command('/timeouts', 'POST', this.currentTimeouts());
+    } catch (e) {
+      this.host.log.warn(`Cannot set the timeouts of the web view: ${(e as Error).message}`);
     }
+  }
+
+  /** The timeouts of the session, including an explicit `null` (no timeout) */
+  private currentTimeouts(): {implicit: TimeoutValue; pageLoad: TimeoutValue; script: TimeoutValue} {
+    return {
+      implicit: this.host.implicitWaitMs,
+      pageLoad: this.host.pageLoadTimeoutMs,
+      script: this.host.scriptTimeoutMs,
+    };
   }
 
   private isEnabled(): boolean {
@@ -245,6 +289,14 @@ export class WebViewSession {
       throw new errors.UnknownError('There is no web view selected');
     }
     return this.chromedriver;
+  }
+
+  /** The web view ends with its app, and Chromedriver, which is attached to the browser, does not notice it */
+  private dropIfAppExited(): void {
+    if (this.chromedriver && !this.isAppRunning()) {
+      this.host.log.warn('The application under test has exited. Switching back to the native context');
+      this.release();
+    }
   }
 
   private forget(): void {
@@ -301,8 +353,11 @@ export class WebViewSession {
       if (!response.ok) {
         throw new Error(`HTTP ${response.status}`);
       }
-      return await response.json();
+      const body = await response.json();
+      this.endpointError = null;
+      return body;
     } catch (e) {
+      this.endpointError = (e as Error).message;
       this.host.log.debug(`CDP request to ${CDP_HOST}:${this.port}${endpoint} failed: ${(e as Error).message}`);
       return null;
     }
@@ -316,6 +371,7 @@ export class WebViewSession {
  * @returns The options of a Chromedriver. The download needs the `chromedriver_autodownload` feature, and an executable
  *   that is not a known build the `chromedriver_allow_any_executable` one.
  */
+/** @internal Exported for the tests of the options */
 export function getChromedriverOpts(host: WebViewHost, browser: string | null, port: string): ChromedriverOpts {
   const {chromedriverExecutable, chromedriverExecutableDir} = host.opts as {
     chromedriverExecutable?: string;

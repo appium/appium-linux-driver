@@ -5,9 +5,9 @@ import {after, describe, it} from 'node:test';
 
 import {linuxLaunchApp} from '../../lib/commands/applications.js';
 import {execute} from '../../lib/commands/execute.js';
-import {pickWebviewPort, releaseWebviewPort, setDebuggingPort} from '../../lib/commands/webview-launch.js';
-import {getChromedriverOpts} from '../../lib/commands/webview-session.js';
 import {LinuxDriver} from '../../lib/driver.js';
+import {pickWebviewPort, releaseWebviewPort, setDebuggingPort} from '../../lib/webviews/launch.js';
+import {getChromedriverOpts} from '../../lib/webviews/session.js';
 
 const log = {warn: () => {}, debug: () => {}} as any;
 
@@ -66,15 +66,24 @@ describe('web view contexts', () => {
       assert.equal(await pickWebviewPort({webviewEnabled: true, webviewDevtoolsPort: 9333}, false), 9333);
     });
 
-    it('picks a different port for each session until it is released', async () => {
-      const first = await pickWebviewPort({webviewEnabled: true}, false);
-      const second = await pickWebviewPort({webviewEnabled: true}, false);
-      assert.ok(first && second);
-      assert.notEqual(first, second);
-      releaseWebviewPort(first);
-      assert.equal(await pickWebviewPort({webviewEnabled: true}, false), first);
-      releaseWebviewPort(first);
-      releaseWebviewPort(second);
+    it('picks a different port for each session', async () => {
+      const ports: number[] = [];
+      for (let i = 0; i < 10; i++) {
+        ports.push((await pickWebviewPort({webviewEnabled: true}, false)) as number);
+      }
+      assert.equal(new Set(ports).size, ports.length);
+      assert.ok(ports.every((port) => port >= 10_900 && port <= 11_000));
+      ports.forEach(releaseWebviewPort);
+    });
+
+    it('does not pick a port that is in use', async () => {
+      const busy = await serveCdp([]);
+      const ports: number[] = [];
+      for (let i = 0; i < 5; i++) {
+        ports.push((await pickWebviewPort({webviewEnabled: true}, false)) as number);
+      }
+      assert.ok(!ports.includes(busy));
+      ports.forEach(releaseWebviewPort);
     });
 
     it('requires the port for an app that may already run', async () => {
@@ -141,6 +150,18 @@ describe('web view contexts', () => {
       assert.ok(Date.now() - started < 3000);
     });
 
+    it('rejects a wait that is not a non-negative number', async () => {
+      const driver = await createDriver(undefined, await serveCdp([]));
+      for (const wait of ['abc', -1, Number.NaN]) {
+        await assert.rejects(driver.linuxGetContexts(wait as any), /waitForWebviewMs/);
+      }
+    });
+
+    it('takes a numeric string for the wait', async () => {
+      const driver = await createDriver(undefined, await serveCdp([]));
+      assert.deepEqual(await driver.linuxGetContexts('0' as any), [{id: 'NATIVE_APP'}]);
+    });
+
     it('requires webviewEnabled for the details', async () => {
       await assert.rejects(async () => await (await createDriver({})).linuxGetContexts(), /webviewEnabled/);
     });
@@ -158,6 +179,25 @@ describe('web view contexts', () => {
         await serveCdp([{id: 'A', type: 'page'}], {Browser: 'Edg/150.0.0.1'}),
       );
       await assert.rejects(driver.setContext('WEBVIEW_A'), /Edge/);
+    });
+
+    it('says that the debugging endpoint does not answer', async () => {
+      const driver = await createDriver(undefined, 1);
+      await assert.rejects(driver.setContext('WEBVIEW_X'), /Web view not found: WEBVIEW_X.*does not answer/);
+    });
+
+    it('does not start another Chromedriver for the web view that is selected', async () => {
+      const driver = await createDriver(undefined, await serveCdp([{id: 'A', type: 'page'}]));
+      let stopped = 0;
+      select(
+        driver,
+        createFakeChromedriver([], async () => {
+          stopped++;
+        }),
+      );
+      await driver.setContext('WEBVIEW_A');
+      assert.equal(stopped, 0);
+      assert.equal(driver.proxyActive(), true);
     });
 
     it('requires webviewEnabled', async () => {
@@ -243,43 +283,34 @@ describe('web view contexts', () => {
   });
 
   describe('timeouts', () => {
-    it('keeps the timeouts in the driver and mirrors them to Chromedriver', async () => {
+    it('keeps the timeouts in the driver and gives them all to Chromedriver', async () => {
       const driver = await createDriver();
       const calls: unknown[][] = [];
       select(driver, createFakeChromedriver(calls));
       await driver.timeouts(undefined, undefined, 3000, 4000, 5000);
       assert.equal(driver.implicitWaitMs, 5000);
-      assert.deepEqual(calls, [
-        ['/timeouts', 'POST', {script: 3000}],
-        ['/timeouts', 'POST', {pageLoad: 4000}],
-        ['/timeouts', 'POST', {implicit: 5000}],
-      ]);
+      assert.deepEqual(calls, [['/timeouts', 'POST', {script: 3000, pageLoad: 4000, implicit: 5000}]]);
     });
 
-    it('mirrors legacy timeouts, but not a legacy call without a value', async () => {
+    it('gives Chromedriver the timeouts of the legacy form as well', async () => {
       const driver = await createDriver();
       const calls: unknown[][] = [];
       select(driver, createFakeChromedriver(calls));
       await driver.timeouts('implicit', 5000);
-      assert.deepEqual(calls, [['/timeouts', 'POST', {implicit: 5000}]]);
+      assert.equal((calls[0][2] as any).implicit, 5000);
     });
 
-    it('sets what it can when Chromedriver fails on one of them', async () => {
+    it('does not fail when Chromedriver does not take the timeouts', async () => {
       const driver = await createDriver();
-      const calls: unknown[][] = [];
       select(driver, {
         jwproxy: {
-          command: async (...args: unknown[]) => {
-            calls.push(args);
-            if ((args[2] as any).script) {
-              throw new Error('boom');
-            }
+          command: async () => {
+            throw new Error('boom');
           },
         },
       });
       await driver.timeouts(undefined, undefined, 3000, 4000, 5000);
       assert.equal(driver.implicitWaitMs, 5000);
-      assert.equal(calls.length, 3);
     });
 
     it('answers both timeout routes itself', async () => {
@@ -306,6 +337,19 @@ describe('web view contexts', () => {
       assert.ok(handled('POST', '/session/s/context'));
       assert.ok(!handled('POST', '/session/s/execute/async'));
       assert.ok(!handled('POST', '/session/s/elements'));
+    });
+
+    it('goes back to the native context when the application under test has exited', async () => {
+      const driver = await createDriver();
+      let running = true;
+      driver.isAppRunning = () => running;
+      driver.setApplication({ref: {bus: ':1', path: '/a'}, name: 'a', pid: 1} as any);
+      select(driver, createFakeChromedriver());
+      assert.equal(driver.proxyActive(), true);
+      running = false;
+      assert.equal(await driver.getCurrentContext(), 'NATIVE_APP');
+      assert.equal(driver.proxyActive(), false);
+      assert.deepEqual(await driver.getContexts(), ['NATIVE_APP']);
     });
 
     it('refuses to proxy without a web view', async () => {

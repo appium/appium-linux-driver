@@ -1,3 +1,5 @@
+import {errors} from 'appium/driver.js';
+
 import type {LinuxDriver} from '../driver.js';
 
 declare module '../driver.js' {
@@ -35,11 +37,15 @@ export async function setContext(this: LinuxDriver, name?: string | null): Promi
  * `linux: getContexts`: the same as `getContexts`, with the details of each web view.
  *
  * @param waitForWebviewMs - How long to wait for at least one web view to appear
- * @throws {errors.InvalidArgumentError} If web views are not enabled
+ * @throws {errors.InvalidArgumentError} If web views are not enabled, or the time is not a non-negative number
  */
 export async function linuxGetContexts(
   this: LinuxDriver,
   waitForWebviewMs = 0,
 ): Promise<{id: string; [key: string]: unknown}[]> {
-  return await this.webviews.describeContexts(waitForWebviewMs);
+  const waitMs = Number(waitForWebviewMs);
+  if (!Number.isFinite(waitMs) || waitMs < 0) {
+    throw new errors.InvalidArgumentError(`'waitForWebviewMs' must be a non-negative number`);
+  }
+  return await this.webviews.describeContexts(waitMs);
 }

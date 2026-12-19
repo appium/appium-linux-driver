@@ -12,7 +12,6 @@ import type {
   W3CDriverCaps,
 } from '@appium/types';
 import {BaseDriver, errors} from 'appium/driver.js';
-import {util} from 'appium/support.js';
 
 import {
   AppManager,
@@ -57,7 +56,6 @@ import {
   linuxTakeWindowScreenshot,
 } from './commands/screenshot.js';
 import {getPageSource} from './commands/source.js';
-import {WebViewSession} from './commands/webview-session.js';
 import {
   activateApplicationWindow,
   fullScreenWindow,
@@ -78,19 +76,7 @@ import type {LinuxConstraints} from './constraints.js';
 import {ElementRegistry} from './element-registry.js';
 import {executeMethodMap} from './execute-method-map.js';
 import {HelperManager, createHelperLauncher} from './helper/index.js';
-
-// Everything but the driver's own routes goes to Chromedriver in a web view, including find and `execute/async`
-const WEBVIEW_NO_PROXY: RouteMatcher[] = [
-  ['GET', new RegExp('^/session/[^/]+/appium')],
-  ['POST', new RegExp('^/session/[^/]+/appium')],
-  ['GET', new RegExp('^/session/[^/]+/context')],
-  ['POST', new RegExp('^/session/[^/]+/context')],
-  ['POST', new RegExp('^/session/[^/]+/execute$')],
-  ['POST', new RegExp('^/session/[^/]+/execute/sync$')],
-  // Handled by the driver to keep the session timeouts across contexts
-  ['GET', new RegExp('^/session/[^/]+/timeouts$')],
-  ['POST', new RegExp('^/session/[^/]+/timeouts$')],
-];
+import {WEBVIEW_PROXY_AVOID_LIST, WebViewSession} from './webviews/index.js';
 
 type LinuxDriverOpts = DriverOpts<LinuxConstraints>;
 type LinuxDriverCaps = DriverCaps<LinuxConstraints>;
@@ -121,7 +107,7 @@ export class LinuxDriver
   /** @internal The native helper, started by the first command that needs it; tests may set a stand-in */
   helper = new HelperManager(createHelperLauncher(() => this.log));
   /** @internal The web views of the application under test, and the debugging port that they are reached by */
-  webviews = new WebViewSession(this);
+  webviews = new WebViewSession(this, () => !this.appInfo || this.isAppRunning(this.appInfo));
 
   private appInfo: AppInfo | null = null;
 
@@ -139,7 +125,7 @@ export class LinuxDriver
 
   /** @returns The routes that the driver handles itself while a web view is selected */
   override getProxyAvoidList(_sessionId?: string): RouteMatcher[] {
-    return WEBVIEW_NO_PROXY;
+    return WEBVIEW_PROXY_AVOID_LIST;
   }
 
   /** @returns Always true: the commands can go to Chromedriver */
@@ -154,7 +140,7 @@ export class LinuxDriver
 
   /** Sends a command to Chromedriver, while a web view is selected; Appium does it for the commands of plugins */
   async proxyCommand(url: string, method: HTTPMethod, body: HTTPBody = null): Promise<any> {
-    return await this.webviews.command(url, method, body);
+    return await this.webviews.sendCommand(url, method, body);
   }
 
   /** Keeps the timeouts here, as they belong to the session, and mirrors them to Chromedriver while a web view is selected */
@@ -167,17 +153,7 @@ export class LinuxDriver
     command?: number,
   ): Promise<void> {
     await super.timeouts(type, ms, script, pageLoad, implicit, command);
-    if (type && typeof type === 'string' && util.hasValue(ms)) {
-      // The deprecated form is validated by the base driver; it is only mapped for mirroring
-      const legacyMs = this.parseTimeoutArgument(ms);
-      await this.webviews.mirrorTimeouts({
-        script: type === 'script' ? legacyMs : undefined,
-        pageLoad: type === 'page load' ? legacyMs : undefined,
-        implicit: type === 'implicit' ? legacyMs : undefined,
-      });
-    } else {
-      await this.webviews.mirrorTimeouts({script, pageLoad, implicit});
-    }
+    await this.webviews.mirrorTimeouts();
   }
 
   /**
