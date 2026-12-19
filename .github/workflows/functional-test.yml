@@ -23,16 +23,32 @@ jobs:
   e2e:
     name: e2e (headless ${{ matrix.label }})
     runs-on: ubuntu-latest
+    # The newest GNOME Shell comes with Ubuntu's development release, whose packages change under us: it reports a
+    # break of the extension early, but does not hold a pull request back
+    continue-on-error: ${{ matrix.experimental }}
     strategy:
       fail-fast: false
       matrix:
         include:
         - label: GNOME
           target: gnome
+          base: ubuntu:26.04
+          scope: gnome
+          experimental: false
+          session: headless-gnome.sh
+          tests: run-e2e.sh
+        - label: GNOME on Ubuntu devel
+          target: gnome
+          base: ubuntu:devel
+          scope: gnome-devel
+          experimental: true
           session: headless-gnome.sh
           tests: run-e2e.sh
         - label: KDE
           target: kde
+          base: ubuntu:26.04
+          scope: kde
+          experimental: false
           session: headless-kwin.sh
           tests: run-kde-e2e.sh
     steps:
@@ -44,10 +60,11 @@ jobs:
       with:
         context: docker
         target: ${{ matrix.target }}
+        build-args: UBUNTU_IMAGE=${{ matrix.base }}
         load: true
         tags: appium-linux-driver-${{ matrix.target }}
-        cache-from: type=gha,scope=${{ matrix.target }}
-        cache-to: type=gha,mode=max,scope=${{ matrix.target }}
+        cache-from: type=gha,scope=${{ matrix.scope }}
+        cache-to: type=gha,mode=max,scope=${{ matrix.scope }}
     # The container runs as uid 1001 ('tester'), so the cache directories must be writable for it
     - uses: actions/cache@v6
       with:
@@ -58,8 +75,8 @@ jobs:
     - uses: actions/cache@v6
       with:
         path: ~/.cargo-docker
-        key: cargo-${{ runner.os }}-${{ hashFiles('native/Cargo.lock') }}
-        restore-keys: cargo-${{ runner.os }}-
+        key: cargo-${{ runner.os }}-${{ matrix.scope }}-${{ hashFiles('native/Cargo.lock') }}
+        restore-keys: cargo-${{ runner.os }}-${{ matrix.scope }}-
     - name: Run the functional tests in the test image
       env:
         SKIP_IMAGE_BUILD: 1

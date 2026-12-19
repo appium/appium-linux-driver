@@ -57,11 +57,10 @@ The tests read the size of the screen from the session, so a VM window of any si
 ### New GNOME Shell versions
 
 GNOME Shell loads the window extension only if `native/shell-extension/metadata.json` lists its major version, and GNOME
-releases one in March and one in September. The workflow `gnome-shell-watch.yml` looks every week for a newer GNOME
-Shell (`scripts/ci/gnome-shell-versions.mjs`, a beta counts) and runs the GNOME functional tests on `ubuntu:devel`,
-which has the newest one that Ubuntu packages. If they pass, it opens a pull request that lists the version, and if
-they fail, an issue. Run it by hand for a given version with `gh workflow run gnome-shell-watch.yml -f version=51`.
-GitHub does not start the other checks for a pull request that a workflow opens: close and open it again.
+releases one in March and one in September. The GNOME functional tests run on Ubuntu 26.04 and, without holding a pull
+request back, on `ubuntu:devel`, which has the newest GNOME Shell that Ubuntu packages. When the second one fails or a
+newer GNOME Shell is in it, check the extension against that version and list it in the metadata. Try it locally with
+`UBUNTU_IMAGE=ubuntu:devel docker/run-in-docker.sh '...'`.
 
 ## Developing on macOS
 
