@@ -2,12 +2,15 @@
 //! interfaces do not.
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use zbus::blocking::connection::Builder as BusBuilder;
 use zbus::blocking::Proxy as BusProxy;
 use zbus::zvariant::OwnedValue;
 
+use crate::compositor::connect_to_service;
+
+const SERVICE: &str = "org.gnome.Mutter.DisplayConfig";
 /// How long the connector may take to read; the bus setup has no timeout of its own
 const TIMEOUT: Duration = Duration::from_secs(3);
 
@@ -25,25 +28,32 @@ type State = (
     Properties,
 );
 
+/// Whether a read is still on its way; a bus that hangs leaves one thread behind, and no more are added to it
+static READING: AtomicBool = AtomicBool::new(false);
+
 /// The connector of the primary monitor, if Mutter says one within the time
 pub fn primary_connector() -> Option<String> {
+    if READING.swap(true, Ordering::SeqCst) {
+        return None;
+    }
     let (sender, receiver) = std::sync::mpsc::channel();
-    // A thread bounds the bus setup; one that hangs is left behind
-    std::thread::spawn(move || {
+    // A thread bounds the bus setup, which has no timeout; one that hangs is left behind
+    let spawned = std::thread::Builder::new().spawn(move || {
         let _ = sender.send(read());
+        READING.store(false, Ordering::SeqCst);
     });
+    if spawned.is_err() {
+        READING.store(false, Ordering::SeqCst);
+        return None;
+    }
     receiver.recv_timeout(TIMEOUT).ok().flatten()
 }
 
 fn read() -> Option<String> {
-    let bus = BusBuilder::session()
-        .ok()?
-        .method_timeout(TIMEOUT)
-        .build()
-        .ok()?;
+    let (bus, owner) = connect_to_service(SERVICE, TIMEOUT).ok()??;
     let config = BusProxy::new(
         &bus,
-        "org.gnome.Mutter.DisplayConfig",
+        owner,
         "/org/gnome/Mutter/DisplayConfig",
         "org.gnome.Mutter.DisplayConfig",
     )

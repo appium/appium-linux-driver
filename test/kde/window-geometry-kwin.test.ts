@@ -13,14 +13,12 @@ import {HelperClient, resolveHelperPath} from '../../lib/helper/client.js';
 const APP = 'gnome-calculator';
 const TIMEOUT_MS = 30_000;
 
-interface InputInfo {
-  region: {width: number; height: number};
-}
+type Rect = {x: number; y: number; width: number; height: number};
 
 // The driver commands against a real KWin; GTK4 windows have no server-side decoration, so frame and client agree
 describe('window geometry on KWin', {timeout: 120_000}, () => {
   let driver: LinuxDriver;
-  let screen: {width: number; height: number};
+  let displays: Rect[];
 
   // The window follows a change a moment after the command returns, so what AT-SPI reports is awaited
   const getToolkitSize = async () => {
@@ -40,10 +38,18 @@ describe('window geometry on KWin', {timeout: 120_000}, () => {
   };
 
   // A maximized window leaves out what the desktop keeps for itself, such as a panel; a full screen window does not
-  const assertFillsWorkArea = (rect: {x: number; y: number; width: number; height: number}) => {
+  // The monitor that has the middle of the window; the window may be on any monitor of the session
+  const monitorOf = (rect: Rect): Rect => {
+    const [cx, cy] = [rect.x + rect.width / 2, rect.y + rect.height / 2];
+    const monitor = displays.find((d) => cx >= d.x && cx < d.x + d.width && cy >= d.y && cy < d.y + d.height);
+    assert.ok(monitor, `no monitor has the middle of ${JSON.stringify(rect)}`);
+    return monitor;
+  };
+  const assertFillsWorkArea = (rect: Rect) => {
+    const m = monitorOf(rect);
     const inside =
-      rect.x >= 0 && rect.y >= 0 && rect.x + rect.width <= screen.width && rect.y + rect.height <= screen.height;
-    assert.ok(inside && rect.width * rect.height >= 0.85 * screen.width * screen.height, JSON.stringify(rect));
+      rect.x >= m.x && rect.y >= m.y && rect.x + rect.width <= m.x + m.width && rect.y + rect.height <= m.y + m.height;
+    assert.ok(inside && rect.width * rect.height >= 0.85 * m.width * m.height, JSON.stringify(rect));
   };
 
   before(async () => {
@@ -51,7 +57,7 @@ describe('window geometry on KWin', {timeout: 120_000}, () => {
     assert.ok(path, 'build the helper first (npm run build:helper), or point APPIUM_LINUX_HELPER to a build');
     const helper = HelperClient.start(path, {debug() {}, warn() {}} as any);
     try {
-      screen = (await helper.request<InputInfo>('input.info')).region;
+      displays = (await helper.request<{displays: Rect[]}>('display.list')).displays;
     } finally {
       await helper.stop();
     }
@@ -88,7 +94,9 @@ describe('window geometry on KWin', {timeout: 120_000}, () => {
 
   it('maximizes, fills the screen and returns to a given rect from either', async () => {
     assertFillsWorkArea(await driver.maximizeWindow());
-    assert.deepEqual(await driver.fullScreenWindow(), {x: 0, y: 0, ...screen});
+    const fullScreen = await driver.fullScreenWindow();
+    const {x, y, width, height} = monitorOf(fullScreen);
+    assert.deepEqual(fullScreen, {x, y, width, height});
     assert.deepEqual(await driver.setWindowRect(200, 100, 420, 640), {x: 200, y: 100, width: 420, height: 640});
     await driver.maximizeWindow();
     assert.deepEqual(await driver.setWindowRect(210, 110, 430, 650), {x: 210, y: 110, width: 430, height: 650});

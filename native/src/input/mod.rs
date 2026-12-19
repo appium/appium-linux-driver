@@ -783,42 +783,6 @@ fn connect_to_compositor() -> Result<Box<dyn Backend>, String> {
     ))
 }
 
-/// Waits until the socket has data; false if the time is up
-#[cfg(target_os = "linux")]
-pub(crate) fn wait_readable(
-    fd: std::os::fd::BorrowedFd<'_>,
-    timeout: Duration,
-) -> Result<bool, String> {
-    wait_for(fd, rustix::event::PollFlags::IN, timeout)
-}
-
-/// Waits until the socket accepts data; false if the time is up
-#[cfg(target_os = "linux")]
-fn wait_writable(fd: std::os::fd::BorrowedFd<'_>, timeout: Duration) -> Result<bool, String> {
-    wait_for(fd, rustix::event::PollFlags::OUT, timeout)
-}
-
-#[cfg(target_os = "linux")]
-fn wait_for(
-    fd: std::os::fd::BorrowedFd<'_>,
-    events: rustix::event::PollFlags,
-    timeout: Duration,
-) -> Result<bool, String> {
-    use rustix::event::{poll, PollFd, Timespec};
-    let mut fds = [PollFd::new(&fd, events)];
-    let timeout = Timespec {
-        tv_sec: timeout.as_secs() as _,
-        tv_nsec: timeout.subsec_nanos() as _,
-    };
-    loop {
-        match poll(&mut fds, Some(&timeout)) {
-            Ok(ready) => return Ok(ready > 0),
-            Err(rustix::io::Errno::INTR) => continue,
-            Err(e) => return Err(e.to_string()),
-        }
-    }
-}
-
 #[cfg(not(target_os = "linux"))]
 fn connect_to_compositor() -> Result<Box<dyn Backend>, String> {
     Err("input injection needs a Linux desktop session".into())

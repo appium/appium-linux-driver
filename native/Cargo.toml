@@ -23,6 +23,7 @@ reis = "0.7"
 rustix = { version = "1", features = ["event", "time", "fs", "pipe"] }
 wayland-client = "0.31"
 wayland-protocols = { version = "0.32", features = ["client", "unstable"] }
+wayland-protocols-plasma = { version = "0.3", features = ["client"] }
 wayland-scanner = "0.31"
 wl-clipboard-rs = "0.9.5"
 xkeysym = "0.2"

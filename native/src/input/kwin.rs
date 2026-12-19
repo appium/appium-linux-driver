@@ -8,7 +8,6 @@ use std::os::unix::fs::FileExt;
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
-use wayland_client::backend::WaylandError;
 use wayland_client::globals::{registry_queue_init, GlobalListContents};
 use wayland_client::protocol::wl_callback::{self, WlCallback};
 use wayland_client::protocol::wl_keyboard::{self, KeymapFormat, WlKeyboard};
@@ -25,7 +24,8 @@ use zbus::blocking::Proxy as BusProxy;
 use super::fake_input::org_kde_kwin_fake_input::OrgKdeKwinFakeInput;
 use super::keymap::{keysym_of, Keymap};
 use super::keys::layout_of_keymap;
-use super::{ensure_inside, wait_readable, Area, Backend, BackendError, Keysyms, Unicode};
+use super::{ensure_inside, Area, Backend, BackendError, Keysyms, Unicode};
+use crate::compositor::{roundtrip, Synced};
 
 const CLIENT_NAME: &str = "appium-linux-helper";
 const MAX_KEYMAP_BYTES: usize = 1 << 20;
@@ -73,6 +73,15 @@ struct State {
     keymap: Option<Keymap>,
     /// Set when the compositor has answered the last `wl_display.sync`
     synced: bool,
+}
+
+impl Synced for State {
+    fn set_synced(&mut self, synced: bool) {
+        self.synced = synced;
+    }
+    fn is_synced(&self) -> bool {
+        self.synced
+    }
 }
 
 impl State {
@@ -156,7 +165,7 @@ pub fn connect() -> Result<Box<dyn Backend>, String> {
     let _seat: Option<WlSeat> = globals.bind(&qh, 1..=7, ()).ok();
     // The first round trip delivers the events of the objects bound above, the second those that they trigger
     for _ in 0..2 {
-        roundtrip(&connection, &mut queue, &mut state)?;
+        roundtrip(&connection, &mut queue, &mut state, ROUNDTRIP_TIMEOUT)?;
     }
     if state.outputs.iter().all(|o| area(&o.area).is_none()) {
         return Err("the compositor reports no output with a size".into());
@@ -230,44 +239,6 @@ fn area(output: &OutputArea) -> Option<(i32, i32, i32, i32)> {
     Some((x, y, width, height))
 }
 
-/// Waits until the compositor has handled all requests, which also reports a broken or hung connection
-fn roundtrip(
-    connection: &Connection,
-    queue: &mut EventQueue<State>,
-    state: &mut State,
-) -> Result<(), String> {
-    let failed = |e: &dyn std::fmt::Display| format!("the Wayland connection failed: {e}");
-    let deadline = Instant::now() + ROUNDTRIP_TIMEOUT;
-    state.synced = false;
-    connection.display().sync(&queue.handle(), ());
-    loop {
-        queue.dispatch_pending(state).map_err(|e| failed(&e))?;
-        if state.synced {
-            return Ok(());
-        }
-        // A full socket buffer is retried by the next round
-        match queue.flush() {
-            Ok(()) => {}
-            Err(WaylandError::Io(e)) if e.kind() == std::io::ErrorKind::WouldBlock => {}
-            Err(e) => return Err(failed(&e)),
-        }
-        let Some(guard) = queue.prepare_read() else {
-            continue;
-        };
-        let left = deadline.saturating_duration_since(Instant::now());
-        if left.is_zero() {
-            return Err("the compositor did not answer in time".into());
-        }
-        if wait_readable(guard.connection_fd(), left)? {
-            match guard.read() {
-                Ok(_) => {}
-                Err(WaylandError::Io(e)) if e.kind() == std::io::ErrorKind::WouldBlock => {}
-                Err(e) => return Err(failed(&e)),
-            }
-        }
-    }
-}
-
 impl Kwin {
     /// Sends the requests and waits until the compositor has handled them
     fn send(&mut self, requests: impl FnOnce(&OrgKdeKwinFakeInput)) -> Result<(), BackendError> {
@@ -295,7 +266,13 @@ impl Kwin {
 
     fn confirm(&mut self) -> Result<(), BackendError> {
         self.pending = 0;
-        roundtrip(&self.connection, &mut self.queue, &mut self.state).map_err(BackendError::Lost)
+        roundtrip(
+            &self.connection,
+            &mut self.queue,
+            &mut self.state,
+            ROUNDTRIP_TIMEOUT,
+        )
+        .map_err(BackendError::Lost)
     }
 }
 

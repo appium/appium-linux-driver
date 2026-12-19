@@ -71,8 +71,12 @@ pub use linux::*;
 
 #[cfg(target_os = "linux")]
 mod linux {
-    use std::time::Duration;
+    use std::os::fd::BorrowedFd;
+    use std::time::{Duration, Instant};
 
+    use wayland_client::backend::WaylandError;
+    use wayland_client::protocol::wl_callback::WlCallback;
+    use wayland_client::{Connection as WaylandConnection, Dispatch, EventQueue};
     use zbus::blocking::connection::Builder;
     use zbus::blocking::{Connection, Proxy};
 
@@ -82,6 +86,82 @@ mod linux {
     const EXTENSION: &str = "io.appium.LinuxDriver.Windows";
     pub const EXTENSION_PATH: &str = "/io/appium/LinuxDriver/Windows";
     pub const EXTENSION_INTERFACE: &str = "io.appium.LinuxDriver.Windows";
+
+    /// Waits until the socket has data; false if the time is up
+    pub fn wait_readable(fd: BorrowedFd<'_>, timeout: Duration) -> Result<bool, String> {
+        wait_for(fd, rustix::event::PollFlags::IN, timeout)
+    }
+
+    /// Waits until the socket accepts data; false if the time is up
+    pub fn wait_writable(fd: BorrowedFd<'_>, timeout: Duration) -> Result<bool, String> {
+        wait_for(fd, rustix::event::PollFlags::OUT, timeout)
+    }
+
+    fn wait_for(
+        fd: BorrowedFd<'_>,
+        events: rustix::event::PollFlags,
+        timeout: Duration,
+    ) -> Result<bool, String> {
+        use rustix::event::{poll, PollFd, Timespec};
+        let mut fds = [PollFd::new(&fd, events)];
+        let timeout = Timespec {
+            tv_sec: timeout.as_secs() as _,
+            tv_nsec: timeout.subsec_nanos() as _,
+        };
+        loop {
+            match poll(&mut fds, Some(&timeout)) {
+                Ok(ready) => return Ok(ready > 0),
+                Err(rustix::io::Errno::INTR) => continue,
+                Err(e) => return Err(e.to_string()),
+            }
+        }
+    }
+
+    /// The state of a Wayland client that can tell when a `wl_display.sync` has been answered; its `Dispatch` for
+    /// `WlCallback` sets the flag on the `done` event
+    pub trait Synced {
+        fn set_synced(&mut self, synced: bool);
+        fn is_synced(&self) -> bool;
+    }
+
+    /// Waits until the compositor has handled all requests, which also reports a broken or hung connection
+    pub fn roundtrip<S: Synced + Dispatch<WlCallback, ()> + 'static>(
+        connection: &WaylandConnection,
+        queue: &mut EventQueue<S>,
+        state: &mut S,
+        timeout: Duration,
+    ) -> Result<(), String> {
+        let failed = |e: &dyn std::fmt::Display| format!("the Wayland connection failed: {e}");
+        let deadline = Instant::now() + timeout;
+        state.set_synced(false);
+        connection.display().sync(&queue.handle(), ());
+        loop {
+            queue.dispatch_pending(state).map_err(|e| failed(&e))?;
+            if state.is_synced() {
+                return Ok(());
+            }
+            // A full socket buffer is retried by the next round
+            match queue.flush() {
+                Ok(()) => {}
+                Err(WaylandError::Io(e)) if e.kind() == std::io::ErrorKind::WouldBlock => {}
+                Err(e) => return Err(failed(&e)),
+            }
+            let Some(guard) = queue.prepare_read() else {
+                continue;
+            };
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return Err("the compositor did not answer in time".into());
+            }
+            if wait_readable(guard.connection_fd(), left)? {
+                match guard.read() {
+                    Ok(_) => {}
+                    Err(WaylandError::Io(e)) if e.kind() == std::io::ErrorKind::WouldBlock => {}
+                    Err(e) => return Err(failed(&e)),
+                }
+            }
+        }
+    }
 
     /// Connects to the session bus and looks for the owner of a service
     ///

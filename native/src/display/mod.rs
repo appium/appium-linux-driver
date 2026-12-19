@@ -4,8 +4,6 @@
 #[cfg(target_os = "linux")]
 mod mutter;
 #[cfg(target_os = "linux")]
-mod output_order;
-#[cfg(target_os = "linux")]
 mod wayland;
 
 use serde::Serialize;
@@ -67,18 +65,6 @@ impl Displays {
     }
 }
 
-#[cfg(target_os = "linux")]
-fn list() -> Result<Vec<Display>, DisplayError> {
-    wayland::list()
-}
-
-#[cfg(not(target_os = "linux"))]
-fn list() -> Result<Vec<Display>, DisplayError> {
-    Err(DisplayError::Unavailable(
-        "displays need a Linux desktop session".into(),
-    ))
-}
-
 /// What the compositor says about one monitor; every part is optional, since it arrives in separate events
 #[derive(Default, Debug, Clone)]
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
@@ -112,6 +98,18 @@ pub fn describe(raws: &[Raw], primary: Option<&str>) -> Vec<Display> {
         display.primary = true;
     }
     displays
+}
+
+#[cfg(target_os = "linux")]
+fn list() -> Result<Vec<Display>, DisplayError> {
+    wayland::list()
+}
+
+#[cfg(not(target_os = "linux"))]
+fn list() -> Result<Vec<Display>, DisplayError> {
+    Err(DisplayError::Unavailable(
+        "displays need a Linux desktop session".into(),
+    ))
 }
 
 fn describe_one(raw: &Raw) -> Option<Display> {

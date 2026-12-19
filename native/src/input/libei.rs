@@ -159,7 +159,7 @@ fn handshake(ctx: &ei::Context, deadline: Instant) -> Result<HandshakeResp, Stri
     let mut handshaker = EiHandshaker::new(CLIENT_NAME, ei::handshake::ContextType::Sender);
     loop {
         let left = deadline.saturating_duration_since(Instant::now());
-        if !super::wait_readable(ctx.as_fd(), left)? {
+        if !crate::compositor::wait_readable(ctx.as_fd(), left)? {
             return Err("the EIS handshake timed out".into());
         }
         ctx.read()
@@ -190,7 +190,7 @@ impl Libei {
     fn pump(&mut self, timeout: Duration) -> Result<bool, String> {
         // The handshake may have read more than it needed, and that data never makes the socket readable again
         self.drain()?;
-        if !super::wait_readable(self.ctx.as_fd(), timeout)? {
+        if !crate::compositor::wait_readable(self.ctx.as_fd(), timeout)? {
             return Ok(false);
         }
         self.ctx
@@ -424,7 +424,7 @@ impl Libei {
                 Ok(()) => return Ok(()),
                 Err(rustix::io::Errno::AGAIN) => {
                     let left = deadline.saturating_duration_since(Instant::now());
-                    if !super::wait_writable(self.ctx.as_fd(), left)? {
+                    if !crate::compositor::wait_writable(self.ctx.as_fd(), left)? {
                         return Err("the compositor does not take the input".into());
                     }
                 }

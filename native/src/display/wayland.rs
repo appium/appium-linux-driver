@@ -1,20 +1,21 @@
 //! Reads the monitors from the Wayland display of the session: `wl_output` gives the mode and the connector, and
 //! `xdg_output` the logical position and size, which is what the rest of the helper counts in.
 
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
-use wayland_client::backend::WaylandError;
 use wayland_client::globals::{registry_queue_init, GlobalListContents};
 use wayland_client::protocol::wl_callback::{self, WlCallback};
 use wayland_client::protocol::wl_output::{self, Mode, Transform, WlOutput};
 use wayland_client::protocol::wl_registry::{self, WlRegistry};
-use wayland_client::{Connection, Dispatch, EventQueue, Proxy, QueueHandle, WEnum};
+use wayland_client::{Connection, Dispatch, Proxy, QueueHandle, WEnum};
 use wayland_protocols::xdg::xdg_output::zv1::client::zxdg_output_manager_v1::ZxdgOutputManagerV1;
 use wayland_protocols::xdg::xdg_output::zv1::client::zxdg_output_v1::{self, ZxdgOutputV1};
+use wayland_protocols_plasma::output_order::v1::client::kde_output_order_v1::{
+    self, KdeOutputOrderV1,
+};
 
-use super::output_order::kde_output_order_v1::{self, KdeOutputOrderV1};
 use super::{describe, mutter, Display, DisplayError, Raw};
-use crate::input::wait_readable;
+use crate::compositor::{roundtrip, Synced};
 
 /// How long the compositor may take to answer; a hung one is reported
 const ROUNDTRIP_TIMEOUT: Duration = Duration::from_secs(5);
@@ -67,7 +68,8 @@ pub fn list() -> Result<Vec<Display>, DisplayError> {
     }
     // The first round trip delivers the events of the objects bound above, the second those that they trigger
     for _ in 0..2 {
-        roundtrip(&connection, &mut queue, &mut state).map_err(DisplayError::Failed)?;
+        roundtrip(&connection, &mut queue, &mut state, ROUNDTRIP_TIMEOUT)
+            .map_err(DisplayError::Failed)?;
     }
     for (output, xdg) in proxies {
         if let Some(xdg) = xdg {
@@ -80,10 +82,14 @@ pub fn list() -> Result<Vec<Display>, DisplayError> {
     if let Some(order) = &order {
         order.destroy();
     }
-    // Mutter says it on the bus; asking costs a wait where nothing answers, so only a compositor with neither is asked
-    let primary = match (&order, state.order.first()) {
-        (Some(_), first) => first.cloned(),
-        (None, _) => mutter::primary_connector(),
+    // Mutter says it on the bus, and only Mutter offers gtk_shell1, so no other compositor pays for the question
+    let is_mutter = globals
+        .contents()
+        .with_list(|list| list.iter().any(|g| g.interface == "gtk_shell1"));
+    let primary = match (&order, is_mutter) {
+        (Some(_), _) => state.order.first().cloned(),
+        (None, true) => mutter::primary_connector(),
+        (None, false) => None,
     };
     let displays = describe(&state.outputs, primary.as_deref());
     if displays.is_empty() {
@@ -94,41 +100,12 @@ pub fn list() -> Result<Vec<Display>, DisplayError> {
     Ok(displays)
 }
 
-/// Waits until the compositor has handled all requests, which also reports a broken or hung connection
-fn roundtrip(
-    connection: &Connection,
-    queue: &mut EventQueue<State>,
-    state: &mut State,
-) -> Result<(), String> {
-    let failed = |e: &dyn std::fmt::Display| format!("the Wayland connection failed: {e}");
-    let deadline = Instant::now() + ROUNDTRIP_TIMEOUT;
-    state.synced = false;
-    connection.display().sync(&queue.handle(), ());
-    loop {
-        queue.dispatch_pending(state).map_err(|e| failed(&e))?;
-        if state.synced {
-            return Ok(());
-        }
-        // A full socket buffer is retried by the next round
-        match queue.flush() {
-            Ok(()) => {}
-            Err(WaylandError::Io(e)) if e.kind() == std::io::ErrorKind::WouldBlock => {}
-            Err(e) => return Err(failed(&e)),
-        }
-        let Some(guard) = queue.prepare_read() else {
-            continue;
-        };
-        let left = deadline.saturating_duration_since(Instant::now());
-        if left.is_zero() {
-            return Err("the compositor did not answer in time".into());
-        }
-        if wait_readable(guard.connection_fd(), left)? {
-            match guard.read() {
-                Ok(_) => {}
-                Err(WaylandError::Io(e)) if e.kind() == std::io::ErrorKind::WouldBlock => {}
-                Err(e) => return Err(failed(&e)),
-            }
-        }
+impl Synced for State {
+    fn set_synced(&mut self, synced: bool) {
+        self.synced = synced;
+    }
+    fn is_synced(&self) -> bool {
+        self.synced
     }
 }
 
