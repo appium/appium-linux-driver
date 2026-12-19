@@ -11,9 +11,14 @@ plus its window-relative rect, widened to whole pixels. The cursor is not in the
 - An element that is not entirely on the screen differs by compositor. On GNOME the extension refuses an area that is
   not inside the screen, and the command fails with the compositor's error. KWin renders any area, so on KDE the
   picture has the size of the element and the part outside the screen is empty.
-- The size of the picture follows the scale of the screen differently. KWin gives the logical size of the area for the screen and for an area, but a window always at the scale of its output, so at 200% `linux: windowScreenshot` is twice the logical size of the frame. GNOME
-  Shell gives the logical size times the largest scale of the monitors, so at 200% the whole screen is 2560x1600 instead
-  of 1280x800 and a 40x20 element is 80x40. Only a scale of 1 is tested.
+- The size of the picture follows the scale of the monitors differently. KWin gives the logical size of the area for
+  the screen and for an area, but a window at the scale of its monitor. GNOME Shell gives the logical size times the
+  largest scale of the monitors that the area covers, and a window at the scale of its monitor. At 125% on the second of
+  two monitors the whole screen of 2560x800 is 3200x1000, an area on the first monitor keeps its size, and a 92x44
+  element is 115x55 on the second monitor and 92x44 on the first (KWin: 92x44 on both; a window of 500x600 is 625x750
+  on the second). Tested at 100% and 125%.
+- The screen of several monitors is one picture of the area that they span, in logical pixels. A monitor that is
+  smaller than its neighbour leaves an empty gap, which is on no monitor.
 
 The compositor gives clients no way to read the screen, so the native helper asks for it:
 

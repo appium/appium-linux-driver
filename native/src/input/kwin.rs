@@ -25,7 +25,9 @@ use zbus::blocking::Proxy as BusProxy;
 use super::fake_input::org_kde_kwin_fake_input::OrgKdeKwinFakeInput;
 use super::keymap::{keysym_of, Keymap};
 use super::keys::layout_of_keymap;
-use super::{ensure_inside, wait_readable, Backend, BackendError, Keysyms, Unicode};
+use super::{
+    bounding_box, ensure_inside, wait_readable, Area, Backend, BackendError, Keysyms, Unicode,
+};
 
 const CLIENT_NAME: &str = "appium-linux-helper";
 const MAX_KEYMAP_BYTES: usize = 1 << 20;
@@ -304,26 +306,16 @@ impl Backend for Kwin {
         "kwin"
     }
 
-    fn region(&self) -> (i32, i32, u32, u32) {
-        // The union of the outputs: the area that the pointer can reach
-        let areas = self.state.outputs.iter().filter_map(|o| area(&o.area));
-        let (x0, y0, x1, y1) = areas.fold(
-            (i32::MAX, i32::MAX, i32::MIN, i32::MIN),
-            |(x0, y0, x1, y1), (x, y, w, h)| {
-                (
-                    x0.min(x),
-                    y0.min(y),
-                    x1.max(x.saturating_add(w)),
-                    y1.max(y.saturating_add(h)),
-                )
-            },
-        );
-        if x0 > x1 || y0 > y1 {
-            return (0, 0, 0, 0);
-        }
-        let extent =
-            |from: i32, to: i32| u32::try_from(i64::from(to) - i64::from(from)).unwrap_or(0);
-        (x0, y0, extent(x0, x1), extent(y0, y1))
+    fn region(&self) -> Area {
+        bounding_box(&self.areas())
+    }
+
+    fn areas(&self) -> Vec<Area> {
+        let outputs = self.state.outputs.iter().filter_map(|o| area(&o.area));
+        let to_u32 = |v: i32| u32::try_from(v).unwrap_or(0);
+        outputs
+            .map(|(x, y, w, h)| (x, y, to_u32(w), to_u32(h)))
+            .collect()
     }
 
     fn layout(&self) -> Option<String> {
@@ -331,7 +323,7 @@ impl Backend for Kwin {
     }
 
     fn pointer_move(&mut self, x: f64, y: f64) -> Result<(), BackendError> {
-        ensure_inside(self.region(), x, y)?;
+        ensure_inside(&self.areas(), x, y)?;
         self.send(|fake_input| fake_input.pointer_motion_absolute(x, y))?;
         // Only a changed position needs time to settle
         if self.last_position != Some((x, y)) {

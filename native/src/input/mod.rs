@@ -52,11 +52,19 @@ impl Unicode {
     }
 }
 
+/// A rectangle on the screen: x, y, width, height
+pub type Area = (i32, i32, u32, u32);
+
 /// A compositor-specific way to inject input
 pub trait Backend {
     fn name(&self) -> &'static str;
-    /// The logical screen area that absolute pointer coordinates refer to: x, y, width, height
+    /// The logical screen area that absolute pointer coordinates refer to: x, y, width, height. With several
+    /// monitors it is the bounding box of them, which can hold positions that no monitor shows
     fn region(&self) -> (i32, i32, u32, u32);
+    /// The areas of the individual monitors, which are where the pointer can be; the region if there is no better knowledge
+    fn areas(&self) -> Vec<Area> {
+        vec![self.region()]
+    }
     /// The keyboard layout of the session, e.g. `us`, if the compositor tells it
     fn layout(&self) -> Option<String>;
     fn pointer_move(&mut self, x: f64, y: f64) -> Result<(), BackendError>;
@@ -467,26 +475,57 @@ pub fn handles(method: &str) -> bool {
     method.starts_with("input.")
 }
 
-/// Checks that a pointer position is on the screen area that the pointer can reach
+/// The smallest area that holds all of the areas; empty if there are none
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
-pub fn ensure_inside(
-    (x0, y0, width, height): (i32, i32, u32, u32),
-    x: f64,
-    y: f64,
-) -> Result<(), BackendError> {
-    let (left, top) = (f64::from(x0), f64::from(y0));
-    let (right, bottom) = (left + f64::from(width), top + f64::from(height));
-    if width == 0 || height == 0 {
+pub fn bounding_box(areas: &[Area]) -> Area {
+    let edges = |&(x, y, w, h): &Area| {
+        (
+            i64::from(x),
+            i64::from(y),
+            i64::from(x) + i64::from(w),
+            i64::from(y) + i64::from(h),
+        )
+    };
+    let Some(first) = areas.first().map(edges) else {
+        return (0, 0, 0, 0);
+    };
+    let (x0, y0, x1, y1) = areas.iter().map(edges).fold(first, |a, b| {
+        (a.0.min(b.0), a.1.min(b.1), a.2.max(b.2), a.3.max(b.3))
+    });
+    let clamp = |v: i64| i32::try_from(v).unwrap_or(if v < 0 { i32::MIN } else { i32::MAX });
+    (
+        clamp(x0),
+        clamp(y0),
+        u32::try_from(x1 - x0).unwrap_or(u32::MAX),
+        u32::try_from(y1 - y0).unwrap_or(u32::MAX),
+    )
+}
+
+/// Checks that a pointer position is on one of the screen areas; a compositor moves a pointer that is on none of
+/// them, such as in the gap beside a smaller monitor, to the nearest edge, so the click would land elsewhere
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub fn ensure_inside(areas: &[Area], x: f64, y: f64) -> Result<(), BackendError> {
+    let areas: Vec<&Area> = areas.iter().filter(|a| a.2 > 0 && a.3 > 0).collect();
+    if areas.is_empty() {
         return Err(BackendError::Failed(
             "the pointer has no screen area".into(),
         ));
     }
-    if x < left || x >= right || y < top || y >= bottom {
-        return Err(BackendError::Invalid(format!(
-            "the position ({x}, {y}) is outside the screen area ({x0}, {y0}, {width}x{height})"
-        )));
+    let inside = |&&(x0, y0, width, height): &&Area| {
+        let (left, top) = (f64::from(x0), f64::from(y0));
+        x >= left && x < left + f64::from(width) && y >= top && y < top + f64::from(height)
+    };
+    if areas.iter().any(inside) {
+        return Ok(());
     }
-    Ok(())
+    let list = areas
+        .iter()
+        .map(|(x0, y0, w, h)| format!("({x0}, {y0}, {w}x{h})"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    Err(BackendError::Invalid(format!(
+        "the position ({x}, {y}) is outside the screen area: {list}"
+    )))
 }
 
 /// The keysym typing of a backend, which is none for a backend without it
@@ -1159,23 +1198,50 @@ mod tests {
 
     #[test]
     fn checks_the_pointer_position_against_the_screen_area() {
-        let area = (0, 0, 1280, 800);
-        assert!(ensure_inside(area, 0.0, 0.0).is_ok());
-        assert!(ensure_inside(area, 1279.5, 799.5).is_ok());
+        let area = [(0, 0, 1280, 800)];
+        assert!(ensure_inside(&area, 0.0, 0.0).is_ok());
+        assert!(ensure_inside(&area, 1279.5, 799.5).is_ok());
         for (x, y) in [(-1.0, 5.0), (1280.0, 5.0), (5.0, 800.0), (1e300, 0.0)] {
             assert!(matches!(
-                ensure_inside(area, x, y),
+                ensure_inside(&area, x, y),
                 Err(BackendError::Invalid(_))
             ));
         }
         // A monitor to the left of the origin has a negative position
-        assert!(ensure_inside((-1920, 0, 1920, 1080), -100.0, 10.0).is_ok());
-        assert!(ensure_inside((-1920, 0, 1920, 1080), 0.0, 10.0).is_err());
-        assert!(ensure_inside((1920, 0, 1280, 800), 2000.0, 10.0).is_ok());
+        assert!(ensure_inside(&[(-1920, 0, 1920, 1080)], -100.0, 10.0).is_ok());
+        assert!(ensure_inside(&[(-1920, 0, 1920, 1080)], 0.0, 10.0).is_err());
+        assert!(ensure_inside(&[(1920, 0, 1280, 800)], 2000.0, 10.0).is_ok());
         assert!(matches!(
-            ensure_inside((0, 0, 0, 0), 0.0, 0.0),
+            ensure_inside(&[(0, 0, 0, 0)], 0.0, 0.0),
             Err(BackendError::Failed(_))
         ));
+        assert!(matches!(
+            ensure_inside(&[], 0.0, 0.0),
+            Err(BackendError::Failed(_))
+        ));
+    }
+
+    #[test]
+    fn refuses_a_position_in_the_gap_between_monitors() {
+        // A large monitor, and a smaller one beside it: the area below the small one is on no monitor
+        let areas = [(0, 0, 2048, 1152), (2048, 0, 1280, 720)];
+        assert_eq!(bounding_box(&areas), (0, 0, 3328, 1152));
+        assert!(ensure_inside(&areas, 2047.0, 1151.0).is_ok());
+        assert!(ensure_inside(&areas, 3000.0, 719.0).is_ok());
+        assert!(matches!(
+            ensure_inside(&areas, 3000.0, 1000.0),
+            Err(BackendError::Invalid(_))
+        ));
+        assert!(matches!(
+            ensure_inside(&areas, 2048.0, 720.0),
+            Err(BackendError::Invalid(_))
+        ));
+        // Monitors that touch at a corner only, or one above the other
+        assert_eq!(
+            bounding_box(&[(0, 0, 100, 100), (-100, -100, 100, 100)]),
+            (-100, -100, 200, 200)
+        );
+        assert_eq!(bounding_box(&[]), (0, 0, 0, 0));
     }
 
     #[test]

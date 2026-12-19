@@ -33,8 +33,12 @@ gdbus wait --system --timeout 10 org.freedesktop.login1
 # are no hot corner and no animations either (see the script)
 node "$root/scripts/configure-gnome-session.mjs" >/dev/null
 
-gnome-shell --headless --wayland --no-x11 --virtual-monitor "${VIRTUAL_MONITOR:-1280x800}" \
-  --wayland-display "$WAYLAND_DISPLAY" >"$log" 2>&1 &
+# VIRTUAL_MONITOR lists the monitors, e.g. "1280x800 1600x900"
+monitors=()
+for size in ${VIRTUAL_MONITOR:-1280x800}; do
+  monitors+=(--virtual-monitor "$size")
+done
+gnome-shell --headless --wayland --no-x11 "${monitors[@]}" --wayland-display "$WAYLAND_DISPLAY" >"$log" 2>&1 &
 shell_pid=$!
 
 # The extension owns its bus name once the shell is up

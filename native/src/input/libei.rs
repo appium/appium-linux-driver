@@ -19,7 +19,7 @@ use zbus::zvariant::{OwnedFd as DbusFd, OwnedObjectPath, Value};
 
 use super::keymap::{keysym_of, scratch_keysym, Keymap};
 use super::keys::layout_of_keymap;
-use super::{ensure_inside, Backend, BackendError, Keysyms, Unicode};
+use super::{bounding_box, ensure_inside, Area, Backend, BackendError, Keysyms, Unicode};
 
 const DESTINATION: &str = "org.gnome.Mutter.RemoteDesktop";
 /// Bounds the handshake and the arrival of the devices
@@ -439,33 +439,18 @@ impl Backend for Libei {
         "libei"
     }
 
-    fn region(&self) -> (i32, i32, u32, u32) {
-        let regions = self
-            .find(DeviceCapability::PointerAbsolute)
-            .map(|d| d.regions())
-            .unwrap_or_default();
-        if regions.is_empty() {
-            return (0, 0, 0, 0);
-        }
-        // The union of the regions: the area that the pointer can reach
-        let (x0, y0, x1, y1) =
-            regions
-                .iter()
-                .fold((u32::MAX, u32::MAX, 0, 0), |(x0, y0, x1, y1), r| {
-                    (
-                        x0.min(r.x),
-                        y0.min(r.y),
-                        x1.max(r.x.saturating_add(r.width)),
-                        y1.max(r.y.saturating_add(r.height)),
-                    )
-                });
+    fn region(&self) -> Area {
+        bounding_box(&self.areas())
+    }
+
+    fn areas(&self) -> Vec<Area> {
         let signed = |v: u32| i32::try_from(v).unwrap_or(i32::MAX);
-        (
-            signed(x0),
-            signed(y0),
-            x1.saturating_sub(x0),
-            y1.saturating_sub(y0),
-        )
+        self.find(DeviceCapability::PointerAbsolute)
+            .map(|d| d.regions())
+            .unwrap_or_default()
+            .iter()
+            .map(|r| (signed(r.x), signed(r.y), r.width, r.height))
+            .collect()
     }
 
     fn layout(&self) -> Option<String> {
@@ -474,7 +459,7 @@ impl Backend for Libei {
 
     fn pointer_move(&mut self, x: f64, y: f64) -> Result<(), BackendError> {
         // The server silently discards a position outside the regions
-        ensure_inside(self.region(), x, y)?;
+        ensure_inside(&self.areas(), x, y)?;
         self.emulate(DeviceCapability::PointerAbsolute, Held::Same, |device| {
             if let Some(pointer) = device.interface::<ei::PointerAbsolute>() {
                 pointer.motion_absolute(x as f32, y as f32);

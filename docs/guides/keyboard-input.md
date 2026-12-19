@@ -38,7 +38,9 @@ stays where the pointer is is not sent; the last one is the exact target:
 | `pointer` | Where the last move left the pointer; before the first move, the corner of the window |
 | an element | The center of the element, measured in the window that contains it (not necessarily the current one) |
 
-A position outside the screen fails with `move target out of bounds`. Where the window is on the screen comes from the
+A position that is on no monitor fails with `move target out of bounds`, also one in the gap beside a smaller
+monitor, where the compositor would move the pointer to the nearest edge. All positions are logical pixels, so a monitor
+at 125% scale counts as its logical size, and the monitors share one coordinate space. Where the window is on the screen comes from the
 compositor, so pointer moves need KDE (KWin) or GNOME with the [window extension](windows.md#gnome-shell-extension); elsewhere they fail with `unsupported operation` and the reason, because a
 wrong position would click the wrong thing. Presses and releases do not need it. KWin excludes the title bar that it
 draws from the content area; a title bar that the application draws itself (a Qt window in a session without a
