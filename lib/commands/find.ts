@@ -34,11 +34,6 @@ export async function findElOrEls(
   mult: boolean,
   context?: string,
 ): Promise<any> {
-  // Web view elements are located by Chromedriver using the standard W3C strategies
-  if (this.chromedriver) {
-    const endpoint = `/element${context ? `/${util.unwrapElement(context)}/element` : ''}${mult ? 's' : ''}`;
-    return await this.chromedriver.jwproxy.command(endpoint, 'POST', {using: strategy, value: selector});
-  }
   const {atspi, appRef} = this.requireApp();
   const contextRef = context ? this.elements.resolve(util.unwrapElement(context)) : null;
   let search: () => Promise<ObjectRef[]>;

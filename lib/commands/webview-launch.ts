@@ -2,10 +2,14 @@ import type {AppiumLogger} from '@appium/types';
 import {errors} from 'appium/driver.js';
 import {net} from 'appium/support.js';
 
+/** The command line flag that makes a Chromium-based app serve the DevTools protocol */
 export const DEBUGGING_PORT_FLAG = '--remote-debugging-port';
+/** The host of the debugging endpoints: they are never reached over the network */
 export const CDP_HOST = '127.0.0.1';
 const PORT_RANGE_START = 10_900;
 const PORT_RANGE_END = 11_000;
+/** The ports that this process picked for its sessions, as probing a port does not reserve it */
+const reservedPorts = new Set<number>();
 
 /**
  * Picks the debugging port of the session, which the apps that the driver starts get as a command line flag.
@@ -32,9 +36,14 @@ export async function pickWebviewPort(
         `without the debugging flag, and the driver cannot choose its port`,
     );
   }
-  return (
-    (port as number | undefined) ?? (await net.getFreePort({port: [PORT_RANGE_START, PORT_RANGE_END], host: CDP_HOST}))
-  );
+  return (port as number | undefined) ?? (await reserveFreePort());
+}
+
+/** Makes the ports that `pickWebviewPort` picked available to the next session; a port that was given is not affected */
+export function releaseWebviewPort(port: number | null): void {
+  if (port !== null) {
+    reservedPorts.delete(port);
+  }
 }
 
 /**
@@ -42,7 +51,7 @@ export async function pickWebviewPort(
  *
  * @returns The arguments with `--remote-debugging-port=<port>` as the last one
  */
-export function withDebuggingPort(args: readonly string[] | undefined, port: number, log: AppiumLogger): string[] {
+export function setDebuggingPort(args: readonly string[] | undefined, port: number, log: AppiumLogger): string[] {
   const userArgs = removeDebuggingPortArgs(args ?? []);
   if (userArgs.length !== (args ?? []).length) {
     log.warn(`Ignoring '${DEBUGGING_PORT_FLAG}' in the app arguments. Use 'webviewDevtoolsPort' capability instead`);
@@ -63,4 +72,17 @@ function removeDebuggingPortArgs(args: readonly string[]): string[] {
     }
   }
   return result;
+}
+
+// Probing is async, so a port is reserved right after it is found
+async function reserveFreePort(): Promise<number> {
+  for (let start = PORT_RANGE_START; start <= PORT_RANGE_END; start++) {
+    const port = await net.getFreePort({port: [start, PORT_RANGE_END], host: CDP_HOST});
+    if (!reservedPorts.has(port)) {
+      reservedPorts.add(port);
+      return port;
+    }
+    start = port;
+  }
+  throw new errors.InvalidArgumentError(`No free port for the web views in ${PORT_RANGE_START}..${PORT_RANGE_END}`);
 }

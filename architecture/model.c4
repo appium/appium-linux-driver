@@ -6,7 +6,7 @@ model {
       metadata { paths ['lib/driver.ts', 'lib/index.ts'] }
     }
     commands = component 'commands' {
-      description 'WebDriver and linux: execute commands, attached to the driver as mixins'
+      description 'WebDriver and linux: execute commands, attached to the driver as mixins, and the web views of Chromium-based apps (the debugging port, the Chromedriver that the commands go to)'
       metadata { paths 'lib/commands/**' }
     }
     protocol = component 'protocol' {
