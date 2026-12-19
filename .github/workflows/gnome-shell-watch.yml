@@ -33,6 +33,10 @@ jobs:
         REQUESTED: ${{ inputs.version }}
       run: |
         version="${REQUESTED:-$(node scripts/ci/gnome-shell-versions.mjs missing)}"
+        if [ -n "$version" ] && node scripts/ci/gnome-shell-versions.mjs listed "$version"; then
+          echo "The extension lists GNOME Shell $version already." >> "$GITHUB_STEP_SUMMARY"
+          version=""
+        fi
         echo "version=$version" >> "$GITHUB_OUTPUT"
         echo "GNOME Shell to check: ${version:-none, the extension lists the newest one}" >> "$GITHUB_STEP_SUMMARY"
 

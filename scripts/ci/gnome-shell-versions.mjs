@@ -1,6 +1,7 @@
 // Finds the newest GNOME Shell that the window extension does not list yet, and adds a version to its metadata.
 //   node scripts/ci/gnome-shell-versions.mjs missing   prints the newest major version of GNOME Shell (a beta counts)
 //                                                      if it is newer than every listed one, else nothing
+//   node scripts/ci/gnome-shell-versions.mjs listed <n>  exits with 0 if the metadata lists the version n, else with 1
 //   node scripts/ci/gnome-shell-versions.mjs add <n>   lists the version n in native/shell-extension/metadata.json
 import {execFile} from 'node:child_process';
 import {readFile, realpath, writeFile} from 'node:fs/promises';
@@ -61,10 +62,13 @@ async function main(command, argument) {
     if (newest !== null && newest > Math.max(...listedVersions(await readFile(METADATA, 'utf8')))) {
       process.stdout.write(`${newest}\n`);
     }
+  } else if (command === 'listed' && /^\d+$/.test(argument ?? '')) {
+    const listed = listedVersions(await readFile(METADATA, 'utf8'));
+    process.exitCode = listed.includes(Number(argument)) ? 0 : 1;
   } else if (command === 'add' && /^\d+$/.test(argument ?? '')) {
     await writeFile(METADATA, withVersion(await readFile(METADATA, 'utf8'), argument));
   } else {
-    process.stderr.write('usage: gnome-shell-versions.mjs missing | add <major version>\n');
+    process.stderr.write('usage: gnome-shell-versions.mjs missing | listed <major version> | add <major version>\n');
     process.exitCode = 2;
   }
 }
