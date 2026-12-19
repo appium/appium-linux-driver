@@ -41,6 +41,22 @@ export const LINUX_CONSTRAINTS = {
   skipAppKill: {
     isBoolean: true,
   },
+  /** Make the web views of Chromium-based apps (Electron, Chrome, CEF) available as contexts */
+  webviewEnabled: {
+    isBoolean: true,
+  },
+  /** Debugging port of the app's web views; chosen by the driver if the app is started by it */
+  webviewDevtoolsPort: {
+    isNumber: true,
+  },
+  /** Path of the Chromedriver that drives the web views; takes priority over `chromedriverExecutableDir` */
+  chromedriverExecutable: {
+    isString: true,
+  },
+  /** Directory with Chromedriver executables to pick from, and where downloaded ones are stored */
+  chromedriverExecutableDir: {
+    isString: true,
+  },
 } as const satisfies Constraints;
 
 /** Type of `LINUX_CONSTRAINTS` */

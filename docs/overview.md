@@ -18,7 +18,7 @@ driver works for any toolkit that implements AT-SPI, on any compositor.
 |--|--|--|
 | GTK 3 / GTK 4 | :white_check_mark: | GTK 4 ids come from the widget's buildable id, e.g. `calc_7_button` |
 | Qt 5 / Qt 6 | :white_check_mark: | Needs `QT_ACCESSIBILITY=1`; set by the driver for launched apps |
-| Electron / Chromium | :white_check_mark: | Needs `--force-renderer-accessibility` in `appium:arguments` |
+| Electron / Chromium | :white_check_mark: | Needs `--force-renderer-accessibility` in `appium:arguments`; web views are [contexts](guides/hybrid.md) |
 | Flutter, SDL, emulators | :grey_question: | Not verified |
 
 ## Display Servers and Desktops
@@ -44,7 +44,7 @@ and are planned for Mutter (GNOME) first and KWin (KDE) second.
 | Monitors with position and scale (`linux: listDisplays`) | :white_check_mark: on KDE and GNOME, needs the native helper |
 | Clipboard text (`linux: setClipboard`, `linux: getClipboard`) | :white_check_mark: on KDE (data-control) and on GNOME with the extension, needs the native helper, see [Clipboard](guides/clipboard.md) |
 | Screen recording | :construction: planned |
-| Web view contexts (Electron through Chromedriver) | :construction: planned |
+| Web view contexts of Chromium-based apps (Electron, Chrome, CEF) through Chromedriver | :white_check_mark: see [Hybrid applications](guides/hybrid.md) |
 | Attaching to a live, logged-in session through portals | :construction: planned |
 
 ## Limitations

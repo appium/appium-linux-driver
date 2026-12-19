@@ -51,6 +51,7 @@ model {
   linux.commands -> linux.actions
   linux.commands -> linux.atspi
   linux.commands -> linux.locators
+  linux.commands -> linux.utils
   linux.commands -> linux.driver
   linux.commands -> linux.helper
   linux.actions -> linux.helper

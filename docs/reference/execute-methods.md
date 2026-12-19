@@ -179,6 +179,18 @@ The compositor is asked when it can be, so GTK 4 apps in a headless session, whi
 themselves, still have the state `4` once they have the focus (for instance after
 [`linux: activateApp`](#linux-activateapp)).
 
+## linux: getContexts
+
+Lists the contexts with the details of each web view (title, URL and so on), like the standard `getContexts` command
+with more. Requires [`appium:webviewEnabled`](capabilities.md#web-context).
+
+| Parameter | Meaning |
+| -- | -- |
+| `waitForWebviewMs` | How long to wait for a web view to appear, in milliseconds. `0` by default |
+
+Returns the list of objects. The `id` of each is `NATIVE_APP` or `WEBVIEW_<id>`. A web view that the app does not expose
+(it was started without the debugging port) is not listed.
+
 ## linux: listApplications
 
 Lists the applications registered on the accessibility bus. Useful to see why attaching fails.

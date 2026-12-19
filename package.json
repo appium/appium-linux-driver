@@ -69,6 +69,7 @@
   },
   "dependencies": {
     "@xmldom/xmldom": "^0.x",
+    "appium-chromedriver": "^11.0.0",
     "asyncbox": "^7.1.0",
     "dbus-native": "^0.x",
     "fontoxpath": "^3.34.0",

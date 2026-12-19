@@ -26,6 +26,10 @@ export const executeMethodMap = {
     command: 'linuxListDisplays',
     params: {},
   },
+  'linux: getContexts': {
+    command: 'linuxGetContexts',
+    params: {optional: ['waitForWebviewMs']},
+  },
   'linux: launchApp': {
     command: 'linuxLaunchApp',
     params: {optional: ['appPath', 'processId', 'arguments', 'environment']},

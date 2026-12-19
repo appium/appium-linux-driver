@@ -4,6 +4,7 @@ import {readAppTarget, readLaunchOptions} from '../atspi/index.js';
 import type {AppInfo, AppTarget} from '../atspi/index.js';
 import type {LinuxDriver} from '../driver.js';
 import type {DisplayInfo} from '../helper/index.js';
+import {withDebuggingPort} from './webview-launch.js';
 import {findDisplayOf, matchWindow} from './window-match.js';
 
 /** The state of an application, with the numbers of XCUIApplicationState, which the Mac2 driver reports too (its results are shaped differently) */
@@ -80,11 +81,11 @@ export async function linuxLaunchApp(
   if (!target) {
     throw new errors.InvalidArgumentError(`Either 'appPath' or 'processId' must be provided`);
   }
-  const {info, launched} = await this.openApplication({
-    ...target,
-    ...readLaunchOptions({arguments: args, environment}),
-    reuseRunning: true,
-  });
+  const options = readLaunchOptions({arguments: args, environment});
+  if (this.webviewDevtoolsPort && target.appPath) {
+    options.arguments = withDebuggingPort(options.arguments, this.webviewDevtoolsPort, this.log);
+  }
+  const {info, launched} = await this.openApplication({...target, ...options, reuseRunning: true});
   if (!launched) {
     await this.activateApplicationWindow(info).catch((e: Error) =>
       this.log.warn(`Cannot bring the application to the front: ${e.message}`),

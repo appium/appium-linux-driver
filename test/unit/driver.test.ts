@@ -31,6 +31,10 @@ describe('LinuxDriver', () => {
       'launchTimeout',
       'searchAllWindows',
       'skipAppKill',
+      'webviewEnabled',
+      'webviewDevtoolsPort',
+      'chromedriverExecutable',
+      'chromedriverExecutableDir',
     ]) {
       assert.ok(cap in driver.desiredCapConstraints, `${cap} is not declared`);
     }

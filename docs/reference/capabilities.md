@@ -42,3 +42,14 @@ Give at most one of them; without both, the session starts without an applicatio
 | `appium:clickSettleDelay` | `number` | `0` | Milliseconds to wait after a click. AT-SPI actions run asynchronously in the app, so the UI can lag behind (about 250 ms was measured for GNOME Calculator). Prefer explicit waits; use this to slow every click uniformly. |
 | `appium:searchAllWindows` | `boolean` | `false` | Keep searching all windows after `switchToWindow`. By default lookups and the page source are limited to the current window, plus its menus and popovers. |
 | `appium:skipAppKill` | `boolean` | `false` | Leave the apps that the driver launched running when the session ends. |
+
+## Web Context
+
+These apply to apps with Chromium web views (Electron, Chrome, CEF); see the [Hybrid Applications guide](../guides/hybrid.md).
+
+| Name | Type | Default | Description |
+| -- | -- | -- | -- |
+| `appium:webviewEnabled` | `boolean` | `false` | Make the web views of the application under test available as contexts. Apps that the driver starts get `--remote-debugging-port` (a `--remote-debugging-port` in `appium:arguments` is replaced). |
+| `appium:webviewDevtoolsPort` | `number` | A free port in 10900-11000 | The debugging port of the web views. Required with `appium:noReset` and `appium:processId`, as the app may be running without the flag; start it with `--remote-debugging-port=<port>`. |
+| `appium:chromedriverExecutable` | `string` | Not specified | Path of the Chromedriver that drives the web views. Takes priority over `appium:chromedriverExecutableDir`. |
+| `appium:chromedriverExecutableDir` | `string` | `chromedriver` in the installation directory of the driver | Directory with Chromedriver executables, of which the one that matches the web view is used. Downloaded executables are stored here. |
