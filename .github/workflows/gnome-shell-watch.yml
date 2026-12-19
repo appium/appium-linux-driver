@@ -15,6 +15,11 @@ on:
 permissions:
   contents: read
 
+# Two runs at once could both find no issue and open one each
+concurrency:
+  group: gnome-shell-watch
+  cancel-in-progress: false
+
 jobs:
   detect:
     name: find a new GNOME Shell

@@ -2,10 +2,13 @@
 //   node scripts/ci/gnome-shell-versions.mjs missing   prints the newest major version of GNOME Shell (a beta counts)
 //                                                      if it is newer than every listed one, else nothing
 //   node scripts/ci/gnome-shell-versions.mjs add <n>   lists the version n in native/shell-extension/metadata.json
-import {execFileSync} from 'node:child_process';
-import {readFileSync, realpathSync, writeFileSync} from 'node:fs';
+import {execFile} from 'node:child_process';
+import {readFile, realpath, writeFile} from 'node:fs/promises';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
+import {promisify} from 'node:util';
+
+const exec = promisify(execFile);
 
 const REPOSITORY = 'https://gitlab.gnome.org/GNOME/gnome-shell.git';
 const METADATA = path.resolve(
@@ -51,14 +54,15 @@ export function withVersion(metadata, version) {
   return metadata.replace(/"shell-version":\s*\[[^\]]*\]/, `"shell-version": ${list}`);
 }
 
-function main(command, argument) {
+async function main(command, argument) {
   if (command === 'missing') {
-    const newest = newestMajor(execFileSync('git', ['ls-remote', '--tags', REPOSITORY], {encoding: 'utf8'}));
-    if (newest !== null && newest > Math.max(...listedVersions(readFileSync(METADATA, 'utf8')))) {
+    const {stdout} = await exec('git', ['ls-remote', '--tags', REPOSITORY]);
+    const newest = newestMajor(stdout);
+    if (newest !== null && newest > Math.max(...listedVersions(await readFile(METADATA, 'utf8')))) {
       process.stdout.write(`${newest}\n`);
     }
   } else if (command === 'add' && /^\d+$/.test(argument ?? '')) {
-    writeFileSync(METADATA, withVersion(readFileSync(METADATA, 'utf8'), argument));
+    await writeFile(METADATA, withVersion(await readFile(METADATA, 'utf8'), argument));
   } else {
     process.stderr.write('usage: gnome-shell-versions.mjs missing | add <major version>\n');
     process.exitCode = 2;
@@ -66,6 +70,15 @@ function main(command, argument) {
 }
 
 // Compared by their real paths, since the script may be started through a link
-if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) {
-  main(process.argv[2], process.argv[3]);
+const [started, self] = await Promise.all([
+  process.argv[1] ? realpath(process.argv[1]) : null,
+  realpath(fileURLToPath(import.meta.url)),
+]);
+if (started === self) {
+  try {
+    await main(process.argv[2], process.argv[3]);
+  } catch (e) {
+    process.stderr.write(`gnome-shell-versions: ${e.message}\n`);
+    process.exitCode = 1;
+  }
 }
