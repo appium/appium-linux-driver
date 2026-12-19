@@ -69,8 +69,9 @@ export default class WindowsExtension extends Extension {
     }
     // Leave the states that the change drops first, then take the ones it asks for; the same order as the KWin script
     if (change.minimized === false) window.unminimize();
-    if (change.fullscreen === false) window.unmake_fullscreen();
-    if (change.maximized === false) window.unmaximize();
+    // GNOME Shell 51 leaves a window that is not maximized at the maximized rect if it is unmaximized right after the full screen
+    if (change.fullscreen === false && window.is_fullscreen()) window.unmake_fullscreen();
+    if (change.maximized === false && window.is_maximized()) window.unmaximize();
     if (change.maximized === true) window.maximize();
     if (change.fullscreen === true) window.make_fullscreen();
     const keep = window.get_frame_rect();

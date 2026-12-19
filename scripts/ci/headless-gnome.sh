@@ -28,6 +28,10 @@ python3 -m dbusmock --system -t logind >/dev/null 2>&1 &
 mock_pid=$!
 # The shell asks logind when it starts, so the mock has to be there by then
 gdbus wait --system --timeout 10 org.freedesktop.login1
+# The template's GetUser concatenates a string with the uint32 uid and fails, and GNOME Shell 51 asks for its own user
+mock() { gdbus call --system --dest org.freedesktop.login1 --object-path /org/freedesktop/login1 --method "org.freedesktop.DBus.Mock.$1" "${@:2}" >/dev/null; }
+mock AddMethod org.freedesktop.login1.Manager GetUser u o 'ret = "/org/freedesktop/login1/user/%d" % args[0]'
+mock AddUser "$(id -u)" "$(id -un)" true
 
 # GNOME Shell loads extensions when it starts, so the extension goes in first; nobody works at the session, so there
 # are no hot corner and no animations either (see the script)

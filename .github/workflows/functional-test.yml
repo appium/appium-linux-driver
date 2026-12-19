@@ -36,7 +36,8 @@ jobs:
     needs: prepare
     runs-on: ubuntu-latest
     # The newest desktops come with Ubuntu's development release, whose packages change under us, and the RHEL family
-    # has older ones: they report a break early, but do not hold a pull request back
+    # has older ones: they report a break early, but do not hold a pull request back. Their layers are cached in the
+    # minimal mode, as a moving base image would leave the full cache unused
     continue-on-error: ${{ matrix.experimental }}
     strategy:
       fail-fast: false
@@ -56,7 +57,7 @@ jobs:
         load: true
         tags: appium-linux-driver-${{ matrix.target }}
         cache-from: type=gha,scope=${{ matrix.scope }}
-        cache-to: type=gha,mode=max,scope=${{ matrix.scope }}
+        cache-to: type=gha,mode=${{ matrix.experimental && 'min' || 'max' }},scope=${{ matrix.scope }}
     # The container runs as uid 1001 ('tester'), so the cache directories must be writable for it
     - uses: actions/cache@v6
       with:
@@ -77,4 +78,4 @@ jobs:
         export NPM_CACHE_DIR="$HOME/.npm-docker"
         export CARGO_CACHE_DIR="$HOME/.cargo-docker"
         mkdir -p "$NPM_CACHE_DIR" "$CARGO_CACHE_DIR" && chmod -R a+rwX "$NPM_CACHE_DIR" "$CARGO_CACHE_DIR"
-        docker/run-in-docker.sh 'npm install --no-package-lock && dbus-run-session -- scripts/ci/${{ matrix.session }} scripts/ci/${{ matrix.tests }}'
+        docker/run-in-docker.sh 'npm install --no-package-lock && E2E_TEST_FILES="${{ matrix.files }}" dbus-run-session -- scripts/ci/${{ matrix.session }} scripts/ci/${{ matrix.tests }}'

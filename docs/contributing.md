@@ -62,9 +62,10 @@ releases one in March and one in September. The images of the functional tests a
 KWin from `ubuntu:devel`, `ubuntu:rolling` and `ubuntu:latest`. GNOME and KDE each run on `ubuntu:devel`, which has the
 newest desktop that Ubuntu packages, without holding a pull request back, and on the newest Ubuntu image whose desktop
 is older than that one, which a pull request needs to pass. GNOME also runs, without holding a pull request back, on
-AlmaLinux (`docker/Dockerfile.rhel`) for the RHEL family. A new Ubuntu release therefore needs no change. When the
-`devel` run fails, or has a newer GNOME Shell than the metadata lists, check the extension against it and list the
-version. Try an image locally with `BASE_IMAGE=ubuntu:devel docker/run-in-docker.sh '...'`, and
+AlmaLinux (`docker/Dockerfile.rhel`) for the RHEL family; its `gnome-calculator` has no accessibility ids, so only the
+tests that do not look them up run there (`RHEL_TESTS` of the script). A new Ubuntu release therefore needs no change.
+When the `devel` run fails, or has a newer GNOME Shell than the metadata lists, check the extension against it and list
+the version. Try an image locally with `BASE_IMAGE=ubuntu:devel docker/run-in-docker.sh '...'`, and
 `DOCKERFILE=Dockerfile.rhel BASE_IMAGE=almalinux:latest` for AlmaLinux.
 
 ## Developing on macOS
