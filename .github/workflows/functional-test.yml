@@ -8,10 +8,18 @@ on:
     - 'docs/**'
     - '*.md'
     - 'mkdocs.yml'
+  # A pull request can read the caches of its base branch only, so main runs the tests too and fills them
+  push:
+    branches:
+    - main
+    paths-ignore:
+    - 'docs/**'
+    - '*.md'
+    - 'mkdocs.yml'
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   CI: true
@@ -45,7 +53,8 @@ jobs:
         include: ${{ fromJSON(needs.prepare.outputs.matrix) }}
     steps:
     - uses: actions/checkout@v7
-    # The test image holds the compositor, Node.js and Rust; the sources are copied in, its layers come from the Actions cache
+    # The test image holds the compositor, Node.js and Rust; the sources are copied in, its layers come from the Actions
+    # cache. Only main writes it: a pull request cannot share its caches with others, and they are 1 GB per image
     - uses: docker/setup-buildx-action@v4
     - name: Build the test image
       uses: docker/build-push-action@v7
@@ -57,7 +66,7 @@ jobs:
         load: true
         tags: appium-linux-driver-${{ matrix.target }}
         cache-from: type=gha,scope=${{ matrix.scope }}
-        cache-to: type=gha,mode=${{ matrix.experimental && 'min' || 'max' }},scope=${{ matrix.scope }}
+        cache-to: ${{ github.event_name == 'push' && format('type=gha,mode={0},scope={1}', matrix.experimental && 'min' || 'max', matrix.scope) || '' }}
     # The container runs as uid 1001 ('tester'), so the cache directories must be writable for it
     - uses: actions/cache@v6
       with:
