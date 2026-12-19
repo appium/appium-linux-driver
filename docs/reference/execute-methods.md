@@ -23,6 +23,19 @@ Takes a screenshot of the current window with its decorations and returns it as 
 parameters. Needs the native helper and a window that the driver can tell from the others of the application, as the
 window commands do.
 
+## linux: screenshots
+
+Takes a screenshot of each display, or of one, like `macos: screenshots` of the Mac2 driver. Needs the native helper.
+The picture of a display is the area that its `rect` from [`linux: listDisplays`](#linux-listdisplays) covers, so its size
+follows the scale of the monitors as any area does, see [Screenshots](../guides/screenshots.md).
+
+| Parameter | Meaning |
+|--|--|
+| `displayId` | The `id` of a display, as `linux: listDisplays` returns it. By default all displays are taken |
+
+Returns an array ordered by position of `{id, primary, payload}`: the id of the display, whether it is the primary one,
+and the picture as a base64 PNG. A `displayId` that no display has fails with `invalid argument` and names the displays.
+
 ## linux: setClipboard
 
 Sets the text of the clipboard. Needs the native helper. See [Clipboard](../guides/clipboard.md).

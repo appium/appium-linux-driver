@@ -3,8 +3,19 @@ import {errors} from 'appium/driver.js';
 import {CoordType, isGoneError} from '../atspi/index.js';
 import type {LinuxDriver} from '../driver.js';
 
+/** The screenshot of one display, as `linux: screenshots` returns it */
+export interface DisplayScreenshot {
+  /** The id of the display, as `linux: listDisplays` has it */
+  id: string;
+  /** Whether this is the main display */
+  primary: boolean;
+  /** The picture as base64 of a PNG */
+  payload: string;
+}
+
 declare module '../driver.js' {
   interface LinuxDriver {
+    linuxScreenshots(displayId?: string): Promise<DisplayScreenshot[]>;
     getScreenshot(): Promise<string>;
     getElementScreenshot(elementId: string): Promise<string>;
     linuxTakeWindowScreenshot(): Promise<string>;
@@ -62,4 +73,31 @@ export async function getElementScreenshot(this: LinuxDriver, elementId: string)
 export async function linuxTakeWindowScreenshot(this: LinuxDriver): Promise<string> {
   const {id} = await this.getCompositorWindow();
   return await this.helper.screenshot({window: id});
+}
+
+/**
+ * Takes a screenshot of each display, or of one. The picture of a display is the area that its `rect` covers, so
+ * what the size of the picture follows is the same as for any area, see the screenshots guide.
+ *
+ * @param displayId - The id of a display, as `linux: listDisplays` has it; all displays if left out
+ * @returns The displays ordered by position, each with its picture
+ * @throws {errors.InvalidArgumentError} If no display has the id
+ * @throws {errors.UnsupportedOperationError} If the session has no way to list displays or to take screenshots
+ * @throws {errors.UnableToCaptureScreen} If the compositor failed to take a picture
+ */
+export async function linuxScreenshots(this: LinuxDriver, displayId?: string): Promise<DisplayScreenshot[]> {
+  if (displayId !== undefined && typeof displayId !== 'string') {
+    throw new errors.InvalidArgumentError('The displayId must be a string, an id from "linux: listDisplays"');
+  }
+  const displays = await this.helper.listDisplays();
+  const selected = displayId === undefined ? displays : displays.filter((d) => d.id === displayId);
+  if (displayId !== undefined && selected.length === 0) {
+    const known = displays.map((d) => `'${d.id}'`).join(', ');
+    throw new errors.InvalidArgumentError(`There is no display '${displayId}'. The displays are: ${known}`);
+  }
+  const shots: DisplayScreenshot[] = [];
+  for (const {id, primary, rect} of selected) {
+    shots.push({id, primary, payload: await this.helper.screenshot({area: rect})});
+  }
+  return shots;
 }

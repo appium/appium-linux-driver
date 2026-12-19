@@ -57,6 +57,24 @@ describe('screenshots on GNOME Shell', {timeout: TEST_TIMEOUT}, () => {
     assert.ok(png.values > 16, `the picture has ${png.values} different values: is it blank?`);
   });
 
+  it('takes a screenshot of each display, or of one', async () => {
+    const displays = (await driver.executeScript('linux: listDisplays', [])) as Array<{id: string}>;
+    const shots = (await driver.executeScript('linux: screenshots', [])) as Array<{id: string; payload: string}>;
+    assert.deepEqual(
+      shots.map((s) => s.id),
+      displays.map((d) => d.id),
+    );
+    // The headless session has one monitor, of the size of the screen, at scale 1
+    const screen = await readScreenSize();
+    const png = readPng(shots[0].payload);
+    assert.deepEqual([png.width, png.height], [screen.width, screen.height]);
+    assert.ok(png.values > 16, `the picture has ${png.values} different values: is it blank?`);
+    const [one] = (await driver.executeScript('linux: screenshots', [{displayId: displays[0].id}])) as Array<{
+      id: string;
+    }>;
+    assert.equal(one.id, displays[0].id);
+  });
+
   it('takes the area that an element covers', async () => {
     const button = await driver.$('~calc_7_button');
     const rect = await button.getElementRect(button.elementId);

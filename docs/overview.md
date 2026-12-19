@@ -39,7 +39,7 @@ and are planned for Mutter (GNOME) first and KWin (KDE) second.
 | Window position, `setWindowRect`, maximize, minimize, full screen | :white_check_mark: on KDE and on GNOME with the [extension](guides/windows.md#gnome-shell-extension), needs the native helper |
 | Keyboard input, W3C key actions, typing into text fields | :construction: needs the native helper |
 | W3C pointer and wheel actions (mouse), `linux: scroll` | :white_check_mark: on KDE and on GNOME with the extension, needs the native helper |
-| Screenshots of the screen and of an element | :white_check_mark: on GNOME with the extension (needs the native helper); on KDE through KWin's screenshot service, not tested in CI, see [Screenshots](guides/screenshots.md) |
+| Screenshots of the screen, of an element and of each display (`linux: screenshots`) | :white_check_mark: on GNOME with the extension (needs the native helper); on KDE through KWin's screenshot service, not tested in CI, see [Screenshots](guides/screenshots.md) |
 | Monitors with position and scale (`linux: listDisplays`) | :white_check_mark: on KDE and GNOME, needs the native helper |
 | Clipboard text (`linux: setClipboard`, `linux: getClipboard`) | :white_check_mark: on KDE (data-control) and on GNOME with the extension, needs the native helper, see [Clipboard](guides/clipboard.md) |
 | Screen recording | :construction: planned |
