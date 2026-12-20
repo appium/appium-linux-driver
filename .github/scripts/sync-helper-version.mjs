@@ -9,6 +9,7 @@ import {node} from 'appium/support.js';
 const NATIVE = path.join(node.getModuleRootSync('@appium/linux-driver', fileURLToPath(import.meta.url)), 'native');
 const CRATE = 'appium-linux-helper';
 const STREAMER_CRATE = 'appium-linux-streamer';
+const HELPER_MANIFEST = path.join('helper', 'Cargo.toml');
 const STREAMER_MANIFEST = path.join('streamer', 'Cargo.toml');
 const SEMVER = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/;
 
@@ -30,13 +31,13 @@ export function setLockVersion(lock, version, crate = CRATE) {
   return replaceOnce(lock, new RegExp(`(^name = "${crate}"\\r?\\nversion = )"[^"]*"`, 'm'), version, 'Cargo.lock', crate);
 }
 
-/** Updates `native/Cargo.toml`, `native/streamer/Cargo.toml` and `native/Cargo.lock` */
+/** Updates `native/helper/Cargo.toml`, `native/streamer/Cargo.toml` and `native/Cargo.lock` */
 export async function syncHelperVersion(version, dir = NATIVE) {
   if (!SEMVER.test(version ?? '')) {
     throw new Error(`Invalid version '${version}'; expected the form '1.2.3'`);
   }
   for (const [file, setVersion] of [
-    ['Cargo.toml', setManifestVersion],
+    [HELPER_MANIFEST, setManifestVersion],
     ['Cargo.lock', setLockVersion],
   ]) {
     const target = path.join(dir, file);

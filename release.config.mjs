@@ -5,7 +5,7 @@ import releaseConfig from '@appium/semantic-release-config';
 // package.json's version here and does not itself publish. Its `npm version` also runs the `version` script,
 // which copies that version to the native helper and streamer; the changed files are committed with the release.
 const config = releaseConfig({
-  extraGitAssets: ['native/Cargo.toml', 'native/streamer/Cargo.toml', 'native/Cargo.lock'],
+  extraGitAssets: ['native/helper/Cargo.toml', 'native/streamer/Cargo.toml', 'native/Cargo.lock'],
 });
 config.plugins = config.plugins.map((plugin) =>
   plugin === '@semantic-release/npm' ? ['@semantic-release/npm', {npmPublish: false}] : plugin,

@@ -1,38 +1,5 @@
 [workspace]
 # The streamer needs libpipewire and libclang to build, which the helper does not: a plain `cargo build` makes the helper only,
 # and `cargo build -p appium-linux-streamer` the streamer
-members = [".", "streamer"]
-default-members = ["."]
-
-[package]
-name = "appium-linux-helper"
-version = "1.0.0"
-edition = "2021"
-rust-version = "1.89"
-description = "Native helper of appium-linux-driver: input injection (libei, KWin), window geometry, screenshots and the clipboard"
-license = "Apache-2.0"
-publish = false
-
-[[bin]]
-name = "appium-linux-helper"
-path = "src/main.rs"
-
-[dependencies]
-serde = { version = "1", features = ["derive"] }
-serde_json = "1"
-base64 = "0.22"
-png = "0.17"
-# Pinned: from 0.6.1 on the crate also carries the IJG licence, which asks for credit in binaries. `simd` is the AVX2
-# encoder of x86, chosen when the processor has it; it makes the JPEG of a 4 MP screen about 30% quicker.
-jpeg-encoder = { version = "=0.6.0", features = ["simd"] }
-
-[target.'cfg(target_os = "linux")'.dependencies]
-zbus = { version = "5", default-features = false, features = ["blocking-api", "async-io"] }
-reis = "0.7"
-rustix = { version = "1", features = ["event", "time", "fs", "pipe"] }
-wayland-client = "0.31"
-wayland-protocols = { version = "0.32", features = ["client", "unstable"] }
-wayland-protocols-plasma = { version = "0.3", features = ["client"] }
-wayland-scanner = "0.31"
-wl-clipboard-rs = "0.9.5"
-xkeysym = "0.2"
+members = ["helper", "streamer"]
+default-members = ["helper"]

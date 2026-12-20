@@ -64,17 +64,19 @@ describe('sync-helper-version', function () {
 
   it('writes both files', async function () {
     const dir = await mkdtemp(path.join(os.tmpdir(), 'sync-helper-'));
-    await writeFile(path.join(dir, 'Cargo.toml'), TOML);
+    await mkdir(path.join(dir, 'helper'));
+    await writeFile(path.join(dir, 'helper', 'Cargo.toml'), TOML);
     await writeFile(path.join(dir, 'Cargo.lock'), LOCK);
     await syncHelperVersion('2.0.0', dir);
-    assert.match(await readFile(path.join(dir, 'Cargo.toml'), 'utf8'), /^version = "2\.0\.0"$/m);
+    assert.match(await readFile(path.join(dir, 'helper', 'Cargo.toml'), 'utf8'), /^version = "2\.0\.0"$/m);
     assert.match(await readFile(path.join(dir, 'Cargo.lock'), 'utf8'), /helper"\nversion = "2\.0\.0"/);
   });
 
   it('writes the version of the streamer as well, if there is one', async function () {
     const dir = await mkdtemp(path.join(os.tmpdir(), 'sync-streamer-'));
+    await mkdir(path.join(dir, 'helper'));
     await mkdir(path.join(dir, 'streamer'));
-    await writeFile(path.join(dir, 'Cargo.toml'), TOML);
+    await writeFile(path.join(dir, 'helper', 'Cargo.toml'), TOML);
     await writeFile(path.join(dir, 'streamer', 'Cargo.toml'), TOML.replace('helper', 'streamer'));
     await writeFile(
       path.join(dir, 'Cargo.lock'),
@@ -90,10 +92,8 @@ describe('sync-helper-version', function () {
   it('keeps the helper of the repository at the version of the driver', async function () {
     const {version} = JSON.parse(await readFile(path.join(ROOT, 'package.json'), 'utf8'));
     const native = path.join(ROOT, 'native');
-    assert.equal(
-      setManifestVersion(await readFile(path.join(native, 'Cargo.toml'), 'utf8'), version),
-      await readFile(path.join(native, 'Cargo.toml'), 'utf8'),
-    );
+    const helper = await readFile(path.join(native, 'helper', 'Cargo.toml'), 'utf8');
+    assert.equal(setManifestVersion(helper, version), helper);
     assert.equal(
       setLockVersion(await readFile(path.join(native, 'Cargo.lock'), 'utf8'), version),
       await readFile(path.join(native, 'Cargo.lock'), 'utf8'),

@@ -74,7 +74,7 @@ for AlmaLinux.
 
 ## Versions
 
-The helper and the streamer carry the version of the driver. Never edit `version` in `native/Cargo.toml`,
+The helper and the streamer carry the version of the driver. Never edit `version` in `native/helper/Cargo.toml`,
 `native/streamer/Cargo.toml` or `native/Cargo.lock`: the release bumps `package.json`, and its `version` script
 (`.github/scripts/sync-helper-version.mjs`) copies the number to them.
 

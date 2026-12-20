@@ -6,7 +6,7 @@ use std::io::Cursor;
 
 use super::{CaptureError, MAX_IMAGE_BYTES};
 
-#[path = "../../common/raster.rs"]
+#[path = "../../../common/raster.rs"]
 mod raster;
 
 pub use raster::Raster;

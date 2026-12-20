@@ -67,7 +67,7 @@ newer, so not Ubuntu 22.04) and `libclang-dev`: `cargo build -p appium-linux-str
 `.github/workflows/helper-prebuild.yml` builds the helper for `linux-x64` and `linux-arm64` on `ubuntu-22.04` runners,
 so it needs glibc 2.35 or newer. The streamer is built on `ubuntu-24.04` and needs glibc 2.39 or newer, because the
 PipeWire bindings do not build against the libpipewire of Ubuntu 22.04. The workflow fails if a binary needs more glibc
-than its floor. Building from source needs Rust 1.89 or newer (`rust-version` in `Cargo.toml`). Keep the helper free of
+than its floor. Building from source needs Rust 1.89 or newer (`rust-version` in `helper/Cargo.toml`). Keep the helper free of
 C dependencies that are not part of every desktop (link `libpipewire` dynamically and optionally), because one binary has
 to run on every supported distribution.
 

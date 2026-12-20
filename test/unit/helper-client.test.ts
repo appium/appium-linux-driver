@@ -9,7 +9,7 @@ import type {AppiumLogger} from '@appium/types';
 import {HelperClient, HelperRequestError, getPrebuiltHelperPath, resolveHelperPath} from '../../lib/helper/client.js';
 import {ERROR_METHOD_NOT_FOUND} from '../../lib/helper/protocol.js';
 
-// A stand-in helper implementing the same line protocol as native/src/main.rs
+// A stand-in helper implementing the same line protocol as native/helper/src/main.rs
 const FAKE_HELPER = `
 const rl = require('node:readline').createInterface({input: process.stdin});
 rl.on('line', (line) => {

@@ -72,7 +72,7 @@ jobs:
         reply="$(echo '{"id":1,"method":"version"}' | "$OUT/$BINARY" | head -1)"
         echo "$reply"
         case "$BINARY" in
-          appium-linux-helper) source=native/src/main.rs ;;
+          appium-linux-helper) source=native/helper/src/main.rs ;;
           appium-linux-streamer) source=native/streamer/src/protocol.rs ;;
         esac
         protocol="$(grep -o 'PROTOCOL_VERSION: u32 = [0-9]*' "$source" | grep -o '[0-9]*$')"
