@@ -186,6 +186,32 @@ describe('web view contexts', () => {
       await assert.rejects(driver.setContext('WEBVIEW_X'), /Web view not found: WEBVIEW_X.*does not answer/);
     });
 
+    it('switches to another page of the browser with the Chromedriver that runs', async () => {
+      const driver = await createDriver(
+        undefined,
+        await serveCdp([
+          {id: 'A', type: 'page'},
+          {id: 'B', type: 'page'},
+        ]),
+      );
+      const calls: unknown[][] = [];
+      select(driver, {
+        jwproxy: {
+          command: async (...args: unknown[]) => {
+            calls.push(args);
+            return args[0] === '/window/handles' ? ['CDwindow-A', 'CDwindow-B'] : null;
+          },
+        },
+        stop: async () => assert.fail('must keep running'),
+      });
+      await driver.setContext('WEBVIEW_B');
+      assert.equal(await driver.getCurrentContext(), 'WEBVIEW_B');
+      assert.deepEqual(calls, [
+        ['/window/handles', 'GET'],
+        ['/window', 'POST', {handle: 'CDwindow-B'}],
+      ]);
+    });
+
     it('does not start another Chromedriver for the web view that is selected', async () => {
       const driver = await createDriver(undefined, await serveCdp([{id: 'A', type: 'page'}]));
       let stopped = 0;

@@ -138,8 +138,9 @@ export class WebViewSession {
   }
 
   /**
-   * Makes the context the current one. A web view gets a new Chromedriver, attached to its page, and it replaces the
-   * one of the previous web view only once it runs, so a failed switch keeps the previous context.
+   * Makes the context the current one. A Chromedriver is attached to the browser, so it switches to another page of it
+   * by itself; if it cannot, a web view gets a new Chromedriver, which replaces the previous one only once it runs, so
+   * a failed switch keeps the previous context.
    *
    * @param name - `NATIVE_APP` (or nothing) or `WEBVIEW_<id>`
    * @throws {errors.InvalidArgumentError} If web views are not enabled, or the web view does not exist or cannot be driven
@@ -165,11 +166,13 @@ export class WebViewSession {
     if (this.chromedriver && this.pageId === page.id) {
       return; // already there
     }
+    if (await this.selectPageOfCurrentChromedriver(page.id)) {
+      return;
+    }
     const browser = await this.readBrowser();
     if (/\bEdg\//.test(browser ?? '')) {
       throw new errors.InvalidArgumentError('Microsoft Edge web views are not supported');
     }
-    await this.settleStops();
 
     const port = String(await net.getFreePort({host: CDP_HOST})); // each Chromedriver has its own
     const {Chromedriver} = await import('appium-chromedriver'); // it is heavy, and most sessions have no web view
@@ -272,6 +275,21 @@ export class WebViewSession {
       pageLoad: this.host.pageLoadTimeoutMs,
       script: this.host.scriptTimeoutMs,
     };
+  }
+
+  /** @returns Whether the Chromedriver that runs now has switched to the page; false if there is none, or it cannot */
+  private async selectPageOfCurrentChromedriver(pageId: string): Promise<boolean> {
+    if (!this.chromedriver) {
+      return false;
+    }
+    try {
+      await selectPage(this.chromedriver, pageId);
+    } catch (e) {
+      this.host.log.debug(`Chromedriver cannot switch to the page, starting another one: ${(e as Error).message}`);
+      return false;
+    }
+    this.pageId = pageId;
+    return true;
   }
 
   private isEnabled(): boolean {
