@@ -4,10 +4,14 @@ Native sidecar of the driver. It owns everything that needs file descriptors, wh
 
 - **input**: libei (via the EIS socket from Mutter's `RemoteDesktop.ConnectToEIS` or the portal) and KWin's `org_kde_kwin_fake_input` Wayland protocol;
 - **window**: the geometry and state of the windows, through a script that KWin runs, and for Mutter through the GNOME Shell extension in `shell-extension/` (Mutter has no interface of its own for it);
-- **capture**: screenshots, through the GNOME Shell extension and KWin's ScreenShot2, and ScreenShot3 on the development version of KWin; PipeWire streams (screen recording) are planned;
+- **capture**: screenshots, through the GNOME Shell extension and KWin's ScreenShot2, and ScreenShot3 on the development version of KWin, as PNG or JPEG (KWin's raw image goes to JPEG without a PNG in between);
 - **clipboard**: the text of the clipboard, through the data-control Wayland protocol (KWin, wlroots) and for Mutter through the GNOME Shell extension.
 
 The driver starts it on demand and talks to it with newline-delimited JSON-RPC over stdio, see `lib/helper/protocol.ts`.
+
+## The streamer
+
+`streamer/` is a second program, `appium-linux-streamer`, which streams the screen through PipeWire: a compositor makes a stream of an area of the screen (KWin through `zkde_screencast_unstable_v1`, Mutter through `org.gnome.Mutter.ScreenCast`), and the streamer encodes its pictures, several at a time, and sends them as units with the fields of the units of `appium:mediaStream` (`track`, `seq`, `ts`, `key`, `data`). It is separate so that the helper needs no libpipewire. The workspace builds the helper only by default (`cargo build`); the streamer needs `libpipewire-0.3-dev` and `libclang-dev` (`cargo build -p appium-linux-streamer`, `npm run build:streamer`). `common/` has the code that both share (RGB pictures, scaling, JPEG). The wire is in `streamer/src/protocol.rs`: `version`, `capabilities`, `start` (the stream id, the area and the tracks, now `video` with the codec `jpeg`), `pause`, `stop`, and the notifications `unit`, `format` and `ended`.
 ## Methods
 
 |Method|Parameters|Notes|
@@ -56,7 +60,9 @@ Plasma or GNOME session) and screen recording (PipeWire) are planned.
 ## Prebuilt binaries
 
 `.github/workflows/helper-prebuild.yml` builds the helper natively for `linux-x64` and `linux-arm64`, on
-`ubuntu-22.04` runners, so the binaries need glibc 2.35 or newer (the workflow fails if they need more).
+`ubuntu-22.04` runners, so the helper needs glibc 2.35 or newer. The streamer is built on `ubuntu-24.04` runners and needs
+glibc 2.39 or newer, because the PipeWire bindings do not build against the libpipewire 0.3.48 of Ubuntu 22.04; on an older
+host the screen is streamed as screenshots. The workflow fails if a binary needs more glibc than its floor.
 Building from source needs Rust 1.89 or newer (`rust-version` in `Cargo.toml`).
 
 `scripts/install.mjs` keeps the prebuilt binary if it answers a `version` request, and otherwise runs

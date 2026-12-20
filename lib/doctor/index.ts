@@ -6,6 +6,7 @@ export * from './channel-checks.js';
 export * from './compositor-checks.js';
 export * from './gnome-checks.js';
 export * from './helper-checks.js';
+export * from './stream-checks.js';
 export * from './kde-checks.js';
 export * from './platform-checks.js';
 export * from './session-checks.js';

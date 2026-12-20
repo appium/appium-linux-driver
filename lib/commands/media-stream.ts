@@ -2,7 +2,8 @@ import {errors} from 'appium/driver.js';
 
 import type {LinuxDriver} from '../driver.js';
 import {selectDisplays} from '../helper/index.js';
-import type {MediaStreamInfo} from '../streams/index.js';
+import {PollingFeed, StreamerFeed} from '../streams/index.js';
+import type {MediaFeedFactory, MediaStreamInfo} from '../streams/index.js';
 
 declare module '../driver.js' {
   interface LinuxDriver {
@@ -25,7 +26,7 @@ declare module '../driver.js' {
  * heartbeat, which saves the bandwidth but not the capture.
  *
  * @param kind - The kind of the stream; only `jpeg`, which is the default
- * @param fps - The most pictures per second, 1 or more, lowered to 60 (5 by default)
+ * @param fps - The most pictures per second, 1 or more, lowered to 60 (15 by default)
  * @param quality - The JPEG quality, 1 to 100 (80 by default)
  * @param scale - The size of the pictures in percent of the display, 1 to 100 (100 by default)
  * @param displayId - The display to stream, as `linux: listDisplays` has it; the whole screen if left out
@@ -49,9 +50,14 @@ export async function linuxStartMediaStream(
   }
   const [display] = displayId === undefined ? [] : await selectDisplays(this.helper, displayId);
   const target = display ? {area: display.rect} : {};
-  return await this.streams.start({fps, quality, scale, idleHeartbeatMs}, (options) =>
-    this.helper.screenshotJpeg(target, options),
-  );
+  // The stream of the compositor needs the area in logical pixels: the display, or all of them
+  const area = display?.rect ?? (await findScreenArea(this));
+  const feeds: MediaFeedFactory[] = [];
+  if (area) {
+    feeds.push((options) => new StreamerFeed(this.streamer, area, options));
+  }
+  feeds.push((options) => new PollingFeed((frame) => this.helper.screenshotJpeg(target, frame), options, this.log));
+  return await this.streams.start({fps, quality, scale, idleHeartbeatMs}, feeds);
 }
 
 /**
@@ -64,4 +70,23 @@ export async function linuxStartMediaStream(
  */
 export async function linuxStopMediaStream(this: LinuxDriver, streamId: string): Promise<void> {
   await this.streams.stop(streamId);
+}
+
+/** @returns The area that all displays cover, in logical pixels; null if the session cannot tell them */
+async function findScreenArea(
+  driver: LinuxDriver,
+): Promise<{x: number; y: number; width: number; height: number} | null> {
+  try {
+    const displays = await selectDisplays(driver.helper);
+    if (displays.length === 0) {
+      return null;
+    }
+    const left = Math.min(...displays.map((d) => d.rect.x));
+    const top = Math.min(...displays.map((d) => d.rect.y));
+    const right = Math.max(...displays.map((d) => d.rect.x + d.rect.width));
+    const bottom = Math.max(...displays.map((d) => d.rect.y + d.rect.height));
+    return {x: left, y: top, width: right - left, height: bottom - top};
+  } catch {
+    return null;
+  }
 }

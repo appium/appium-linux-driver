@@ -51,6 +51,46 @@ describe('configure-kde-session script', {skip: process.platform === 'win32'}, (
     await rm(dir, {recursive: true, force: true});
   });
 
+  const makeStreamer = async (where: string) => {
+    await mkdir(where, {recursive: true});
+    const file = path.join(where, 'appium-linux-streamer');
+    await writeFile(file, '#!/bin/sh\n');
+    await chmod(file, 0o755);
+    return file;
+  };
+
+  it('writes a desktop file of its own that asks for the screen cast for the streamer', async () => {
+    const streamer = await makeStreamer(path.join(dir, 'streamer'));
+    const {stdout} = await run('--helper', helper, '--streamer', streamer);
+    const lines = (await readFile(path.join(applications, 'appium-linux-streamer.desktop'), 'utf8')).trim().split('\n');
+    assert.ok(lines.includes(`Exec=${await realpath(streamer)}`), lines.join('\n'));
+    assert.ok(lines.includes('X-KDE-Wayland-Interfaces=zkde_screencast_unstable_v1'));
+    assert.ok(!lines.some((line) => line.startsWith('X-KDE-DBUS-Restricted-Interfaces')));
+    assert.match(stdout, /stream the screen through PipeWire/);
+    // The helper keeps what it had
+    assert.ok((await readDesktopFile()).includes('org_kde_kwin_fake_input'));
+  });
+
+  it('says that there is no streamer, and writes no file for one, if none is installed', async () => {
+    const {stdout} = await run('--helper', helper);
+    assert.match(stdout, /There is no streamer/);
+    assert.deepEqual(await readdir(applications), ['appium-linux-helper.desktop']);
+  });
+
+  it('removes the file of the streamer with the other', async () => {
+    const streamer = await makeStreamer(path.join(dir, 'streamer'));
+    await run('--helper', helper, '--streamer', streamer);
+    await run('--restore');
+    assert.deepEqual(await readdir(applications), []);
+  });
+
+  it('refuses a streamer that does not exist', async () => {
+    await assert.rejects(
+      run('--helper', helper, '--streamer', path.join(dir, 'missing')),
+      /the streamer .* does not exist/,
+    );
+  });
+
   it('writes a desktop file that asks for screenshots and fake input for the helper', async () => {
     await run('--helper', helper);
     const lines = (await readDesktopFile()).trim().split('\n');

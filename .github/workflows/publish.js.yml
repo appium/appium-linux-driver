@@ -36,7 +36,7 @@ jobs:
           cp -R "${dir}"* prebuilds/
         done
         # Artifacts do not keep the executable bit
-        chmod +x prebuilds/*/appium-linux-helper
+        chmod +x prebuilds/*/appium-linux-helper prebuilds/*/appium-linux-streamer
         find prebuilds -type f | sort
       name: Merge the helper prebuilds
     - name: Use Node.js

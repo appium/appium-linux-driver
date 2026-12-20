@@ -7,7 +7,10 @@ import type {BiDiEvent} from '@appium/types';
 import {errors} from 'appium/driver.js';
 
 import type {LinuxDriver} from '../../lib/driver.js';
+import {ScreenStreamer, StreamUnavailableError} from '../../lib/helper/index.js';
+import type {ScreenStreamHandle, ScreenStreamHandlers, ScreenStreamRequest} from '../../lib/helper/index.js';
 import {JPEG_PROTOCOL} from '../../lib/helper/protocol.js';
+import {deliveryFor} from '../../lib/streams/stream.js';
 import {createFakeJpeg} from '../helpers/fake-helper.js';
 import type {FakeHelper} from '../helpers/fake-helper.js';
 import {createDriver, createHelper} from '../helpers/mouse-session.js';
@@ -33,6 +36,8 @@ function setup(subscribed = true): Setup {
   const helper = createHelper();
   const driver = createDriver(helper);
   driver.log.debug = () => {};
+  // No streamer here, whatever is built on this machine: the stream takes screenshots
+  driver.streamer = new ScreenStreamer(() => null);
   driver.bidiEventSubs = subscribed ? {[MODULE]: ['']} : {};
   const events: BiDiEvent[] = [];
   driver.eventEmitter.on('bidiEvent', (event: BiDiEvent) => events.push(event));
@@ -77,6 +82,7 @@ describe('linux: startMediaStream', () => {
         tracks: ['jpeg'],
         codec: 'jpeg',
         event: MODULE,
+        capture: 'screenshots',
         width: 1280,
         height: 720,
       },
@@ -428,5 +434,227 @@ describe('linux: startMediaStream', () => {
     const map = LinuxDriver.executeMethodMap as Record<string, {command: string; params: unknown}>;
     assert.equal(map['linux: startMediaStream'].command, 'linuxStartMediaStream');
     assert.deepEqual(map['linux: stopMediaStream'].params, {required: ['streamId']});
+  });
+});
+
+const DISPLAY = {
+  id: 'DP-1',
+  name: 'DP-1',
+  rect: {x: 0, y: 0, width: 2560, height: 1600},
+  pixelWidth: 2560,
+  pixelHeight: 1600,
+  scale: 1,
+  primary: true,
+};
+
+/** Stands in for the streamer: records what it is asked, and lets the test make the units that the compositor would */
+class FakeStreamer {
+  opened: ScreenStreamRequest[] = [];
+  handlers: ScreenStreamHandlers | null = null;
+  active: boolean[] = [];
+  stops = 0;
+  failWith: Error | null = null;
+
+  async open(request: ScreenStreamRequest, handlers: ScreenStreamHandlers): Promise<ScreenStreamHandle> {
+    this.opened.push(request);
+    if (this.failWith) {
+      throw this.failWith;
+    }
+    this.handlers = handlers;
+    return {
+      info: {width: 2560, height: 1600, source: 'kwin'},
+      stop: async () => {
+        this.stops++;
+      },
+      setActive: async (active) => {
+        this.active.push(active);
+      },
+    };
+  }
+
+  /** The compositor makes a picture: the first byte tells it from the others */
+  unit(first: number, ts = 0): void {
+    this.handlers?.onUnit({track: 'jpeg', seq: 0, ts, key: true, data: Buffer.from([0xff, 0xd8, first])});
+  }
+}
+
+function setupStreamer(subscribed = true) {
+  const context = setup(subscribed);
+  const streamer = new FakeStreamer();
+  context.driver.streamer = streamer as unknown as ScreenStreamer;
+  context.helper.displays = [DISPLAY];
+  return {...context, streamer};
+}
+
+describe('linux: startMediaStream with the stream of the compositor', () => {
+  afterEach(async () => {
+    await Promise.all(drivers.splice(0).map((d) => d.streams.stopAll()));
+  });
+
+  it('uses the streamer, for the area of all displays, and says so', async () => {
+    const {driver, helper, streamer, filterEvents} = setupStreamer();
+    helper.displays = [DISPLAY, {...DISPLAY, id: 'DP-2', rect: {x: 2560, y: 0, width: 1280, height: 720}}];
+    const info = await driver.linuxStartMediaStream('jpeg', undefined, 40, 50);
+    assert.equal(info.capture, 'pipewire');
+    assert.deepEqual(streamer.opened, [
+      {area: {x: 0, y: 0, width: 3840, height: 1600}, video: {codec: 'jpeg', fps: 15, quality: 40, scale: 50}},
+    ]);
+    assert.equal(helper.screenshots.length, 0, 'no screenshot is taken');
+    assert.equal(filterEvents('started')[0].params?.capture, 'pipewire');
+  });
+
+  it('streams the area of the display that was asked for', async () => {
+    const {driver, streamer} = setupStreamer();
+    await driver.linuxStartMediaStream('jpeg', 30, undefined, undefined, 'DP-1');
+    assert.deepEqual(streamer.opened[0].area, DISPLAY.rect);
+    assert.equal(streamer.opened[0].video.fps, 30);
+  });
+
+  it('numbers the units of the compositor and sends them, with the size of the first picture', async () => {
+    const {driver, streamer, filterEvents} = setupStreamer();
+    await driver.linuxStartMediaStream('jpeg', 30, undefined, undefined, undefined, 0);
+    streamer.unit(1, 1000);
+    streamer.unit(2, 2000);
+    const units = filterEvents('units');
+    assert.deepEqual(
+      units.map((e) => [e.params?.units[0].seq, e.params?.units[0].ts, e.params?.units[0].track]),
+      [
+        [0, 1000, 'jpeg'],
+        [1, 2000, 'jpeg'],
+      ],
+    );
+    assert.deepEqual(
+      filterEvents('formatChanged').map((e) => [e.params?.width, e.params?.height]),
+      [[2560, 1600]],
+    );
+  });
+
+  it('tells the clients when the compositor changes the size', async () => {
+    const {driver, streamer, filterEvents} = setupStreamer();
+    await driver.linuxStartMediaStream();
+    streamer.handlers?.onFormat({track: 'jpeg', width: 2560, height: 1600}); // the size that it started with
+    streamer.handlers?.onFormat({track: 'jpeg', width: 1280, height: 800});
+    assert.deepEqual(
+      filterEvents('formatChanged').map((e) => [e.params?.width, e.params?.height]),
+      [
+        [2560, 1600],
+        [1280, 800],
+      ],
+    );
+  });
+
+  it('does not send a picture that equals the last one, but sends the last one again after the heartbeat', async () => {
+    const {driver, streamer, filterEvents} = setupStreamer();
+    await driver.linuxStartMediaStream('jpeg', undefined, undefined, undefined, undefined, 200);
+    streamer.unit(1);
+    streamer.unit(1);
+    assert.equal(filterEvents('units').length, 1);
+    await waitFor(() => filterEvents('units').length === 2, 'the heartbeat');
+    assert.deepEqual(
+      filterEvents('units').map((e) => e.params?.units[0].seq),
+      [0, 1],
+    );
+  });
+
+  it('sends the last picture to a client that subscribes after it, though the screen does not change', async () => {
+    const {driver, streamer, filterEvents} = setupStreamer(false);
+    await driver.linuxStartMediaStream('jpeg', undefined, undefined, undefined, undefined, 0);
+    streamer.unit(7);
+    assert.equal(filterEvents('units').length, 0, 'nobody receives it yet');
+    driver.bidiEventSubs = {[MODULE]: ['']};
+    await waitFor(() => filterEvents('units').length === 1, 'the picture for the new client');
+  });
+
+  it('pauses the stream of the compositor while nobody receives it', async () => {
+    const {driver, streamer} = setupStreamer(false);
+    await driver.linuxStartMediaStream();
+    assert.deepEqual(streamer.active, [false], 'nobody receives it from the start');
+    driver.bidiEventSubs = {[MODULE]: ['']};
+    await waitFor(() => streamer.active.length === 2, 'it goes on');
+    driver.bidiEventSubs = {};
+    await waitFor(() => streamer.active.length === 3, 'it is paused again');
+    assert.deepEqual(streamer.active, [false, true, false]);
+  });
+
+  it('offers fewer pictures while Appium skips the units', async () => {
+    const {driver, streamer, filterEvents} = setupStreamer();
+    await driver.linuxStartMediaStream('jpeg', 15, undefined, undefined, undefined, 0);
+    streamer.unit(1);
+    driver.eventEmitter.emit('bidiBackpressure', {method: `${MODULE}.units`, state: 'dropping', dropped: 1});
+    // Four intervals of 67 ms hold the pictures back, whatever they are
+    for (let i = 2; i < 8; i++) {
+      streamer.unit(i);
+    }
+    assert.equal(filterEvents('units').length, 1);
+  });
+
+  it('ends the stream when the compositor ends it, and allows another', async () => {
+    const {driver, streamer, filterEvents} = setupStreamer();
+    const {streamId} = await driver.linuxStartMediaStream();
+    streamer.handlers?.onEnded('the compositor closed the stream');
+    assert.deepEqual(filterEvents('ended')[0].params, {streamId, reason: 'the compositor closed the stream'});
+    await waitFor(() => streamer.stops === 1, 'the streamer to be stopped');
+    streamer.unit(1); // a late unit of the ended stream is of no interest
+    assert.equal(filterEvents('units').length, 0);
+    await driver.linuxStartMediaStream();
+  });
+
+  it('stops the streamer with the stream and with the session', async () => {
+    const {driver, streamer} = setupStreamer();
+    const {streamId} = await driver.linuxStartMediaStream();
+    await driver.linuxStopMediaStream(streamId);
+    assert.equal(streamer.stops, 1);
+    await driver.linuxStartMediaStream();
+    await driver.streams.stopAll();
+    assert.equal(streamer.stops, 2);
+  });
+
+  it('takes screenshots when the streamer cannot stream here', async () => {
+    const {driver, helper, streamer} = setupStreamer();
+    streamer.failWith = new StreamUnavailableError('KWin does not offer zkde_screencast_unstable_v1');
+    const info = await driver.linuxStartMediaStream();
+    assert.equal(info.capture, 'screenshots');
+    assert.equal(streamer.opened.length, 1);
+    assert.equal(helper.screenshots.length >= 1, true);
+  });
+
+  it('takes screenshots when the session cannot tell the displays', async () => {
+    const {driver, streamer, helper} = setupStreamer();
+    helper.displays = []; // a session that lists no display
+    const info = await driver.linuxStartMediaStream();
+    assert.equal(info.capture, 'screenshots');
+    assert.equal(streamer.opened.length, 0);
+  });
+
+  it('fails if the first screenshot fails too, when the streamer cannot stream', async () => {
+    const {driver, helper, streamer} = setupStreamer();
+    streamer.failWith = new StreamUnavailableError('no way');
+    helper.takeJpeg = () => {
+      throw new Error('no screen');
+    };
+    await assert.rejects(driver.linuxStartMediaStream(), /no screen/);
+  });
+
+  it('refuses an unknown display before it starts anything', async () => {
+    const {driver, streamer} = setupStreamer();
+    await assert.rejects(driver.linuxStartMediaStream('jpeg', 15, 80, 100, 'HDMI-9'), /There is no display/);
+    assert.equal(streamer.opened.length, 0);
+  });
+});
+
+describe('the delivery of the units of each track', () => {
+  it('lets a slow client skip a picture, and any unit of a video only up to its keyframes, but never a unit of audio', () => {
+    assert.deepEqual(deliveryFor({track: 'jpeg', key: true}, 's'), {policy: 'droppable'});
+    assert.deepEqual(deliveryFor({track: 'video', key: false}, 's'), {
+      policy: 'droppable',
+      chain: 's:video',
+      syncPoint: false,
+    });
+    assert.deepEqual(deliveryFor({track: 'video', key: true}, 's'), {
+      policy: 'droppable',
+      chain: 's:video',
+      syncPoint: true,
+    });
+    assert.deepEqual(deliveryFor({track: 'audio', key: true}, 's'), {policy: 'reliable'});
   });
 });

@@ -1,3 +1,9 @@
+[workspace]
+# The streamer needs libpipewire and libclang to build, which the helper does not: a plain `cargo build` makes the helper only,
+# and `cargo build -p appium-linux-streamer` the streamer
+members = [".", "streamer"]
+default-members = ["."]
+
 [package]
 name = "appium-linux-helper"
 version = "0.0.0"

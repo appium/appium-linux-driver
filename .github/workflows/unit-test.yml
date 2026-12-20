@@ -54,12 +54,15 @@ jobs:
     runs-on: ubuntu-latest
     steps:
     - uses: actions/checkout@v7
-    - run: cargo fmt --manifest-path native/Cargo.toml --check
+    # The streamer links libpipewire, and its bindings are made with libclang
+    - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libpipewire-0.3-dev libclang-dev
+      name: Install the development files of PipeWire
+    - run: cargo fmt --manifest-path native/Cargo.toml --all --check
       name: Check Rust formatting
-    - run: cargo clippy --manifest-path native/Cargo.toml --all-targets -- -D warnings
+    - run: cargo clippy --manifest-path native/Cargo.toml --workspace --all-targets -- -D warnings
       name: Run clippy
-    - run: cargo test --manifest-path native/Cargo.toml
-      name: Run helper tests
+    - run: cargo test --manifest-path native/Cargo.toml --workspace
+      name: Run helper and streamer tests
 
   prebuild:
     uses: ./.github/workflows/helper-prebuild.yml

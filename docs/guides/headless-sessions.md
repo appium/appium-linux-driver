@@ -92,7 +92,7 @@ has to list `org_kde_kwin_fake_input` in `X-KDE-Wayland-Interfaces` (input) and 
 appium driver run linux configure-kde-session        # `-- --restore` removes the file again
 ```
 
-It writes `~/.local/share/applications/appium-linux-helper.desktop`, whose `Exec` is the resolved path of the helper
+It writes `~/.local/share/applications/appium-linux-helper.desktop`, and next to it `appium-linux-streamer.desktop` for the streamer of the [screen stream](screencast.md) if there is one (it lists `zkde_screencast_unstable_v1`, which KWin offers to no other program). The `Exec` of the helper's file is the resolved path of the helper
 (`APPIUM_LINUX_HELPER`, the build in `native/target/release` or the prebuilt one; `--helper <path>` names another). A relative `--helper` or `--dir` counts from the directory of your shell, not from the install directory of the driver, where `appium driver run` starts the script. A helper path with a double quote or a control character is refused, since KWin cannot read it back.
 KWin reads it on the next request, so the session need not restart. `appium driver doctor linux` checks that it is in place and names the script if not. Run the script again when the helper moves, such
 as after an upgrade of the driver. Every program that runs that executable gets the same trust, so use it on a session

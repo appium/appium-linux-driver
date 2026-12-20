@@ -7,9 +7,10 @@ cd "$(dirname "$0")/../.."
 export APPIUM_HOME="$(mktemp -d)"
 export APPIUM_TEST_SERVER_HOST=127.0.0.1 APPIUM_TEST_SERVER_PORT="${APPIUM_TEST_SERVER_PORT:-4723}"
 
-cargo build --locked --manifest-path native/Cargo.toml
+cargo build --locked --workspace --manifest-path native/Cargo.toml
 # The driver looks for the helper in the release build, not in this debug build
 export APPIUM_LINUX_HELPER="${CARGO_TARGET_DIR:-$PWD/native/target}/debug/appium-linux-helper"
+export APPIUM_LINUX_STREAMER="${CARGO_TARGET_DIR:-$PWD/native/target}/debug/appium-linux-streamer"
 npx appium driver install --source=local "$PWD"
 npx appium --address "$APPIUM_TEST_SERVER_HOST" --port "$APPIUM_TEST_SERVER_PORT" >/tmp/appium.log 2>&1 &
 server_pid=$!

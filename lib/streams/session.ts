@@ -15,7 +15,9 @@ import {
   MIN_IDLE_HEARTBEAT_MS,
 } from './constants.js';
 import {MediaStream} from './stream.js';
-import type {FrameSource, MediaStreamInfo, MediaStreamOptions, StartMediaStreamOptions} from './types.js';
+import type {MediaStreamDeps} from './stream.js';
+import {FeedUnavailableError} from './types.js';
+import type {MediaFeedFactory, MediaStreamInfo, MediaStreamOptions, StartMediaStreamOptions} from './types.js';
 
 /** The BiDi events that the streams emit; a driver declares them as its `newBidiEvents` */
 export const MEDIA_STREAM_BIDI_EVENTS: BidiEventMap = {
@@ -38,45 +40,41 @@ export class MediaStreamSession {
    * before it calls this, as the first events come at once.
    *
    * @param options - What the client asked for
-   * @param source - Takes a picture of what the stream shows
+   * @param feeds - Make the feeds that can make the pictures, the best first: the next is tried if a feed cannot work here
    * @returns The id of the stream, and what the client needs to read it
    * @throws {errors.InvalidArgumentError} If an option is out of range, or a stream is running already
    * @throws {errors.NoSuchDriverError} If the session was deleted while the stream was starting
+   * @throws {errors.UnsupportedOperationError} If no feed can work here
    * @throws {Error} If the first picture cannot be taken
    */
-  async start(options: StartMediaStreamOptions, source: FrameSource): Promise<MediaStreamInfo> {
+  async start(options: StartMediaStreamOptions, feeds: MediaFeedFactory[]): Promise<MediaStreamInfo> {
     const resolved = resolveOptions(options);
     // A stream that is still stopping finishes first, but a picture that it gave up on may still be in the helper
     for (const stopping of [...this.streams.values()].filter((s) => s.isStopped)) {
       await stopping.stop();
     }
-    if (this.closed) {
-      throw new errors.NoSuchDriverError('The session was deleted while the media stream was starting');
-    }
-    if (this.streams.size > 0) {
-      throw new errors.InvalidArgumentError('A media stream is already running in this session');
-    }
-    // No await between the check above and the registration below, or two starts could both pass
-    const stream = new MediaStream(resolved, source, {
-      emit: (event) => this.emit(event),
-      emitter: this.host.eventEmitter,
-      hasSubscribers: () => hasGlobalSubscription(this.host.bidiEventSubs, `${MEDIA_STREAM_MODULE}.units`),
-      log: this.host.log,
-      onEnded: (id) => {
-        this.streams.delete(id);
-        this.endedIds.add(id);
-      },
-    });
-    this.streams.set(stream.streamId, stream);
-    try {
-      return await stream.start();
-    } catch (e) {
-      await stream.stop('failed to start');
-      if (this.closed) {
-        throw new errors.NoSuchDriverError('The session was deleted while the media stream was starting');
+    for (const [index, makeFeed] of feeds.entries()) {
+      this.assertCanStart();
+      // No await between the check above and the registration below, or two starts could both pass
+      const stream = new MediaStream(resolved, makeFeed(resolved), this.depsOf());
+      this.streams.set(stream.streamId, stream);
+      try {
+        return await stream.start();
+      } catch (e) {
+        await stream.stop('failed to start');
+        if (this.closed) {
+          throw new errors.NoSuchDriverError('The session was deleted while the media stream was starting');
+        }
+        if (!(e instanceof FeedUnavailableError)) {
+          throw e;
+        }
+        if (index === feeds.length - 1) {
+          throw new errors.UnsupportedOperationError(`The screen cannot be streamed: ${e.message}`);
+        }
+        this.host.log.info(`The stream cannot use this way to take the screen (${e.message}); trying another`);
       }
-      throw e;
     }
+    throw new errors.UnsupportedOperationError('The screen cannot be streamed: there is no way to take it');
   }
 
   /**
@@ -98,6 +96,28 @@ export class MediaStreamSession {
   async stopAll(): Promise<void> {
     this.closed = true;
     await Promise.all([...this.streams.values()].map((s) => s.stop('session ended')));
+  }
+
+  private assertCanStart(): void {
+    if (this.closed) {
+      throw new errors.NoSuchDriverError('The session was deleted while the media stream was starting');
+    }
+    if (this.streams.size > 0) {
+      throw new errors.InvalidArgumentError('A media stream is already running in this session');
+    }
+  }
+
+  private depsOf(): MediaStreamDeps {
+    return {
+      emit: (event) => this.emit(event),
+      emitter: this.host.eventEmitter,
+      hasSubscribers: () => hasGlobalSubscription(this.host.bidiEventSubs, `${MEDIA_STREAM_MODULE}.units`),
+      log: this.host.log,
+      onEnded: (id) => {
+        this.streams.delete(id);
+        this.endedIds.add(id);
+      },
+    };
   }
 
   /** Hands the event to the clients that are subscribed to it; the others get nothing */

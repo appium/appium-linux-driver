@@ -182,18 +182,18 @@ themselves, still have the state `4` once they have the focus (for instance afte
 ## linux: startMediaStream
 
 Streams the screen as JPEG pictures in the `appium:mediaStream.*` BiDi events, see [Screen stream](../guides/screencast.md).
-Subscribe to `appium:mediaStream` before the call. Needs the native helper of protocol 10, and a way to take screenshots.
+Subscribe to `appium:mediaStream` before the call. Needs the native helper of protocol 10 and a way to take screenshots, or the streamer.
 
 | Parameter | Meaning |
 | -- | -- |
 | `kind` | `jpeg`, which is the default and the only one |
-| `fps` | The most pictures per second, `1` or more; more than `60` is lowered to `60`. `5` by default |
+| `fps` | The most pictures per second, `1` or more; more than `60` is lowered to `60`. `15` by default |
 | `quality` | The JPEG quality, 1 to 100. `80` by default |
 | `scale` | The size of the pictures in percent of the display, 1 to 100. `100` by default |
 | `displayId` | The display to stream, as [`linux: listDisplays`](#linux-listdisplays) has it. The whole screen by default |
 | `idleHeartbeatMs` | Send the last picture again after this much time without a change: `0` (never), or 100 to 60000. `1000` by default |
 
-Returns `{streamId, kind, tracks, codec, event, width, height}`. Only one stream runs per session.
+Returns `{streamId, kind, tracks, codec, event, capture, width, height}`; `capture` is `pipewire` if the stream of the compositor is used and `screenshots` if the screen is taken one picture after the other. Only one stream runs per session.
 
 ## linux: stopMediaStream
 

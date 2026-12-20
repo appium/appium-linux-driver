@@ -14,7 +14,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       ca-certificates curl xz-utils git build-essential pkg-config rustc cargo \
       gnome-shell gnome-calculator python3-gi gir1.2-gtk-4.0 at-spi2-core dbus dbus-user-session python3-dbusmock \
       libgl1-mesa-dri libglx-mesa0 libegl-mesa0 fonts-dejavu-core adwaita-icon-theme gsettings-desktop-schemas \
-      procps psmisc \
+      procps psmisc pipewire wireplumber libpipewire-0.3-dev libclang-dev \
     && rm -rf /var/lib/apt/lists/*
 
 # Node.js from nodejs.org: the distro package lags behind the versions that Appium requires

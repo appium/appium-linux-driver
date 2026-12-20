@@ -1,8 +1,10 @@
 name: Build the native helper (Reusable)
 
-# Prebuilt appium-linux-helper binaries for every supported architecture, built natively on each runner
-# (like appium-ios' tuntap). Called as a PR smoke build (upload-artifacts: false) and from publish.js.yml
-# before publishing, so a release always ships the binaries.
+# Prebuilt appium-linux-helper and appium-linux-streamer binaries for every supported architecture, built natively on each runner
+# (like appium-ios' tuntap). The helper is built on ubuntu-22.04 (glibc 2.35) to run nearly everywhere; the streamer needs the
+# PipeWire bindings, which do not build against the libpipewire 0.3.48 of 22.04, so it is built on ubuntu-24.04 (glibc 2.39).
+# A host that is older gets the screen streamed as screenshots. Called as a PR smoke build (upload-artifacts: false) and from
+# publish.js.yml before publishing, so a release always ships the binaries.
 
 on:
   workflow_call:
@@ -15,54 +17,70 @@ on:
 permissions:
   contents: read
 
-env:
-  # The oldest glibc the prebuilt binaries may need; they are built on ubuntu-22.04 (glibc 2.35) on purpose
-  MAX_GLIBC: '2.35'
-
 jobs:
   prebuild:
     strategy:
       fail-fast: false
       matrix:
         include:
-          - runs-on: ubuntu-22.04
-            artifact: linux-x64
-          - runs-on: ubuntu-22.04-arm
-            artifact: linux-arm64
+          - {runs-on: ubuntu-22.04, artifact: linux-x64, binary: appium-linux-helper, max-glibc: '2.35'}
+          - {runs-on: ubuntu-22.04-arm, artifact: linux-arm64, binary: appium-linux-helper, max-glibc: '2.35'}
+          - {runs-on: ubuntu-24.04, artifact: linux-x64, binary: appium-linux-streamer, max-glibc: '2.39'}
+          - {runs-on: ubuntu-24.04-arm, artifact: linux-arm64, binary: appium-linux-streamer, max-glibc: '2.39'}
+    name: ${{ matrix.binary }} (${{ matrix.artifact }})
     runs-on: ${{ matrix.runs-on }}
+    env:
+      BINARY: ${{ matrix.binary }}
+      MAX_GLIBC: ${{ matrix.max-glibc }}
+      OUT: prebuilds/${{ matrix.artifact }}
     steps:
     - uses: actions/checkout@v7
 
-    - name: Build the helper
-      run: cargo build --release --locked --manifest-path native/Cargo.toml
+    # The bindings of PipeWire need libclang
+    - name: Install the development files of PipeWire
+      if: ${{ matrix.binary == 'appium-linux-streamer' }}
+      run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libpipewire-0.3-dev libclang-dev
+
+    - name: Build
+      run: cargo build --release --locked --manifest-path native/Cargo.toml --package "$BINARY"
 
     - name: Stage the binary
       run: |
-        mkdir -p "prebuilds/${{ matrix.artifact }}"
-        install -m 755 native/target/release/appium-linux-helper "prebuilds/${{ matrix.artifact }}/"
-        strip "prebuilds/${{ matrix.artifact }}/appium-linux-helper"
-        file "prebuilds/${{ matrix.artifact }}/appium-linux-helper"
+        mkdir -p "$OUT"
+        install -m 755 "native/target/release/$BINARY" "$OUT/"
+        strip "$OUT/$BINARY"
+        file "$OUT/$BINARY"
 
     - name: Check the glibc requirement
       run: |
-        binary="prebuilds/${{ matrix.artifact }}/appium-linux-helper"
-        needed="$(objdump -T "$binary" | grep -o 'GLIBC_[0-9.]*' | sed 's/GLIBC_//' | sort -V | tail -1)"
-        echo "The binary needs glibc ${needed:-none}"
+        needed="$(objdump -T "$OUT/$BINARY" | grep -o 'GLIBC_[0-9.]*' | sed 's/GLIBC_//' | sort -V | tail -1)"
+        echo "$BINARY needs glibc ${needed:-none}"
         if [ -n "$needed" ] && [ "$(printf '%s\n%s\n' "$needed" "$MAX_GLIBC" | sort -V | tail -1)" != "$MAX_GLIBC" ]; then
-          echo "::error::The helper needs glibc $needed, newer than the allowed $MAX_GLIBC"
+          echo "::error::$BINARY needs glibc $needed, newer than the allowed $MAX_GLIBC"
           exit 1
         fi
 
+    - name: Check what the streamer loads
+      if: ${{ matrix.binary == 'appium-linux-streamer' }}
+      run: |
+        # Only libpipewire and what every program has: the streamer is optional, and must not need more
+        objdump -p "$OUT/$BINARY" | grep NEEDED | tee /tmp/needed.txt
+        ! grep -viE 'libpipewire|libc\.so|libm\.so|libgcc_s|libdl|libpthread|ld-linux|librt|libspa' /tmp/needed.txt
+
     - name: Smoke test
       run: |
-        reply="$(echo '{"id":1,"method":"version"}' | "prebuilds/${{ matrix.artifact }}/appium-linux-helper" | head -1)"
+        reply="$(echo '{"id":1,"method":"version"}' | "$OUT/$BINARY" | head -1)"
         echo "$reply"
-        protocol="$(grep -o 'PROTOCOL_VERSION: u32 = [0-9]*' native/src/main.rs | grep -o '[0-9]*$')"
+        case "$BINARY" in
+          appium-linux-helper) source=native/src/main.rs ;;
+          appium-linux-streamer) source=native/streamer/src/protocol.rs ;;
+        esac
+        protocol="$(grep -o 'PROTOCOL_VERSION: u32 = [0-9]*' "$source" | grep -o '[0-9]*$')"
         echo "$reply" | grep -q "\"protocol\":$protocol"
 
     - name: Upload the prebuild
       if: ${{ inputs.upload-artifacts }}
       uses: actions/upload-artifact@v7
       with:
-        name: helper-prebuild-${{ matrix.artifact }}
+        name: helper-prebuild-${{ matrix.binary }}-${{ matrix.artifact }}
         path: prebuilds/

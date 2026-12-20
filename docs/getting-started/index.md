@@ -9,7 +9,7 @@ title: Getting Started
 | Appium | 4.1.0 | |
 | Node.js | 22.22.2, 24.15.0 or 26 | npm 10 or newer |
 | Operating system | Linux, x64 or arm64 | Not macOS or Windows |
-| glibc | 2.35 | Needed by the prebuilt helper only, see below. Ubuntu 22.04, Debian 12, Fedora and RHEL 10 or newer qualify |
+| glibc | 2.35 (2.39 for the streamer) | Needed by the prebuilt binaries only, see below. The helper runs on Ubuntu 22.04, Debian 12, Fedora and RHEL 10 or newer; the streamer on Ubuntu 24.04, Debian 13 or Fedora 40 or newer |
 | Accessibility bus | `at-spi2-core` | Provides `org.a11y.Bus`; GNOME and KDE install it by default |
 | Session | A user D-Bus session | `DBUS_SESSION_BUS_ADDRESS` must be set; `WAYLAND_DISPLAY` or `DISPLAY` for the apps' windows |
 
@@ -37,6 +37,14 @@ capture are unavailable. You can also point `APPIUM_LINUX_HELPER` to your own bi
 
 The driver is tested on recent Ubuntu releases, on Ubuntu's development release and on AlmaLinux, which is the RHEL family;
 see [Headless Sessions](../guides/headless-sessions.md#rhel-almalinux-rocky-and-fedora) for what SELinux changes.
+
+### Streamer
+
+The live [screen stream](../guides/screencast.md) is made with the streamer, `appium-linux-streamer`, which is also
+optional and ships prebuilt for `linux-x64` and `linux-arm64`. It is separate from the helper because it loads
+`libpipewire-0.3.so.0`, which a host may lack: the helper then still works, and the stream takes screenshots instead. The
+prebuilt streamer needs glibc 2.39 or newer. Building it needs the development files of PipeWire (a version that
+the Rust bindings support: not the 0.3.48 of Ubuntu 22.04) and libclang; see the guide.
 
 Run `appium driver doctor linux` to check all of this.
 

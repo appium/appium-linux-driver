@@ -15,7 +15,7 @@ export const BIDI_EVENT_NAME = 'bidiEvent';
 export const BIDI_BACKPRESSURE_EVENT_NAME = 'bidiBackpressure';
 
 /** Pictures per second when the client gives none */
-export const DEFAULT_FPS = 5;
+export const DEFAULT_FPS = 15;
 /** The most pictures per second; the Android drivers allow as many */
 export const MAX_FPS = 60;
 /** The JPEG quality, in percent, when the client gives none */
@@ -28,3 +28,10 @@ export const DEFAULT_IDLE_HEARTBEAT_MS = 1000;
 export const MIN_IDLE_HEARTBEAT_MS = 100;
 /** In milliseconds: the longest idle heartbeat */
 export const MAX_IDLE_HEARTBEAT_MS = 60_000;
+
+/** While Appium skips the units, a cycle of work takes this many times longer: nobody receives the pictures in between */
+export const CONGESTED_SLOWDOWN = 4;
+/** In milliseconds: while Appium skips the units, an unchanged picture goes out this often, to find out when it stops */
+export const CONGESTED_PROBE_MS = 1000;
+/** In milliseconds: how often a stream looks at who receives it, and whether the last picture is to go out again */
+export const TICK_MS = 100;

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {mkdtemp, readFile, writeFile} from 'node:fs/promises';
+import {mkdir, mkdtemp, readFile, writeFile} from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import {describe, it} from 'node:test';
@@ -9,7 +9,7 @@ import {getModuleRoot} from '../../lib/utils/index.js';
 
 interface Sync {
   setManifestVersion(toml: string, version: string): string;
-  setLockVersion(lock: string, version: string): string;
+  setLockVersion(lock: string, version: string, crate?: string): string;
   syncHelperVersion(version: string, dir?: string): Promise<void>;
 }
 
@@ -71,6 +71,22 @@ describe('sync-helper-version', function () {
     assert.match(await readFile(path.join(dir, 'Cargo.lock'), 'utf8'), /helper"\nversion = "2\.0\.0"/);
   });
 
+  it('writes the version of the streamer as well, if there is one', async function () {
+    const dir = await mkdtemp(path.join(os.tmpdir(), 'sync-streamer-'));
+    await mkdir(path.join(dir, 'streamer'));
+    await writeFile(path.join(dir, 'Cargo.toml'), TOML);
+    await writeFile(path.join(dir, 'streamer', 'Cargo.toml'), TOML.replace('helper', 'streamer'));
+    await writeFile(
+      path.join(dir, 'Cargo.lock'),
+      `${LOCK}\n[[package]]\nname = "appium-linux-streamer"\nversion = "0.0.0"\n`,
+    );
+    await syncHelperVersion('3.1.0', dir);
+    assert.match(await readFile(path.join(dir, 'streamer', 'Cargo.toml'), 'utf8'), /^version = "3\.1\.0"$/m);
+    const lock = await readFile(path.join(dir, 'Cargo.lock'), 'utf8');
+    assert.match(lock, /name = "appium-linux-streamer"\nversion = "3\.1\.0"/);
+    assert.match(lock, /name = "appium-linux-helper"\nversion = "3\.1\.0"/);
+  });
+
   it('keeps the helper of the repository at the version of the driver', async function () {
     const {version} = JSON.parse(await readFile(path.join(ROOT, 'package.json'), 'utf8'));
     const native = path.join(ROOT, 'native');
@@ -82,5 +98,9 @@ describe('sync-helper-version', function () {
       setLockVersion(await readFile(path.join(native, 'Cargo.lock'), 'utf8'), version),
       await readFile(path.join(native, 'Cargo.lock'), 'utf8'),
     );
+    const streamer = await readFile(path.join(native, 'streamer', 'Cargo.toml'), 'utf8');
+    assert.equal(setManifestVersion(streamer, version), streamer);
+    const lock = await readFile(path.join(native, 'Cargo.lock'), 'utf8');
+    assert.equal(setLockVersion(lock, version, 'appium-linux-streamer'), lock);
   });
 });

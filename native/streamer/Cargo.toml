@@ -1,0 +1,25 @@
+[package]
+name = "appium-linux-streamer"
+version = "0.0.0"
+edition = "2021"
+rust-version = "1.89"
+description = "Streams the screen of appium-linux-driver as JPEG pictures, through PipeWire; a separate binary so that the helper needs no libpipewire"
+license = "Apache-2.0"
+publish = false
+
+[[bin]]
+name = "appium-linux-streamer"
+path = "src/main.rs"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+base64 = "0.22"
+jpeg-encoder = { version = "=0.6.0", features = ["simd"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+pipewire = "0.10"
+zbus = { version = "5", default-features = false, features = ["blocking-api", "async-io"] }
+rustix = { version = "1", features = ["event", "time", "fs", "pipe"] }
+wayland-client = "0.31"
+wayland-protocols-plasma = { version = "0.3", features = ["client"] }

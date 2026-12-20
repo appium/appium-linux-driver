@@ -43,7 +43,7 @@ and are planned for Mutter (GNOME) first and KWin (KDE) second.
 | Screenshots of the screen, of an element and of each display (`linux: screenshots`) | :white_check_mark: on GNOME with the extension (needs the native helper); on KDE through KWin's screenshot service, not tested in CI, see [Screenshots](guides/screenshots.md) |
 | Monitors with position and scale (`linux: listDisplays`) | :white_check_mark: on KDE and GNOME, needs the native helper |
 | Clipboard text (`linux: setClipboard`, `linux: getClipboard`) | :white_check_mark: on KDE (data-control) and on GNOME with the extension, needs the native helper, see [Clipboard](guides/clipboard.md) |
-| Live screen stream as JPEG pictures over BiDi (`linux: startMediaStream`) | :white_check_mark: needs the native helper and a way to take screenshots, see [Screen stream](guides/screencast.md) |
+| Live screen stream as JPEG pictures over BiDi (`linux: startMediaStream`) | :white_check_mark: through PipeWire on KDE and GNOME (the optional streamer), else as screenshots (needs the native helper); see [Screen stream](guides/screencast.md) |
 | Screen recording to a file, video (H.264) streams | :construction: planned |
 | Web view contexts of Chromium-based apps (Electron, Chrome, CEF) through Chromedriver, with their BiDi events | :white_check_mark: see [Hybrid applications](guides/hybrid.md) |
 | Attaching to a live, logged-in session through portals | :construction: planned |

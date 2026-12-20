@@ -45,6 +45,12 @@ export interface HelperResponse {
   error?: HelperError;
 }
 
+/** A message that the helper or the streamer sends on its own, without a request; it has no `id` */
+export interface HelperNotification {
+  method: string;
+  params?: Record<string, unknown>;
+}
+
 /** JSON-RPC 2.0 error code: the method does not exist */
 export const ERROR_METHOD_NOT_FOUND = -32601;
 /** JSON-RPC 2.0 error code: the parameters are invalid */

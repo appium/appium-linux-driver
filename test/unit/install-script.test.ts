@@ -42,6 +42,36 @@ describe('install script', {skip: process.platform !== 'linux'}, () => {
     chmodSync(file, 0o644); // the install script restores the executable bit
   };
 
+  const addPrebuiltStreamer = (content: string) => {
+    const dir = path.join(root, 'prebuilds', PLATFORM);
+    mkdirSync(dir, {recursive: true});
+    const file = path.join(dir, 'appium-linux-streamer');
+    writeFileSync(file, content);
+    chmodSync(file, 0o644);
+  };
+
+  it('keeps a prebuilt streamer that runs, and says nothing of a missing one', () => {
+    addPrebuilt(WORKING_HELPER);
+    assert.equal(run().stderr, '');
+    addPrebuiltStreamer(WORKING_HELPER);
+    assert.equal(run().stderr, '');
+  });
+
+  it('tells, but does not fail, when the prebuilt streamer does not run and it cannot be built', () => {
+    addPrebuilt(WORKING_HELPER);
+    addPrebuiltStreamer('not an executable');
+    const result = run();
+    assert.equal(result.status, 0);
+    assert.match(result.stderr, /the streamer does not run on this host/);
+    assert.match(result.stderr, /screenshots instead/);
+  });
+
+  it('leaves the streamer alone when the user supplies it', () => {
+    addPrebuilt(WORKING_HELPER);
+    addPrebuiltStreamer('not an executable');
+    assert.equal(run({APPIUM_LINUX_STREAMER: '/x'}).stderr, '');
+  });
+
   it('keeps a prebuilt helper that runs', () => {
     addPrebuilt(WORKING_HELPER);
     const result = run();

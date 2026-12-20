@@ -1,18 +1,30 @@
 import {randomUUID} from 'node:crypto';
 import type {EventEmitter} from 'node:events';
 
-import type {AppiumLogger, BiDiBackpressureEvent, BiDiEvent} from '@appium/types';
+import type {AppiumLogger, BiDiBackpressureEvent, BiDiEvent, BiDiEventDelivery} from '@appium/types';
 
 import {
   BIDI_BACKPRESSURE_EVENT_NAME,
+  CONGESTED_PROBE_MS,
+  CONGESTED_SLOWDOWN,
   MEDIA_ENDED_EVENT,
   MEDIA_FORMAT_CHANGED_EVENT,
   MEDIA_STARTED_EVENT,
   MEDIA_STREAM_MODULE,
   MEDIA_UNITS_EVENT,
+  TICK_MS,
 } from './constants.js';
-import {readJpegSize} from './jpeg.js';
-import type {FrameSource, MediaStreamInfo, MediaStreamOptions, WireUnit} from './types.js';
+import type {
+  MediaControls,
+  MediaFeed,
+  MediaFormat,
+  MediaSink,
+  MediaStreamInfo,
+  MediaStreamOptions,
+  MediaTrack,
+  MediaUnit,
+  WireUnit,
+} from './types.js';
 
 /** What a stream needs of its session */
 export interface MediaStreamDeps {
@@ -27,21 +39,42 @@ export interface MediaStreamDeps {
    */
   hasSubscribers: () => boolean;
   log: AppiumLogger;
-  /** Called once when the stream has ended, for whatever reason, and the picture that it was waiting for is given up on or taken */
+  /** Called once when the stream has ended, for whatever reason, and its feed is done */
   onEnded: (streamId: string) => void;
 }
 
 /**
- * One stream of JPEG pictures, which it republishes as `appium:mediaStream.*` BiDi events. It takes a picture at the
- * pace of the `fps` while a client is subscribed, and sends only the pictures that differ from the last one sent (or
- * the last one again after the idle heartbeat), so a screen that does not change costs no bandwidth. The pictures are
- * taken all the same: the helper cannot tell that the screen is the same before it has encoded it.
+ * How Appium is to treat the events of a unit, by its track: a picture stands alone, so a slow client may skip it; a unit
+ * of video depends on the ones before it, so after one is skipped the rest are too until a keyframe (a sync point); a unit
+ * of audio is never skipped.
+ *
+ * @param unit - The unit
+ * @param streamId - The stream, which names the chain of the video units
+ */
+export function deliveryFor(unit: Pick<MediaUnit, 'track' | 'key'>, streamId: string): BiDiEventDelivery {
+  switch (unit.track) {
+    case 'audio':
+      return {policy: 'reliable'};
+    case 'video':
+      return {policy: 'droppable', chain: `${streamId}:video`, syncPoint: unit.key};
+    default:
+      return {policy: 'droppable'};
+  }
+}
+
+/**
+ * One stream: takes the units that its feed makes and republishes them as `appium:mediaStream.*` BiDi events. It sends
+ * only the pictures that differ from the last one sent (and the last one again after the idle heartbeat, and to a client
+ * that has just subscribed), so a screen that does not change costs no bandwidth, and sends fewer while Appium skips
+ * the units.
  */
 export class MediaStream {
   readonly streamId = randomUUID();
 
-  private seq = 0;
-  private lastSent: Buffer | null = null;
+  private readonly seqs = new Map<MediaTrack, number>();
+  /** The newest picture, sent or not, which a client that comes later or the heartbeat gets */
+  private last: MediaUnit | null = null;
+  private lastSentData: Buffer | null = null;
   private lastSentAt = 0;
   private size: {width: number; height: number} | null = null;
   /** The units that clients missed since the last one that went out */
@@ -50,24 +83,34 @@ export class MediaStream {
   private episodeDropped = 0;
   /** Whether Appium is skipping the units for a slow client */
   private congested = false;
-  private wasSubscribed = false;
+  private subscribed = false;
   private announced = false;
   private stopped = false;
   private reported = false;
   private startedAt = 0;
-  private loop: Promise<void> | null = null;
-  private sleeping: {timer: NodeJS.Timeout; wake: () => void} | null = null;
-  /** Gives up the pictures that are being taken; a picture is in it only until it is taken */
-  private readonly abandoners = new Set<() => void>();
+  private timer: NodeJS.Timeout | null = null;
+  private settling: Promise<void> | null = null;
+  /** What the feed delivers while the stream starts, until `started` has been announced */
+  private startQueue: (() => void)[] | null = null;
+
+  private readonly sink: MediaSink = {
+    onUnit: (unit) => this.run(() => this.accept(unit)),
+    onFormat: (format) => this.run(() => this.acceptFormat(format)),
+    onEnd: (reason) => this.run(() => this.endByFeed(reason)),
+  };
+  private readonly controls: MediaControls = {
+    hasSubscribers: () => this.deps.hasSubscribers(),
+    isCongested: () => this.congested,
+  };
 
   /**
    * @param options - The resolved options of the stream
-   * @param source - Takes the pictures
+   * @param feed - Makes the units
    * @param deps - What the session gives the stream
    */
   constructor(
     private readonly options: MediaStreamOptions,
-    private readonly source: FrameSource,
+    private readonly feed: MediaFeed,
     private readonly deps: MediaStreamDeps,
   ) {}
 
@@ -77,21 +120,29 @@ export class MediaStream {
   }
 
   /**
-   * Takes the first picture, which proves that the screen can be taken and tells the size, and starts the stream.
+   * Starts the feed, which proves that the screen can be taken and tells the size, and announces the stream.
    *
    * @returns What the client needs to read the units
-   * @throws {Error} If the first picture cannot be taken, or the stream was stopped meanwhile
+   * @throws {FeedUnavailableError} If the feed cannot work here
+   * @throws {Error} If the feed fails to start, or the stream was stopped meanwhile
    */
   async start(): Promise<MediaStreamInfo> {
     if (this.stopped) {
       throw new Error('The stream was stopped before it started');
     }
-    const first = await this.takePicture();
-    if (first === null || this.stopped) {
+    this.startedAt = Date.now();
+    this.startQueue = [];
+    let size: {width: number; height: number};
+    try {
+      size = await this.feed.start(this.sink, this.controls);
+    } catch (e) {
+      this.startQueue = null;
+      throw e;
+    }
+    if (this.stopped) {
       throw new Error('The stream was stopped while it was starting');
     }
-    this.startedAt = Date.now();
-    this.size = readJpegSize(first);
+    this.size = size.width > 0 && size.height > 0 ? size : null;
     this.deps.emitter.on(BIDI_BACKPRESSURE_EVENT_NAME, this.handleBackpressure);
     this.announced = true;
     this.deps.emit({method: MEDIA_STARTED_EVENT, params: {...this.describe()}});
@@ -99,19 +150,28 @@ export class MediaStream {
     if (this.size) {
       this.deps.emit({method: MEDIA_FORMAT_CHANGED_EVENT, params: {streamId: this.streamId, ...this.size}});
     }
-    this.publish(first);
-    this.loop = this.run();
+    const queued = this.startQueue;
+    this.startQueue = null;
+    for (const deliver of queued) {
+      deliver();
+    }
+    this.timer = setInterval(() => this.tick(), TICK_MS);
+    if (!this.stopped && !this.deps.hasSubscribers()) {
+      void this.feed.setActive?.(false);
+    } else {
+      this.subscribed = this.deps.hasSubscribers();
+    }
     return this.describe();
   }
 
   /**
-   * Stops the stream and waits for its loop to end. A picture that is being taken is given up on, so the helper may
-   * still be at it. Does nothing if it has stopped. Never rejects.
+   * Stops the stream and waits for its feed to be done; does nothing if it has stopped. Never rejects.
+   *
+   * @param reason - What the `ended` event tells
    */
   async stop(reason = 'stopped'): Promise<void> {
     this.finish(reason);
-    await this.loop?.catch(() => {});
-    this.report();
+    await this.settle();
   }
 
   private describe(): MediaStreamInfo {
@@ -121,147 +181,125 @@ export class MediaStream {
       tracks: ['jpeg'],
       codec: 'jpeg',
       event: MEDIA_STREAM_MODULE,
+      capture: this.feed.capture,
       width: this.size?.width ?? 0,
       height: this.size?.height ?? 0,
     };
   }
 
-  /** Takes a picture each interval while somebody listens, until the stream stops or the screen cannot be taken */
-  private async run(): Promise<void> {
-    const interval = 1000 / this.options.fps;
-    let failures = 0;
-    let reason = 'ended';
-    while (!this.stopped) {
-      const begun = Date.now();
-      if (this.deps.hasSubscribers()) {
-        try {
-          const frame = await this.takePicture();
-          if (frame) {
-            this.publish(frame);
-          }
-          failures = 0;
-        } catch (e) {
-          failures += 1;
-          if (!this.stopped && failures >= MAX_CONSECUTIVE_FAILURES) {
-            reason = `error: ${(e as Error).message}`;
-            break;
-          }
-          this.deps.log.debug(`Cannot take a picture for stream ${this.streamId}: ${(e as Error).message}`);
-        }
-      } else {
-        this.wasSubscribed = false;
-      }
-      // The capture thread of the helper rests for at least a quarter of what a picture took
-      const taken = Date.now() - begun;
-      // A whole cycle takes at least four times the longer of the interval and a picture while Appium skips the units
-      const cycle = this.congested ? Math.max(interval, taken) * CONGESTED_SLOWDOWN : interval;
-      await this.sleep(Math.max(cycle - taken, taken * MIN_REST_RATIO));
-    }
-    this.finish(reason);
-    this.report();
-  }
-
-  /**
-   * @returns The next picture; null if the stream stopped meanwhile, in which case the picture is given up on. The
-   *   race is against a promise of its own that goes when the picture is taken: one that outlived it would keep the
-   *   picture, and so every picture of the stream, until the stream ends.
-   */
-  private async takePicture(): Promise<Buffer | null> {
-    if (this.stopped) {
-      return null;
-    }
-    const pending = this.source(this.options);
-    void Promise.allSettled([pending]); // a picture that is given up on may fail unseen
-    let abandon: () => void = () => {};
-    const abandoned = new Promise<null>((resolve) => {
-      abandon = () => resolve(null);
-    });
-    this.abandoners.add(abandon);
-    try {
-      return await Promise.race([pending, abandoned]);
-    } finally {
-      this.abandoners.delete(abandon);
+  /** Runs what the feed delivers: at once, or after `started` if the stream is starting */
+  private run(deliver: () => void): void {
+    if (this.startQueue) {
+      this.startQueue.push(deliver);
+    } else {
+      deliver();
     }
   }
 
-  /** Sends the picture if it is news: it differs from the last one, a client has just subscribed, or the heartbeat is due */
-  private publish(frame: Buffer): void {
+  private accept(unit: MediaUnit): void {
     if (this.stopped) {
       return;
     }
-    this.updateSize(frame);
-    const subscribed = this.deps.hasSubscribers();
-    // The first client gets a picture at once, also if the screen has not changed; one that comes later waits for the
-    // next change or heartbeat
-    const joined = subscribed && !this.wasSubscribed;
-    this.wasSubscribed = subscribed;
-    if (!subscribed) {
+    if (unit.track !== 'jpeg') {
+      // A track that is not pictures (video, audio) is not thinned out here: its units depend on each other
+      this.send(unit, Date.now());
+      return;
+    }
+    const {joined} = this.refreshSubscription();
+    this.last = unit;
+    if (!this.subscribed) {
       return;
     }
     const now = Date.now();
-    const {idleHeartbeatMs} = this.options;
-    const idle = idleHeartbeatMs > 0 && now - this.lastSentAt >= idleHeartbeatMs;
-    // Appium finds out that a client reads again only from a unit that it offers, and the last picture may be one
-    // that was skipped, so an unchanged picture goes out now and then while the units are skipped
-    const probe = this.congested && now - this.lastSentAt >= CONGESTED_PROBE_MS;
-    if (!joined && !idle && !probe && this.lastSent?.equals(frame)) {
+    // While Appium skips the units, fewer are offered: nobody receives the ones in between
+    const gap = this.congested ? (1000 / this.options.fps) * CONGESTED_SLOWDOWN : 0;
+    if (!joined && now - this.lastSentAt < gap) {
       return;
     }
-    this.lastSent = frame;
+    // A picture that equals the last one gives the client nothing, unless the last may be one that was skipped
+    const probe = this.congested && now - this.lastSentAt >= CONGESTED_PROBE_MS;
+    if (!joined && !probe && this.lastSentData?.equals(unit.data)) {
+      return;
+    }
+    this.send(unit, now);
+  }
+
+  private acceptFormat(format: MediaFormat): void {
+    if (this.stopped || format.track !== 'jpeg') {
+      return;
+    }
+    if (this.size?.width === format.width && this.size?.height === format.height) {
+      return;
+    }
+    this.size = {width: format.width, height: format.height};
+    this.deps.emit({method: MEDIA_FORMAT_CHANGED_EVENT, params: {streamId: this.streamId, ...this.size}});
+  }
+
+  /** The feed ended by itself: tell the clients, and let the session know once the feed is done */
+  private endByFeed(reason: string): void {
+    this.finish(reason);
+    void this.settle();
+  }
+
+  /** Looks at who receives the stream, and sends the last picture to a client that came, or again if it is time */
+  private tick(): void {
+    if (this.stopped) {
+      return;
+    }
+    const {joined} = this.refreshSubscription();
+    if (!this.subscribed || !this.last) {
+      return;
+    }
+    const now = Date.now();
+    const quiet = now - this.lastSentAt;
+    const {idleHeartbeatMs} = this.options;
+    const idle = (idleHeartbeatMs > 0 && quiet >= idleHeartbeatMs) || (this.congested && quiet >= CONGESTED_PROBE_MS);
+    if (joined || idle) {
+      this.send({...this.last, ts: (now - this.startedAt) * 1000}, now);
+    }
+  }
+
+  /** @returns Whether a client has subscribed since the last look; tells the feed when nobody or somebody receives */
+  private refreshSubscription(): {joined: boolean} {
+    const subscribed = this.deps.hasSubscribers();
+    const joined = subscribed && !this.subscribed;
+    if (subscribed !== this.subscribed) {
+      this.subscribed = subscribed;
+      void this.feed.setActive?.(subscribed);
+    }
+    return {joined};
+  }
+
+  private send(unit: MediaUnit, now: number): void {
+    this.lastSentData = unit.data;
     this.lastSentAt = now;
-    const unit: WireUnit = {
-      track: 'jpeg',
-      seq: this.seq++,
-      ts: (now - this.startedAt) * 1000,
-      key: true,
-      data: frame.toString('base64'),
+    const seq = this.seqs.get(unit.track) ?? 0;
+    this.seqs.set(unit.track, seq + 1);
+    const wire: WireUnit = {
+      track: unit.track,
+      seq,
+      ts: unit.ts,
+      key: unit.key,
+      data: unit.data.toString('base64'),
     };
     const dropped = this.dropped;
     this.dropped = 0;
     this.deps.emit({
       method: MEDIA_UNITS_EVENT,
-      params: {streamId: this.streamId, units: [unit], dropped},
-      // Each picture stands alone, so a client that is too slow may skip any of them
-      delivery: {policy: 'droppable'},
+      params: {streamId: this.streamId, units: [wire], dropped},
+      delivery: deliveryFor(unit, this.streamId),
     });
   }
 
-  /** Remembers the size of the picture, and tells the clients if it changed (the screen was turned) */
-  private updateSize(frame: Buffer): void {
-    const size = readJpegSize(frame);
-    if (!size || (size.width === this.size?.width && size.height === this.size?.height)) {
-      return;
-    }
-    this.size = size;
-    this.deps.emit({method: MEDIA_FORMAT_CHANGED_EVENT, params: {streamId: this.streamId, ...size}});
-  }
-
-  private sleep(ms: number): Promise<void> {
-    if (this.stopped) {
-      return Promise.resolve();
-    }
-    return new Promise((resolve) => {
-      const timer = setTimeout(() => {
-        this.sleeping = null;
-        resolve();
-      }, ms);
-      this.sleeping = {timer, wake: resolve};
-    });
-  }
-
-  /** Ends the stream once: wakes the loop and announces the end to the clients */
+  /** Ends the stream once: stops the timer and announces the end to the clients */
   private finish(reason: string): void {
     if (this.stopped) {
       return;
     }
     this.stopped = true;
-    for (const abandon of this.abandoners) {
-      abandon();
-    }
-    if (this.sleeping) {
-      clearTimeout(this.sleeping.timer);
-      this.sleeping.wake();
-      this.sleeping = null;
+    if (this.timer) {
+      clearInterval(this.timer);
+      this.timer = null;
     }
     this.deps.emitter.off(BIDI_BACKPRESSURE_EVENT_NAME, this.handleBackpressure);
     if (this.announced) {
@@ -273,12 +311,16 @@ export class MediaStream {
     }
   }
 
-  /** Tells the session, once, that nothing of the stream runs anymore */
-  private report(): void {
-    if (!this.reported) {
-      this.reported = true;
-      this.deps.onEnded(this.streamId);
-    }
+  /** Stops the feed, once, and tells the session that nothing of the stream runs anymore */
+  private settle(): Promise<void> {
+    this.settling ??= (async () => {
+      await this.feed.stop();
+      if (!this.reported) {
+        this.reported = true;
+        this.deps.onEnded(this.streamId);
+      }
+    })();
+    return this.settling;
   }
 
   private readonly handleBackpressure = (event: BiDiBackpressureEvent): void => {
@@ -300,12 +342,3 @@ export class MediaStream {
     this.deps.log.debug(`BiDi backpressure for stream ${this.streamId}: ${event.state} (dropped=${event.dropped})`);
   };
 }
-
-/** The pictures that may fail one after another before the stream gives up; one failure is a glitch of the compositor */
-const MAX_CONSECUTIVE_FAILURES = 5;
-/** While Appium skips the units, a cycle of the loop takes this many times longer: nobody receives the pictures in between */
-const CONGESTED_SLOWDOWN = 4;
-/** The least rest of the helper after a picture, in the time that the picture took, so that it is idle at least a fifth of the time */
-const MIN_REST_RATIO = 0.25;
-/** In milliseconds: while Appium skips the units, an unchanged picture goes out this often, to find out when it stops */
-const CONGESTED_PROBE_MS = 1000;

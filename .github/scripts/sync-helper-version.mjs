@@ -1,6 +1,6 @@
-// Writes the version of the driver into the manifest and the lock file of the native helper.
+// Writes the version of the driver into the manifests and the lock file of the native helper and the streamer.
 // `npm version` runs it through the `version` script, so each release of the driver carries a helper of the same version.
-import {readFile, realpath, writeFile} from 'node:fs/promises';
+import {access, readFile, realpath, writeFile} from 'node:fs/promises';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 
@@ -8,6 +8,8 @@ import {node} from 'appium/support.js';
 
 const NATIVE = path.join(node.getModuleRootSync('appium-linux-driver', fileURLToPath(import.meta.url)), 'native');
 const CRATE = 'appium-linux-helper';
+const STREAMER_CRATE = 'appium-linux-streamer';
+const STREAMER_MANIFEST = path.join('streamer', 'Cargo.toml');
 const SEMVER = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/;
 
 /**
@@ -15,8 +17,8 @@ const SEMVER = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/;
  *
  * @throws {Error} If the `[package]` table has no `version`
  */
-export function setManifestVersion(toml, version) {
-  return replaceOnce(toml, /(^\[package\][^[]*?^version\s*=\s*)"[^"]*"/m, version, 'Cargo.toml');
+export function setManifestVersion(toml, version, crate = CRATE) {
+  return replaceOnce(toml, /(^\[package\][^[]*?^version\s*=\s*)"[^"]*"/m, version, 'Cargo.toml', crate);
 }
 
 /**
@@ -24,11 +26,11 @@ export function setManifestVersion(toml, version) {
  *
  * @throws {Error} If the lock file has no entry of the crate
  */
-export function setLockVersion(lock, version) {
-  return replaceOnce(lock, new RegExp(`(^name = "${CRATE}"\\r?\\nversion = )"[^"]*"`, 'm'), version, 'Cargo.lock');
+export function setLockVersion(lock, version, crate = CRATE) {
+  return replaceOnce(lock, new RegExp(`(^name = "${crate}"\\r?\\nversion = )"[^"]*"`, 'm'), version, 'Cargo.lock', crate);
 }
 
-/** Updates `native/Cargo.toml` and `native/Cargo.lock` */
+/** Updates `native/Cargo.toml`, `native/streamer/Cargo.toml` and `native/Cargo.lock` */
 export async function syncHelperVersion(version, dir = NATIVE) {
   if (!SEMVER.test(version ?? '')) {
     throw new Error(`Invalid version '${version}'; expected the form '1.2.3'`);
@@ -40,11 +42,27 @@ export async function syncHelperVersion(version, dir = NATIVE) {
     const target = path.join(dir, file);
     await writeFile(target, setVersion(await readFile(target, 'utf8'), version));
   }
+  // The streamer is a crate of its own that ships with the helper
+  const streamer = path.join(dir, STREAMER_MANIFEST);
+  if (await exists(streamer)) {
+    await writeFile(streamer, setManifestVersion(await readFile(streamer, 'utf8'), version, STREAMER_CRATE));
+    const lock = path.join(dir, 'Cargo.lock');
+    await writeFile(lock, setLockVersion(await readFile(lock, 'utf8'), version, STREAMER_CRATE));
+  }
 }
 
-function replaceOnce(text, pattern, version, name) {
+async function exists(file) {
+  try {
+    await access(file);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function replaceOnce(text, pattern, version, name, crate = CRATE) {
   if (!pattern.test(text)) {
-    throw new Error(`${name} has no version of ${CRATE} to update`);
+    throw new Error(`${name} has no version of ${crate} to update`);
   }
   return text.replace(pattern, `$1"${version}"`);
 }

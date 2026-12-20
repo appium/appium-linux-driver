@@ -4,42 +4,21 @@
 
 use std::io::Cursor;
 
-use jpeg_encoder::{ColorType, Encoder};
-
 use super::{CaptureError, MAX_IMAGE_BYTES};
 
-/// The largest side that a JPEG can have
-const MAX_JPEG_SIDE: usize = u16::MAX as usize;
+#[path = "../../common/raster.rs"]
+mod raster;
 
-/// A picture of 8-bit RGB pixels, without padding and without transparency: a screen has none
-pub struct Raster {
-    pub width: usize,
-    pub height: usize,
-    /// `width * height` pixels of three bytes, row after row
-    pub rgb: Vec<u8>,
-}
+pub use raster::Raster;
 
 /// @param raster - The picture
 /// @param quality - The JPEG quality, 1 to 100
 /// @param scale - The size of the result in percent of the size of the picture, 1 to 100
 /// @returns The picture as JPEG
 pub fn encode_jpeg(raster: Raster, quality: u8, scale: u8) -> Result<Vec<u8>, CaptureError> {
-    let raster = scale_down(raster, scale);
-    if raster.width > MAX_JPEG_SIDE || raster.height > MAX_JPEG_SIDE {
-        return Err(CaptureError::Failed(format!(
-            "the image is larger than {MAX_JPEG_SIDE} pixels, which JPEG cannot hold"
-        )));
-    }
-    let mut jpeg = Vec::new();
-    Encoder::new(&mut jpeg, quality)
-        .encode(
-            &raster.rgb,
-            raster.width as u16,
-            raster.height as u16,
-            ColorType::Rgb,
-        )
-        .map_err(|e| CaptureError::Failed(format!("cannot encode the image as JPEG: {e}")))?;
-    Ok(jpeg)
+    raster::encode_jpeg(raster, quality, scale)
+        .map(|(jpeg, _)| jpeg)
+        .map_err(CaptureError::Failed)
 }
 
 /// @returns The pixels of a PNG image; the transparency is dropped
@@ -80,42 +59,6 @@ pub fn decode_png(png: &[u8]) -> Result<Raster, CaptureError> {
         height: info.height as usize,
         rgb,
     })
-}
-
-/// Shrinks the picture to `scale` percent of its size, each new pixel being the mean of the pixels that it covers; a
-/// side never goes below 1 pixel
-fn scale_down(raster: Raster, scale: u8) -> Raster {
-    if scale >= 100 {
-        return raster;
-    }
-    let scaled = |side: usize| (side * usize::from(scale) / 100).max(1);
-    let (width, height) = (scaled(raster.width), scaled(raster.height));
-    let mut rgb = Vec::with_capacity(width * height * 3);
-    for y in 0..height {
-        let (y0, y1) = span(y, height, raster.height);
-        for x in 0..width {
-            let (x0, x1) = span(x, width, raster.width);
-            let mut sum = [0usize; 3];
-            for row in y0..y1 {
-                for column in x0..x1 {
-                    let at = (row * raster.width + column) * 3;
-                    for (total, value) in sum.iter_mut().zip(&raster.rgb[at..at + 3]) {
-                        *total += usize::from(*value);
-                    }
-                }
-            }
-            let count = (y1 - y0) * (x1 - x0);
-            rgb.extend(sum.iter().map(|total| ((total + count / 2) / count) as u8));
-        }
-    }
-    Raster { width, height, rgb }
-}
-
-/// @returns The pixels of the source that the `index`-th pixel of the target covers; never empty
-fn span(index: usize, target: usize, source: usize) -> (usize, usize) {
-    let start = index * source / target;
-    let end = ((index + 1) * source / target).max(start + 1);
-    (start, end.min(source))
 }
 
 #[cfg(test)]
@@ -169,32 +112,6 @@ mod tests {
         let png = png_of(3, 3, png::ColorType::Rgba, &[10, 20, 30, 0].repeat(9));
         let jpeg = convert(&png, 50, 100).unwrap();
         assert_eq!(read_size(&jpeg), (3, 3));
-    }
-
-    #[test]
-    fn scales_the_size_by_the_percentage_and_keeps_a_side_of_one_pixel() {
-        let png = png_of(40, 20, png::ColorType::Rgb, &[7; 40 * 20 * 3]);
-        assert_eq!(read_size(&convert(&png, 80, 50).unwrap()), (20, 10));
-        assert_eq!(read_size(&convert(&png, 80, 1).unwrap()), (1, 1));
-    }
-
-    #[test]
-    fn averages_the_pixels_that_a_scaled_pixel_covers() {
-        // A row of black and white pixels, halved: every new pixel is grey
-        let raster = Raster {
-            width: 4,
-            height: 1,
-            rgb: [0, 0, 0, 255, 255, 255, 0, 0, 0, 255, 255, 255].to_vec(),
-        };
-        let scaled = scale_down(raster, 50);
-        assert_eq!((scaled.width, scaled.height), (2, 1));
-        assert_eq!(scaled.rgb, [128, 128, 128, 128, 128, 128]);
-    }
-
-    #[test]
-    fn covers_every_source_pixel_when_the_size_is_not_divisible() {
-        let spans: Vec<_> = (0..3).map(|i| span(i, 3, 7)).collect();
-        assert_eq!(spans, [(0, 2), (2, 4), (4, 7)]);
     }
 
     #[test]

@@ -14,8 +14,8 @@ export XDG_SESSION_TYPE=wayland WAYLAND_DISPLAY=wayland-0 GDK_BACKEND=wayland
 log="${SHELL_LOG:-/tmp/gnome-shell.log}"
 
 # Whatever started is stopped when the script ends, also when a step in between fails
-bus_pid="" mock_pid="" shell_pid=""
-trap 'kill $shell_pid $mock_pid $bus_pid 2>/dev/null || true' EXIT
+bus_pid="" mock_pid="" shell_pid="" pw_pids=""
+trap 'kill $shell_pid $pw_pids $mock_pid $bus_pid 2>/dev/null || true' EXIT
 
 export DBUS_SYSTEM_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/system-bus"
 dbus-daemon --session --address="$DBUS_SYSTEM_BUS_ADDRESS" --nofork >/dev/null 2>&1 &
@@ -44,6 +44,13 @@ for size in ${sizes[@]+"${sizes[@]}"}; do
   monitors+=(--virtual-monitor "$size")
 done
 [ ${#monitors[@]} -gt 0 ] || monitors=(--virtual-monitor 1280x800)
+# Streaming the screen needs PipeWire and the session manager that links its streams, which a desktop starts with systemd
+if command -v pipewire >/dev/null && command -v wireplumber >/dev/null; then
+  pipewire >"${PIPEWIRE_LOG:-/tmp/pipewire.log}" 2>&1 &
+  pw_pids="$!"
+  wireplumber >"${WIREPLUMBER_LOG:-/tmp/wireplumber.log}" 2>&1 &
+  pw_pids="$pw_pids $!"
+fi
 gnome-shell --headless --wayland --no-x11 "${monitors[@]}" --wayland-display "$WAYLAND_DISPLAY" >"$log" 2>&1 &
 shell_pid=$!
 

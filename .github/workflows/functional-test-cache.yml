@@ -58,4 +58,4 @@ jobs:
       env:
         SKIP_IMAGE_BUILD: 1
         IMAGE_TARGET: ${{ matrix.target }}
-      run: docker/run-in-docker.sh 'npm install --no-package-lock && cargo build --locked --manifest-path native/Cargo.toml'
+      run: docker/run-in-docker.sh 'npm install --no-package-lock && cargo build --locked --workspace --manifest-path native/Cargo.toml'

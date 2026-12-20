@@ -76,7 +76,7 @@ import {DEFAULT_LAUNCH_TIMEOUT_MS, LINUX_CONSTRAINTS} from './constraints.js';
 import type {LinuxConstraints} from './constraints.js';
 import {ElementRegistry} from './element-registry.js';
 import {executeMethodMap} from './execute-method-map.js';
-import {HelperManager, createHelperLauncher} from './helper/index.js';
+import {HelperManager, ScreenStreamer, createHelperLauncher, createStreamerLauncher} from './helper/index.js';
 import {MEDIA_STREAM_BIDI_EVENTS, MediaStreamSession} from './streams/index.js';
 import {WEBVIEW_PROXY_AVOID_LIST, WebViewSession} from './webviews/index.js';
 
@@ -114,6 +114,8 @@ export class LinuxDriver
   /** @internal The web views of the application under test, and the debugging port that they are reached by */
   webviews = new WebViewSession(this, () => !this.appInfo || this.isAppRunning(this.appInfo));
 
+  /** @internal Streams the screen through PipeWire, if the streamer is installed; tests may set a stand-in */
+  streamer = new ScreenStreamer(createStreamerLauncher(() => this.log));
   /** @internal The stream of the screen as BiDi events; it ends with the session */
   streams = new MediaStreamSession(this);
 
