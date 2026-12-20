@@ -21,13 +21,13 @@ export interface MediaStreamDeps {
   /** The emitter that Appium reports the skipped events on */
   emitter: EventEmitter;
   /**
-   * Tells how many contexts the units are subscribed for, which is 0 if nobody listens. Appium lists each context
-   * once, whoever subscribed to it, so more than before means that a client has subscribed for a context that was
-   * not subscribed for yet; the same context again cannot be told from the one that was there.
+   * Tells whether any client receives the units. The units carry no context, so only a subscription for all contexts
+   * does. Appium lists each context once, whoever subscribed to it, so a second client with the same contexts cannot
+   * be told from the first.
    */
-  countSubscribedContexts: () => number;
+  hasSubscribers: () => boolean;
   log: AppiumLogger;
-  /** Called once when the stream has ended and its last picture is done, for whatever reason */
+  /** Called once when the stream has ended, for whatever reason, and the picture that it was waiting for is given up on or taken */
   onEnded: (streamId: string) => void;
 }
 
@@ -50,7 +50,7 @@ export class MediaStream {
   private episodeDropped = 0;
   /** Whether Appium is skipping the units for a slow client */
   private congested = false;
-  private subscribedContexts = 0;
+  private wasSubscribed = false;
   private announced = false;
   private stopped = false;
   private reported = false;
@@ -104,7 +104,10 @@ export class MediaStream {
     return this.describe();
   }
 
-  /** Stops the stream and waits for its last picture to be done; does nothing if it has stopped. Never rejects. */
+  /**
+   * Stops the stream and waits for its loop to end. A picture that is being taken is given up on, so the helper may
+   * still be at it. Does nothing if it has stopped. Never rejects.
+   */
   async stop(reason = 'stopped'): Promise<void> {
     this.finish(reason);
     await this.loop?.catch(() => {});
@@ -130,7 +133,7 @@ export class MediaStream {
     let reason = 'ended';
     while (!this.stopped) {
       const begun = Date.now();
-      if (this.deps.countSubscribedContexts() > 0) {
+      if (this.deps.hasSubscribers()) {
         try {
           const frame = await this.takePicture();
           if (frame) {
@@ -146,12 +149,13 @@ export class MediaStream {
           this.deps.log.debug(`Cannot take a picture for stream ${this.streamId}: ${(e as Error).message}`);
         }
       } else {
-        this.subscribedContexts = 0;
+        this.wasSubscribed = false;
       }
       // The capture thread of the helper rests for at least a quarter of what a picture took
       const taken = Date.now() - begun;
-      const pace = this.congested ? interval * CONGESTED_SLOWDOWN : interval;
-      await this.sleep(Math.max(pace - taken, taken * MIN_REST_RATIO));
+      // A whole cycle takes at least four times the longer of the interval and a picture while Appium skips the units
+      const cycle = this.congested ? Math.max(interval, taken) * CONGESTED_SLOWDOWN : interval;
+      await this.sleep(Math.max(cycle - taken, taken * MIN_REST_RATIO));
     }
     this.finish(reason);
     this.report();
@@ -186,11 +190,12 @@ export class MediaStream {
       return;
     }
     this.updateSize(frame);
-    const count = this.deps.countSubscribedContexts();
-    // A client that subscribes for a new context gets a picture at once, also if the screen has not changed
-    const joined = count > this.subscribedContexts;
-    this.subscribedContexts = count;
-    if (count === 0) {
+    const subscribed = this.deps.hasSubscribers();
+    // The first client gets a picture at once, also if the screen has not changed; one that comes later waits for the
+    // next change or heartbeat
+    const joined = subscribed && !this.wasSubscribed;
+    this.wasSubscribed = subscribed;
+    if (!subscribed) {
       return;
     }
     const now = Date.now();
@@ -298,7 +303,7 @@ export class MediaStream {
 
 /** The pictures that may fail one after another before the stream gives up; one failure is a glitch of the compositor */
 const MAX_CONSECUTIVE_FAILURES = 5;
-/** While Appium skips the units, the pictures are taken this many times slower: nobody receives the ones in between */
+/** While Appium skips the units, a cycle of the loop takes this many times longer: nobody receives the pictures in between */
 const CONGESTED_SLOWDOWN = 4;
 /** The least rest of the helper after a picture, in the time that the picture took, so that it is idle at least a fifth of the time */
 const MIN_REST_RATIO = 0.25;

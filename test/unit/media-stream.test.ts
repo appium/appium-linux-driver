@@ -189,15 +189,35 @@ describe('linux: startMediaStream', () => {
     assert.equal(filterEvents('units')[before + 1]?.params?.dropped ?? 0, 0);
   });
 
-  it('sends the picture again to a client that subscribes for another context while the screen does not change', async () => {
-    const {driver, filterEvents} = setup();
+  it('neither takes pictures nor sends any for a subscription that is for one context only', async () => {
+    const {driver, helper, filterEvents} = setup();
+    driver.bidiEventSubs = {[MODULE]: ['webview-1']}; // the units have no context, so they do not reach it
+    await driver.linuxStartMediaStream('jpeg', 30);
+    await pause(150);
+    assert.equal(helper.screenshots.length, 1, 'only the first picture, which proves that the screen can be taken');
+    assert.equal(filterEvents('units').length, 0);
+    assert.equal(filterEvents('started').length, 0);
+  });
+
+  it('counts a subscription for all contexts among others, and one to the whole module', async () => {
+    const {driver, helper, filterEvents} = setup();
+    driver.bidiEventSubs = {[MODULE]: ['webview-1', '']};
     await driver.linuxStartMediaStream('jpeg', 30, undefined, undefined, undefined, 0);
+    await waitFor(() => filterEvents('units').length === 1, 'the unit');
+    driver.bidiEventSubs = {[`${MODULE}.units`]: ['']};
     await pause(100);
-    assert.equal(filterEvents('units').length, 1);
-    driver.bidiEventSubs = {[MODULE]: ['', 'ctx']}; // another client subscribes for a context of its own
-    await waitFor(() => filterEvents('units').length === 2, 'the unit for the second client');
-    await pause(100);
-    assert.equal(filterEvents('units').length, 2);
+    assert.ok(helper.screenshots.length > 2, 'the pictures go on for a subscription to the event alone');
+  });
+
+  it('slows the loop down while Appium skips the units, also when a picture takes longer than the interval', async () => {
+    const {driver, helper} = setup();
+    helper.delayMs = 100; // six times the interval of 60 pictures per second
+    await driver.linuxStartMediaStream('jpeg', 60, undefined, undefined, undefined, 0);
+    driver.eventEmitter.emit('bidiBackpressure', {method: `${MODULE}.units`, state: 'dropping', dropped: 1});
+    const before = helper.screenshots.length;
+    await pause(1300);
+    // A cycle is at least four times a picture, 400 ms: about three pictures, not the ten that it would be
+    assert.ok(helper.screenshots.length - before <= 4, String(helper.screenshots.length - before));
   });
 
   it('probes with the unchanged picture now and then while Appium skips the units, and stops after it recovered', async () => {
@@ -381,6 +401,14 @@ describe('linux: startMediaStream', () => {
       );
     }
     assert.equal(helper.screenshots.length, 0);
+  });
+
+  it('says what fps may be, without the limit of the implementation', async () => {
+    const {driver} = setup();
+    await assert.rejects(
+      driver.linuxStartMediaStream('jpeg', 0),
+      /'fps' must be a positive integer, and more than 60 is lowered to 60, got '0'/,
+    );
   });
 
   it('refuses a display that does not exist, and lists the ones that do', async () => {

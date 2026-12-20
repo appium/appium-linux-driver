@@ -17,7 +17,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::io::{self, BufRead, Read, Write};
 use std::panic::{catch_unwind, AssertUnwindSafe};
-use std::sync::mpsc::{self, Sender};
+use std::sync::mpsc::{self, SyncSender, TrySendError};
 use std::thread;
 
 use capture::{Capture, CaptureError};
@@ -221,6 +221,11 @@ fn emit(line: &str) -> bool {
     writeln!(out, "{line}").and_then(|()| out.flush()).is_ok()
 }
 
+/// How many requests wait for the capture thread besides the one that it works on. A picture takes up to a second on a
+/// large screen, so a queue without a limit would hold the requests of a client that has given up, and make the others
+/// wait behind them; a request that finds the queue full is answered at once.
+const CAPTURE_QUEUE: usize = 2;
+
 /// Starts a thread that answers the requests that are sent to it, one after the other, with a state that it makes
 /// itself (the backends are not `Send`). A request that panics is answered with an error, and the state is made again.
 fn spawn_worker<S: 'static>(
@@ -228,8 +233,8 @@ fn spawn_worker<S: 'static>(
     make: impl Fn() -> S + Send + 'static,
     run: impl Fn(&mut S, &Request) -> String + Send + 'static,
     emit: impl Fn(&str) -> bool + Send + 'static,
-) -> Sender<Request> {
-    let (tx, rx) = mpsc::channel::<Request>();
+) -> SyncSender<Request> {
+    let (tx, rx) = mpsc::sync_channel::<Request>(CAPTURE_QUEUE);
     thread::Builder::new()
         .name(name.into())
         .spawn(move || {
@@ -332,9 +337,16 @@ fn main() {
                 Parsed::Invalid(reply) => Some(reply),
                 Parsed::Request(req) if capture::handles(&req.method) => {
                     // The thread answers when the picture is taken
-                    match captures.send(req) {
+                    match captures.try_send(req) {
                         Ok(()) => None,
-                        Err(mpsc::SendError(req)) => Some(respond(
+                        Err(TrySendError::Full(req)) => Some(respond(
+                            req.id,
+                            Err(rpc_error(
+                                ERROR_INTERNAL,
+                                "the helper is taking pictures already; try again".into(),
+                            )),
+                        )),
+                        Err(TrySendError::Disconnected(req)) => Some(respond(
                             req.id,
                             Err(rpc_error(
                                 ERROR_INTERNAL,
@@ -548,6 +560,29 @@ mod tests {
             })
             .collect();
         assert_eq!(ids, [1, 2]);
+    }
+
+    #[test]
+    fn a_worker_takes_only_so_many_requests_at_a_time() {
+        let (lines, emit) = collector();
+        let tx = spawn_worker(
+            "test",
+            || (),
+            |_, req| {
+                thread::sleep(Duration::from_millis(200));
+                respond(req.id, Ok(json!(req.id)))
+            },
+            emit,
+        );
+        let accepted = (1..=10)
+            .filter(|id| tx.try_send(request(*id)).is_ok())
+            .count();
+        // One that the thread works on, and the ones that wait
+        assert!(
+            (CAPTURE_QUEUE..=CAPTURE_QUEUE + 1).contains(&accepted),
+            "{accepted}"
+        );
+        wait_for(&lines, accepted);
     }
 
     #[test]

@@ -60,7 +60,7 @@ export class MediaStreamSession {
     const stream = new MediaStream(resolved, source, {
       emit: (event) => this.emit(event),
       emitter: this.host.eventEmitter,
-      countSubscribedContexts: () => countSubscribedContexts(this.host.bidiEventSubs, `${MEDIA_STREAM_MODULE}.units`),
+      hasSubscribers: () => hasGlobalSubscription(this.host.bidiEventSubs, `${MEDIA_STREAM_MODULE}.units`),
       log: this.host.log,
       onEnded: (id) => {
         this.streams.delete(id);
@@ -102,7 +102,7 @@ export class MediaStreamSession {
 
   /** Hands the event to the clients that are subscribed to it; the others get nothing */
   private emit(event: BiDiEvent): void {
-    if (countSubscribedContexts(this.host.bidiEventSubs, event.method) > 0) {
+    if (hasGlobalSubscription(this.host.bidiEventSubs, event.method)) {
       this.host.eventEmitter.emit(BIDI_EVENT_NAME, event);
     }
   }
@@ -116,9 +116,12 @@ interface MediaStreamHost {
   readonly bidiEventSubs: Record<string, string[]>;
 }
 
-/** @returns The contexts that the event, and its whole module, are subscribed for; Appium lists each context once */
-function countSubscribedContexts(subscriptions: Record<string, string[]>, method: string): number {
-  return [method, method.split('.')[0]].reduce((count, name) => count + (subscriptions[name]?.length ?? 0), 0);
+/**
+ * @returns Whether the event, or its whole module, is subscribed for all contexts, which the empty context stands for.
+ *   Appium delivers an event without a context only to those, and the events of the streams have none.
+ */
+function hasGlobalSubscription(subscriptions: Record<string, string[]>, method: string): boolean {
+  return [method, method.split('.')[0]].some((name) => subscriptions[name]?.includes('') ?? false);
 }
 
 /**
@@ -133,7 +136,11 @@ function resolveOptions(options: StartMediaStreamOptions): MediaStreamOptions {
     idleHeartbeatMs: options.idleHeartbeatMs ?? DEFAULT_IDLE_HEARTBEAT_MS,
   };
   // As the Android drivers do, a larger number means as fast as possible, so it is lowered to the most
-  assertInteger('fps', resolved.fps, 1, Number.MAX_SAFE_INTEGER);
+  if (!Number.isInteger(resolved.fps) || resolved.fps < 1) {
+    throw new errors.InvalidArgumentError(
+      `'fps' must be a positive integer, and more than ${MAX_FPS} is lowered to ${MAX_FPS}, got '${String(resolved.fps)}'`,
+    );
+  }
   resolved.fps = Math.min(resolved.fps, MAX_FPS);
   assertInteger('quality', resolved.quality, 1, 100);
   assertInteger('scale', resolved.scale, 1, 100);

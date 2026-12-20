@@ -197,7 +197,7 @@ Returns `{streamId, kind, tracks, codec, event, width, height}`. Only one stream
 
 ## linux: stopMediaStream
 
-Stops a stream and returns once its last picture is done; the `ended` event follows. Stopping a stream that has ended
+Stops a stream and returns once its loop has ended; the `ended` event follows. A picture that is being taken is given up on, so the helper may still be at it, and a command that takes a screenshot right after waits for it. Stopping a stream that has ended
 does nothing.
 
 | Parameter | Meaning |

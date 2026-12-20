@@ -55,7 +55,8 @@ export async function linuxStartMediaStream(
 }
 
 /**
- * `linux: stopMediaStream`: stops a stream and waits until its last picture is done. The `ended` event follows.
+ * `linux: stopMediaStream`: stops a stream. The `ended` event follows. A picture that is being taken is given up on, so the
+ * helper may still be at it, and a screenshot right after may wait for it.
  * Stopping one that has ended does nothing.
  *
  * @param streamId - The id that `linux: startMediaStream` returned
