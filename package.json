@@ -36,9 +36,6 @@
     "CHANGELOG.md",
     "LICENSE"
   ],
-  "publishConfig": {
-    "access": "public"
-  },
   "type": "module",
   "main": "./build/lib/index.js",
   "types": "./build/lib/index.d.ts",
@@ -48,6 +45,9 @@
       "import": "./build/lib/index.js"
     },
     "./package.json": "./package.json"
+  },
+  "publishConfig": {
+    "access": "public"
   },
   "scripts": {
     "build": "tsc -b",
