@@ -20,6 +20,8 @@ export default defineConfig({
                   '!**/locators/index.js',
                   '**/helper/*',
                   '!**/helper/index.js',
+                  '**/webviews/*',
+                  '!**/webviews/index.js',
                 ],
                 message: 'Import from the index of the domain, not from its internals',
               },
