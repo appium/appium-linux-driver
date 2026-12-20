@@ -24,6 +24,8 @@ const MAX_CONSECUTIVE_FAILURES: u32 = 5;
 struct SlotState {
     frame: Option<RawFrame>,
     closed: Option<String>,
+    /// Memory of pictures that are done with, for the pictures that come
+    spare: Vec<Vec<u8>>,
     /// The number of the next picture that is given out
     next_index: u64,
     /// The time of the first picture, which the clock of the units starts at
@@ -31,6 +33,17 @@ struct SlotState {
     /// Not before this is the next picture given out
     next_allowed: Instant,
 }
+
+impl SlotState {
+    fn keep_memory(&mut self, memory: Vec<u8>) {
+        if self.spare.len() < SPARE_PICTURES {
+            self.spare.push(memory);
+        }
+    }
+}
+
+/// How many pictures of memory the slot keeps: one that is copied, those that are encoded, and one that waits
+const SPARE_PICTURES: usize = 4;
 
 /// Holds the newest picture, and the reason the stream ended, if it did
 pub struct Slot {
@@ -60,6 +73,7 @@ impl Slot {
             state: Mutex::new(SlotState {
                 frame: None,
                 closed: None,
+                spare: Vec::new(),
                 next_index: 0,
                 base_pts: None,
                 next_allowed: Instant::now(),
@@ -69,18 +83,27 @@ impl Slot {
         }
     }
 
-    /// Puts a picture in the slot, in place of the one that nobody took.
-    ///
-    /// @returns The memory of the picture that was replaced, or of this one if the stream has ended, to be used again
-    pub fn put(&self, frame: RawFrame) -> Option<Vec<u8>> {
+    /// Puts a picture in the slot, in place of the one that nobody took, whose memory is kept for the next
+    pub fn put(&self, frame: RawFrame) {
         let mut state = self.state.lock().unwrap();
         if state.closed.is_some() {
-            return Some(frame.data);
+            state.keep_memory(frame.data);
+            return;
         }
-        let replaced = state.frame.replace(frame);
+        if let Some(replaced) = state.frame.replace(frame) {
+            state.keep_memory(replaced.data);
+        }
         self.changed.notify_all();
-        drop(state);
-        replaced.map(|old| old.data)
+    }
+
+    /// @returns Memory to copy a picture into, which has the size of an earlier one if there is any
+    pub fn spare(&self) -> Vec<u8> {
+        self.state.lock().unwrap().spare.pop().unwrap_or_default()
+    }
+
+    /// Gives back the memory of a picture that has been encoded
+    pub fn recycle(&self, memory: Vec<u8>) {
+        self.state.lock().unwrap().keep_memory(memory);
     }
 
     /// Ends the stream; the first reason is kept
@@ -203,6 +226,7 @@ pub fn run_encoders(
                     Taken::Closed(_) => return,
                 };
                 let result = encoder.encode(&numbered.frame, numbered.ts_us);
+                slot.recycle(numbered.frame.data);
                 if let Err(message) = &result {
                     eprintln!("cannot encode a picture: {message}");
                 }
@@ -263,12 +287,17 @@ mod tests {
     }
 
     #[test]
-    fn a_picture_that_is_replaced_or_comes_after_the_end_gives_its_memory_back() {
+    fn the_memory_of_pictures_that_are_replaced_or_encoded_is_given_out_again() {
         let slot = Slot::new(Duration::ZERO);
-        assert!(slot.put(frame(1)).is_none(), "nothing was replaced");
-        assert_eq!(slot.put(frame(2)).map(|memory| memory.len()), Some(32));
+        assert!(slot.spare().is_empty(), "there is none at first");
+        slot.put(frame(1));
+        slot.put(frame(2)); // replaces the first
+        assert_eq!(slot.spare().len(), 32);
+        slot.recycle(vec![0; 8]);
+        assert_eq!(slot.spare().len(), 8);
         slot.close("ended");
-        assert_eq!(slot.put(frame(3)).map(|memory| memory.len()), Some(32));
+        slot.put(frame(3)); // too late for the stream
+        assert_eq!(slot.spare().len(), 32);
         assert_eq!(slot.reason().as_deref(), Some("ended"));
     }
 

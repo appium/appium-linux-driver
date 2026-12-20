@@ -43,8 +43,8 @@ see [Headless Sessions](../guides/headless-sessions.md#rhel-almalinux-rocky-and-
 The live [screen stream](../guides/screencast.md) is made with the streamer, `appium-linux-streamer`, which is also
 optional and ships prebuilt for `linux-x64` and `linux-arm64`. It is separate from the helper because it loads
 `libpipewire-0.3.so.0`, which a host may lack: the helper then still works, and the stream takes screenshots instead. The
-prebuilt streamer needs glibc 2.39 or newer. Building it needs the development files of PipeWire (a version that
-the Rust bindings support: not the 0.3.48 of Ubuntu 22.04) and libclang; see the guide.
+prebuilt streamer needs glibc 2.39 or newer. Building it needs the development files of PipeWire 0.3.65 or newer
+(not the 0.3.48 of Ubuntu 22.04) and libclang; see the guide.
 
 Run `appium driver doctor linux` to check all of this.
 

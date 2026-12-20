@@ -223,42 +223,94 @@ fn emit(line: &str) -> bool {
     writeln!(out, "{line}").and_then(|()| out.flush()).is_ok()
 }
 
-/// How many pictures for a stream wait for the capture thread besides the one that it works on. A picture takes up to a
-/// second on a large screen, so a queue of them without a limit would hold the pictures of a client that has given up,
-/// and make the others wait behind them; one that finds the queue full is answered at once. Other captures always wait.
+/// How many captures wait for the capture thread besides the one that it works on. A picture takes up to a second on a
+/// large screen, so a queue without a limit would hold the requests of clients that have given up, and make the
+/// others wait behind them; one that finds the queue full is answered at once.
+const CAPTURE_QUEUE: usize = 16;
+/// The same for the pictures of a stream, which come all the time and are worth nothing when late: fewer wait
 const FRAME_QUEUE: usize = 2;
 
-/// Takes a place in `Frames` back when it goes out of scope
-struct Leave<'a>(&'a Frames);
-
-impl Drop for Leave<'_> {
-    fn drop(&mut self) {
-        self.0.leave();
-    }
+/// Counts the captures that the capture thread has not answered yet
+#[derive(Clone, Default)]
+struct Pending {
+    all: Arc<AtomicUsize>,
+    frames: Arc<AtomicUsize>,
 }
 
-/// Counts the pictures for a stream that the capture thread has not answered yet
-#[derive(Clone, Default)]
-struct Frames(Arc<AtomicUsize>);
-
-impl Frames {
+impl Pending {
     /// @returns Whether the request is a picture for a stream
     fn is_frame(req: &Request) -> bool {
         req.method == "capture.screenshot"
             && req.params.get("format").and_then(Value::as_str) == Some("jpeg")
     }
 
-    /// @returns Whether the picture may wait; if so, `leave` has to follow
-    fn enter(&self) -> bool {
-        if self.0.fetch_add(1, Ordering::SeqCst) > FRAME_QUEUE {
-            self.0.fetch_sub(1, Ordering::SeqCst);
+    /// @returns Whether the capture may wait; if so, `leave` has to follow
+    fn enter(&self, frame: bool) -> bool {
+        if self.all.fetch_add(1, Ordering::SeqCst) > CAPTURE_QUEUE {
+            self.all.fetch_sub(1, Ordering::SeqCst);
+            return false;
+        }
+        if frame && self.frames.fetch_add(1, Ordering::SeqCst) > FRAME_QUEUE {
+            self.frames.fetch_sub(1, Ordering::SeqCst);
+            self.all.fetch_sub(1, Ordering::SeqCst);
             return false;
         }
         true
     }
 
-    fn leave(&self) {
-        self.0.fetch_sub(1, Ordering::SeqCst);
+    fn leave(&self, frame: bool) {
+        self.all.fetch_sub(1, Ordering::SeqCst);
+        if frame {
+            self.frames.fetch_sub(1, Ordering::SeqCst);
+        }
+    }
+}
+
+/// Takes a place in `Pending` back when it goes out of scope, also if the request panics
+struct Leave<'a>(&'a Pending, bool);
+
+impl Drop for Leave<'_> {
+    fn drop(&mut self) {
+        self.0.leave(self.1);
+    }
+}
+
+/// The requests of the capture domain on their way to the capture thread, as many as it may have
+struct CaptureQueue {
+    pending: Pending,
+    worker: Sender<Request>,
+}
+
+impl CaptureQueue {
+    fn start() -> Self {
+        let pending = Pending::default();
+        let answered = pending.clone();
+        let worker = spawn_worker(
+            "capture",
+            Capture::new,
+            move |capture, req| {
+                let _leave = Leave(&answered, Pending::is_frame(req));
+                run_capture(capture, req)
+            },
+            emit,
+        );
+        Self { pending, worker }
+    }
+
+    /// Hands the request to the capture thread, which answers it when the picture is taken.
+    ///
+    /// @returns The answer, if the request is refused: the queue is full, or the thread has stopped
+    fn submit(&self, req: Request) -> Option<String> {
+        let (id, frame) = (req.id, Pending::is_frame(&req));
+        let refusal = if !self.pending.enter(frame) {
+            "the helper is taking pictures already; try again"
+        } else if self.worker.send(req).is_err() {
+            self.pending.leave(frame);
+            "the capture thread has stopped"
+        } else {
+            return None;
+        };
+        Some(respond(id, Err(rpc_error(ERROR_INTERNAL, refusal.into()))))
     }
 }
 
@@ -363,18 +415,7 @@ fn too_long_response(id: u64) -> String {
 
 fn main() {
     let mut stdin = io::stdin().lock();
-    let frames = Frames::default();
-    let answered = frames.clone();
-    let captures = spawn_worker(
-        "capture",
-        Capture::new,
-        move |capture, req| {
-            // Leaves the count when the answer is made, or when the request panics
-            let _leave = Frames::is_frame(req).then(|| Leave(&answered));
-            run_capture(capture, req)
-        },
-        emit,
-    );
+    let captures = CaptureQueue::start();
     let mut domains = Domains::new();
     let mut buf = Vec::new();
     loop {
@@ -382,35 +423,7 @@ fn main() {
             Ok(Line::Text(line)) => match parse_line(&line) {
                 Parsed::Blank => None,
                 Parsed::Invalid(reply) => Some(reply),
-                Parsed::Request(req) if capture::handles(&req.method) => {
-                    // The thread answers when the picture is taken
-                    if Frames::is_frame(&req) && !frames.enter() {
-                        Some(respond(
-                            req.id,
-                            Err(rpc_error(
-                                ERROR_INTERNAL,
-                                "the helper is taking pictures already; try again".into(),
-                            )),
-                        ))
-                    } else {
-                        let (id, frame) = (req.id, Frames::is_frame(&req));
-                        match captures.send(req) {
-                            Ok(()) => None,
-                            Err(_) => {
-                                if frame {
-                                    frames.leave();
-                                }
-                                Some(respond(
-                                    id,
-                                    Err(rpc_error(
-                                        ERROR_INTERNAL,
-                                        "the capture thread has stopped".into(),
-                                    )),
-                                ))
-                            }
-                        }
-                    }
-                }
+                Parsed::Request(req) if capture::handles(&req.method) => captures.submit(req),
                 Parsed::Request(req) => Some(run_request(&mut domains, &req)),
             },
             Ok(Line::TooLong(id)) => Some(too_long_response(id)),
@@ -619,20 +632,22 @@ mod tests {
     }
 
     #[test]
-    fn only_so_many_pictures_for_a_stream_wait_while_other_captures_always_do() {
-        let frames = Frames::default();
-        let entered = (0..10).filter(|_| frames.enter()).count();
-        assert_eq!(entered, FRAME_QUEUE + 1);
-        frames.leave();
-        assert!(frames.enter(), "a place is free again");
+    fn only_so_many_captures_wait_and_fewer_pictures_for_a_stream() {
+        let pending = Pending::default();
+        let frames = (0..10).filter(|_| pending.enter(true)).count();
+        assert_eq!(frames, FRAME_QUEUE + 1);
+        let others = (0..100).filter(|_| pending.enter(false)).count();
+        assert_eq!(others, CAPTURE_QUEUE + 1 - frames);
+        pending.leave(true);
+        assert!(pending.enter(true), "a place is free again");
         let frame = |params: Value| Request {
             id: 1,
             method: "capture.screenshot".into(),
             params,
         };
-        assert!(Frames::is_frame(&frame(json!({"format": "jpeg"}))));
-        assert!(!Frames::is_frame(&frame(json!({}))));
-        assert!(!Frames::is_frame(&frame(json!({"format": "png"}))));
+        assert!(Pending::is_frame(&frame(json!({"format": "jpeg"}))));
+        assert!(!Pending::is_frame(&frame(json!({}))));
+        assert!(!Pending::is_frame(&frame(json!({"format": "png"}))));
     }
 
     #[test]

@@ -20,7 +20,6 @@ export type {
   ScreenStreamHandle,
   ScreenStreamHandlers,
   ScreenStreamRequest,
-  StreamedFormat,
   StreamedUnit,
   StreamerLauncher,
   StreamerProcess,

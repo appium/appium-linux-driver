@@ -39,8 +39,8 @@ stream in the session. It costs more: each picture is a new render of the screen
 
 * **The streamer.** The npm package ships it prebuilt, next to the helper, for `linux-x64` and `linux-arm64`. It loads
   `libpipewire-0.3.so.0`, which every desktop with PipeWire has; without it the streamer does not start, and the screen is
-  streamed as screenshots. To build it, install the development files of PipeWire and libclang (`libpipewire-0.3-dev`
-  and `libclang-dev` on Debian and Ubuntu, `pipewire-devel` and `clang-devel` on the RHEL family) and run
+  streamed as screenshots. To build it, install the development files of PipeWire 0.3.65 or newer (so not those of Ubuntu 22.04) and libclang
+  (`libpipewire-0.3-dev` and `libclang-dev` on Debian and Ubuntu, `pipewire-devel` and `clang-devel` on the RHEL family) and run
   `npm run build:streamer`. `APPIUM_LINUX_STREAMER` names a streamer of your own.
 * **PipeWire running in the session,** with a session manager (WirePlumber) that links its streams. A desktop session
   has both. A [headless session](headless-sessions.md) has to start them.
@@ -77,7 +77,7 @@ effort: Appium reports the skipped units while it handles a later one, so the co
 if the skipped ones were the last. The `seq` of the units shows every gap. While Appium skips the units, the driver
 offers a picture every four intervals, and an unchanged picture once per second, as the last one may be one that was
 skipped and Appium finds out that the client reads again only from a unit that it is offered. The streamer of the
-compositor is paused meanwhile, and runs for a quarter of a second each second to make the pictures for these probes, so
+compositor is paused meanwhile, and runs each second until it has made a picture for these probes, so
 that a slow client does not make it encode and send what is thrown away.
 
 The units have no context, so they reach the clients that subscribed for all contexts, which is what a subscription

@@ -3,7 +3,6 @@ import {randomUUID} from 'node:crypto';
 import type {AppiumLogger} from '@appium/types';
 
 import type {
-  MediaFormat,
   MediaTrack,
   MediaUnit,
   UnitStreamer,
@@ -16,15 +15,13 @@ import type {HelperNotification} from './protocol.js';
 
 /** The protocol of the streamer that this driver speaks; a streamer with a lower one is not used */
 export const STREAMER_PROTOCOL = 1;
-/** A track of a stream. `jpeg` is what the streamer makes now; `video` and `audio` are for the encoders that are to come */
-export type StreamTrack = MediaTrack;
 /** What to stream; the stream domain owns the shape, so that the feed and the client cannot drift apart */
 export type ScreenStreamRequest = UnitStreamRequest;
 /** A piece of a track, with the fields of the units of `appium:mediaStream` */
 export type StreamedUnit = MediaUnit;
-/** The size of what a track shows; told with the first picture, and again when it changes */
-export type StreamedFormat = MediaFormat;
+/** What the caller of `open` gets told while the stream runs */
 export type ScreenStreamHandlers = UnitStreamHandlers;
+/** What the caller of `open` gets to control the stream with */
 export type ScreenStreamHandle = UnitStreamHandle;
 
 /** The streamer cannot stream here: it is not installed, or the session or the compositor has no way */
@@ -76,40 +73,14 @@ export class ScreenStreamer implements UnitStreamer {
       throw new StreamUnavailableError('The streamer is not installed');
     }
     const stream = randomUUID();
-    let ended = false;
+    const state = {ended: false};
     const end = (reason: string) => {
-      if (!ended) {
-        ended = true;
+      if (!state.ended) {
+        state.ended = true;
         handlers.onEnded(reason);
       }
     };
-    const offNotification = process.onNotification((notification) => {
-      if (notification.params?.stream !== stream || ended) {
-        return;
-      }
-      const params = notification.params;
-      switch (notification.method) {
-        case 'unit':
-          handlers.onUnit({
-            track: params.track as StreamTrack,
-            seq: Number(params.seq),
-            ts: Number(params.ts),
-            key: params.key === true,
-            data: Buffer.from(String(params.data), 'base64'),
-          });
-          break;
-        case 'format':
-          handlers.onFormat({
-            track: params.track as StreamTrack,
-            width: Number(params.width),
-            height: Number(params.height),
-          });
-          break;
-        case 'ended':
-          end(String(params.reason));
-          break;
-      }
-    });
+    const offNotification = process.onNotification(createNotificationHandler(stream, handlers, state, end));
     const offExit = process.onExit((exit) => end(exit.message));
     const close = async () => {
       offNotification();
@@ -125,21 +96,7 @@ export class ScreenStreamer implements UnitStreamer {
         stream,
         ...request,
       });
-      return {
-        info: {width: info.width, height: info.height, source: info.source},
-        setActive: async (active) => {
-          if (!ended) {
-            await process.request('pause', {stream, paused: !active}).catch(() => {});
-          }
-        },
-        stop: async () => {
-          if (!ended) {
-            ended = true;
-            await process.request('stop', {stream}).catch(() => {});
-          }
-          await close();
-        },
-      };
+      return createHandle(process, stream, info, state, close);
     } catch (e) {
       await close().catch(() => {});
       throw e instanceof StreamUnavailableError
@@ -149,4 +106,65 @@ export class ScreenStreamer implements UnitStreamer {
           );
     }
   }
+}
+
+/** Passes the notifications of one stream on to its handlers, and ignores the others and those after the end */
+function createNotificationHandler(
+  stream: string,
+  handlers: ScreenStreamHandlers,
+  state: {ended: boolean},
+  end: (reason: string) => void,
+): (notification: HelperNotification) => void {
+  return (notification) => {
+    if (notification.params?.stream !== stream || state.ended) {
+      return;
+    }
+    const params = notification.params;
+    switch (notification.method) {
+      case 'unit':
+        handlers.onUnit({
+          track: params.track as MediaTrack,
+          seq: Number(params.seq),
+          ts: Number(params.ts),
+          key: params.key === true,
+          data: Buffer.from(String(params.data), 'base64'),
+        });
+        break;
+      case 'format':
+        handlers.onFormat({
+          track: params.track as MediaTrack,
+          width: Number(params.width),
+          height: Number(params.height),
+        });
+        break;
+      case 'ended':
+        end(String(params.reason));
+        break;
+    }
+  };
+}
+
+/** The handle of a stream that started: it pauses and stops the stream, and ends the streamer process with it */
+function createHandle(
+  process: StreamerProcess,
+  stream: string,
+  info: {width: number; height: number; source: string},
+  state: {ended: boolean},
+  close: () => Promise<void>,
+): ScreenStreamHandle {
+  return {
+    info: {width: info.width, height: info.height, source: info.source},
+    setActive: async (active) => {
+      if (!state.ended) {
+        await process.request('pause', {stream, paused: !active}).catch(() => {});
+      }
+    },
+    stop: async () => {
+      if (!state.ended) {
+        state.ended = true;
+        await process.request('stop', {stream}).catch(() => {});
+      }
+      await close();
+    },
+  };
 }

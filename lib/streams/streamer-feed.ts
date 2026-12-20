@@ -4,12 +4,13 @@ import type {MediaControls, MediaFeed, MediaSink, MediaStreamOptions, UnitStream
 
 /** How often the feed looks whether the clients keep up, and for how long the streamer runs to probe them */
 const CONGESTION_CHECK_MS = 100;
-const PROBE_WINDOW_MS = 250;
+const PROBE_WINDOW_MS = 400;
 
 /**
  * The stream of the compositor, through PipeWire: the units come when the screen changes, at most `fps` in a second,
  * and nothing is taken while the screen stays as it is. Every failure to start it is a reason to try another feed. While
- * the clients do not keep up, the streamer is paused, and runs for a moment each second to see whether they do again.
+ * the clients do not keep up, the streamer is paused, and runs each second until it has made a picture, to see whether
+ * they do again.
  */
 export class StreamerFeed implements MediaFeed {
   readonly capture = 'pipewire';
@@ -21,6 +22,8 @@ export class StreamerFeed implements MediaFeed {
   private running = true;
   private controls: MediaControls | null = null;
   private watcher: NodeJS.Timeout | null = null;
+  /** The second whose probe has made its picture already */
+  private probedSecond = -1;
 
   /**
    * @param streamer - Streams the screen
@@ -42,7 +45,14 @@ export class StreamerFeed implements MediaFeed {
           video: {codec: 'jpeg', fps: this.options.fps, quality: this.options.quality, scale: this.options.scale},
         },
         {
-          onUnit: (unit) => sink.onUnit(unit),
+          onUnit: (unit) => {
+            sink.onUnit(unit);
+            if (this.controls?.isCongested()) {
+              // One picture is all that a probe needs
+              this.probedSecond = Math.floor(Date.now() / CONGESTED_PROBE_MS);
+              void this.apply();
+            }
+          },
           onFormat: (format) => sink.onFormat(format),
           onEnded: (reason) => sink.onEnd(reason),
         },
@@ -80,7 +90,9 @@ export class StreamerFeed implements MediaFeed {
 
   /** Runs the streamer if somebody receives it and keeps up, or if it is time to see whether a slow client does */
   private async apply(): Promise<void> {
-    const probing = Date.now() % CONGESTED_PROBE_MS < PROBE_WINDOW_MS;
+    const now = Date.now();
+    const probing =
+      now % CONGESTED_PROBE_MS < PROBE_WINDOW_MS && Math.floor(now / CONGESTED_PROBE_MS) !== this.probedSecond;
     const run = this.wanted && (!this.controls?.isCongested() || probing);
     if (run !== this.running && this.handle) {
       this.running = run;

@@ -39,8 +39,6 @@ struct State {
     pixel: Option<PixelFormat>,
     slot: Arc<Slot>,
     started: Instant,
-    /// The memory of a picture that was not used, for the next one
-    spare: Vec<u8>,
     mainloop: pw::main_loop::MainLoopRc,
 }
 
@@ -59,13 +57,30 @@ pub fn run(
 ) -> Result<(), String> {
     pw::init();
     let mainloop = pw::main_loop::MainLoopRc::new(None).map_err(|e| format!("PipeWire: {e}"))?;
+    let stream = make_stream(&mainloop)?;
+    let state = State {
+        format: VideoInfoRaw::new(),
+        pixel: None,
+        slot: slot.clone(),
+        started: Instant::now(),
+        mainloop: mainloop.clone(),
+    };
+    let _listener = listen(&stream, state)?;
+    connect_stream(&stream, node, fps)?;
+    let _control = attach_control(control, &mainloop, &stream);
+    mainloop.run();
+    Ok(())
+}
+
+/// Connects to the PipeWire daemon and makes the stream that receives the screen
+fn make_stream(mainloop: &pw::main_loop::MainLoopRc) -> Result<pw::stream::StreamRc, String> {
     let context =
-        pw::context::ContextRc::new(&mainloop, None).map_err(|e| format!("PipeWire: {e}"))?;
+        pw::context::ContextRc::new(mainloop, None).map_err(|e| format!("PipeWire: {e}"))?;
     let core = context
         .connect_rc(None)
         .map_err(|e| format!("cannot connect to PipeWire: {e}"))?;
-    let stream = pw::stream::StreamRc::new(
-        core.clone(),
+    pw::stream::StreamRc::new(
+        core,
         "appium-linux-streamer",
         properties! {
             *pw::keys::MEDIA_TYPE => "Video",
@@ -73,17 +88,15 @@ pub fn run(
             *pw::keys::MEDIA_ROLE => "Screen",
         },
     )
-    .map_err(|e| format!("PipeWire: {e}"))?;
+    .map_err(|e| format!("PipeWire: {e}"))
+}
 
-    let state = State {
-        format: VideoInfoRaw::new(),
-        pixel: None,
-        slot: slot.clone(),
-        started: Instant::now(),
-        spare: Vec::new(),
-        mainloop: mainloop.clone(),
-    };
-    let _listener = stream
+/// Registers what happens when the stream changes its state or format, and when a picture comes
+fn listen(
+    stream: &pw::stream::StreamRc,
+    state: State,
+) -> Result<pw::stream::StreamListener<State>, String> {
+    stream
         .add_local_listener_with_user_data(state)
         .state_changed(|_, state, old, new| {
             use pw::stream::StreamState;
@@ -109,18 +122,11 @@ pub fn run(
         })
         .process(|stream, state| {
             if let Some(frame) = take_frame(stream, state) {
-                if let Some(memory) = state.slot.put(frame) {
-                    state.spare = memory;
-                }
+                state.slot.put(frame);
             }
         })
         .register()
-        .map_err(|e| format!("PipeWire: {e}"))?;
-
-    connect_stream(&stream, node, fps)?;
-    let _control = attach_control(control, &mainloop, &stream);
-    mainloop.run();
-    Ok(())
+        .map_err(|e| format!("PipeWire: {e}"))
 }
 
 /// Asks the node for raw pictures of the rate that the compositor needs to give `fps`
@@ -130,6 +136,7 @@ fn connect_stream(stream: &pw::stream::StreamRc, node: u32, fps: u32) -> Result<
     stream
         .connect(
             Direction::Input,
+            // The compositor tells the id of the node, not a serial that `target.object` would take
             Some(node),
             pw::stream::StreamFlags::AUTOCONNECT | pw::stream::StreamFlags::MAP_BUFFERS,
             &mut params,
@@ -209,7 +216,7 @@ fn take_frame(stream: &pw::stream::Stream, state: &mut State) -> Option<RawFrame
         || state.started.elapsed().as_micros() as i64,
         |pts| pts / 1000,
     );
-    let mut copy = std::mem::take(&mut state.spare);
+    let mut copy = state.slot.spare();
     copy.clear();
     copy.extend_from_slice(bytes);
     Some(RawFrame {

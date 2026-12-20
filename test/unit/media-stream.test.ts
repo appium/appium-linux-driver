@@ -601,17 +601,20 @@ describe('linux: startMediaStream with the stream of the compositor', () => {
     assert.ok(again >= first + 90_000 && again < first + 2_000_000, `${again}`);
   });
 
-  it('pauses the streamer while Appium skips the units, runs it now and then to probe, and goes on when it recovers', async () => {
+  it('pauses the streamer while Appium skips the units, probes with one picture a second, and goes on when it recovers', async () => {
     const {driver, streamer} = setupStreamer();
     await driver.linuxStartMediaStream();
     driver.eventEmitter.emit('bidiBackpressure', {method: `${MODULE}.units`, state: 'dropping', dropped: 1});
-    await waitFor(() => streamer.active.includes(false), 'the streamer to be paused', 1500);
+    await waitFor(() => streamer.active.at(-1) === false, 'the streamer to be paused', 1500);
+    // A probe runs it again, and the first picture of it pauses it
     await waitFor(() => streamer.active.at(-1) === true, 'the probe', 1500);
-    driver.eventEmitter.emit('bidiBackpressure', {method: `${MODULE}.units`, state: 'flowing', dropped: 0});
-    await waitFor(() => streamer.active.at(-1) === true, 'the streamer to run again', 1500);
+    streamer.unit(1);
+    await waitFor(() => streamer.active.at(-1) === false, 'the streamer to be paused after the picture of the probe');
+    driver.eventEmitter.emit('bidiBackpressure', {method: `${MODULE}.units`, state: 'recovered', dropped: 0});
+    await waitFor(() => streamer.active.at(-1) === true, 'the streamer to run again');
     const count = streamer.active.length;
-    await pause(300);
-    assert.equal(streamer.active.length, count, 'it runs, so nothing changes');
+    await pause(1200);
+    assert.equal(streamer.active.length, count, 'it is not paused again');
   });
 
   it('stops the stream that the streamer has opened after the session ended while it opened', async () => {
