@@ -79,9 +79,6 @@ pub fn parallelism(spec: &VideoSpec) -> usize {
 /// More workers than this would only wait for each other for the pictures that a screen makes
 const MAX_JPEG_WORKERS: usize = 4;
 
-/// The bits per second of a video that asks for none
-const DEFAULT_BITRATE: u32 = 4_000_000;
-
 /// @returns The encoder for the video track of a request, which `StartParams::validate` has checked
 pub fn make_video_encoder(spec: &VideoSpec) -> Result<Box<dyn VideoEncoder>, String> {
     match spec.codec.as_str() {
@@ -92,7 +89,7 @@ pub fn make_video_encoder(spec: &VideoSpec) -> Result<Box<dyn VideoEncoder>, Str
         "h264" => Ok(Box::new(H264Encoder::new(
             Library::load()?,
             spec.fps,
-            spec.bitrate.unwrap_or(DEFAULT_BITRATE),
+            spec.bitrate,
             spec.scale.unwrap_or(100),
         ))),
         other => Err(format!("no encoder for the video codec '{other}'")),

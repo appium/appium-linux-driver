@@ -752,7 +752,8 @@ describe('linux: startMediaStream with video', () => {
     const {driver, streamer, filterEvents} = setupStreamer();
     const info = await startVideo(driver);
     assert.deepEqual([info.kind, info.tracks, info.codec, info.capture], ['video', ['video'], 'h264', 'pipewire']);
-    assert.deepEqual(streamer.opened[0].video, {codec: 'h264', fps: 30, bitrate: 4_000_000, scale: 100});
+    // No bitrate: the streamer chooses it by the size of the pictures
+    assert.deepEqual(streamer.opened[0].video, {codec: 'h264', fps: 30, bitrate: undefined, scale: 100});
     streamer.handlers?.onFormat({track: 'video', width: 2560, height: 1600});
     assert.equal(filterEvents('formatChanged').length, 0);
     streamer.handlers?.onFormat({track: 'video', width: 1280, height: 800});

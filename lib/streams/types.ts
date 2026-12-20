@@ -25,7 +25,7 @@ export interface MediaStreamOptions {
   fps: number;
   quality: number;
   scale: number;
-  bitrate: number;
+  bitrate?: number;
   /** 0 for `jpeg`, whose pictures are never held back */
   batchMs: number;
   idleHeartbeatMs: number;

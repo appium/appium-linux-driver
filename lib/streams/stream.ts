@@ -85,7 +85,7 @@ export class MediaStream {
   private lastSentData: Buffer | null = null;
   private lastSentAt = 0;
   private size: {width: number; height: number} | null = null;
-  /** The units that clients missed since the last one that went out */
+  /** What Appium skipped since the last event that went out: pictures, or for video `units` events */
   private dropped = 0;
   /** What Appium said it skipped in the current episode of backpressure, so that a report adds only the news */
   private episodeDropped = 0;

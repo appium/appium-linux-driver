@@ -13,15 +13,18 @@ use crate::yuv::{convert_to_i420, I420};
 pub struct H264Encoder {
     library: Arc<Library>,
     fps: u32,
-    bitrate: u32,
+    /// None to go by the size of the pictures
+    bitrate: Option<u32>,
     scale: u8,
     encoder: Option<Encoder>,
     picture: I420,
     behind: bool,
+    /// Whether the last picture was skipped
+    skipped: bool,
 }
 
 impl H264Encoder {
-    pub fn new(library: Arc<Library>, fps: u32, bitrate: u32, scale: u8) -> Self {
+    pub fn new(library: Arc<Library>, fps: u32, bitrate: Option<u32>, scale: u8) -> Self {
         Self {
             library,
             fps,
@@ -36,6 +39,7 @@ impl H264Encoder {
                 v: Vec::new(),
             },
             behind: false,
+            skipped: false,
         }
     }
 
@@ -48,13 +52,18 @@ impl H264Encoder {
                     width: size.0,
                     height: size.1,
                     fps: self.fps,
-                    bitrate: self.bitrate,
+                    bitrate: self
+                        .bitrate
+                        .unwrap_or_else(|| get_default_bitrate(size.0, size.1, self.fps)),
                 },
             )?);
         }
         let encoder = self.encoder.as_mut().expect("made above");
         let encoded = encoder.encode(&self.picture, ts_us / 1000, key)?;
-        self.behind = encoded.is_none();
+        // A keyframe may take seconds of the bitrate, which only further calls pay off. It is paid when two pictures in a
+        // row get through, or the next change would be held back.
+        self.behind = self.skipped || encoded.as_ref().is_none_or(|e| e.key);
+        self.skipped = encoded.is_none();
         let Some(encoded) = encoded else {
             return Ok(Vec::new());
         };
@@ -93,6 +102,13 @@ impl VideoEncoder for H264Encoder {
     fn is_behind(&self) -> bool {
         self.behind
     }
+}
+
+/// @returns A quarter of a bit for each pixel of a second, 4 to 50 Mbit/s: scrolling text needs about that, or so much
+/// is skipped that every picture that is kept differs enough to become a keyframe
+fn get_default_bitrate(width: usize, height: usize, fps: u32) -> u32 {
+    let bits = width as u64 * height as u64 * u64::from(fps) / 4;
+    bits.clamp(4_000_000, 50_000_000) as u32
 }
 
 /// @returns The size to encode a picture at: scaled, shrunk to what the encoder takes, and even
@@ -139,7 +155,7 @@ mod tests {
     /// @returns None, to skip the test, where OpenH264 is not installed
     fn make_encoder(scale: u8) -> Option<H264Encoder> {
         match Library::load() {
-            Ok(library) => Some(H264Encoder::new(library, 30, 1_000_000, scale)),
+            Ok(library) => Some(H264Encoder::new(library, 30, Some(1_000_000), scale)),
             Err(reason) => {
                 eprintln!("skipped: {reason}");
                 None
@@ -179,6 +195,32 @@ mod tests {
         assert_eq!(fit_size(1440, 5120, 100), Ok((1080, 3840)));
         assert_eq!(fit_size(3840, 2400, 100), Ok((3456, 2160)));
         assert!(fit_size(20, 20, 50).is_err());
+    }
+
+    #[test]
+    fn takes_more_bits_by_default_for_a_larger_or_faster_picture() {
+        assert_eq!(get_default_bitrate(640, 480, 30), 4_000_000);
+        assert_eq!(get_default_bitrate(1920, 1080, 30), 15_552_000);
+        assert_eq!(get_default_bitrate(1920, 1080, 15), 7_776_000);
+        assert_eq!(get_default_bitrate(3840, 2160, 30), 50_000_000);
+    }
+
+    #[test]
+    fn is_behind_after_a_keyframe_until_repeats_get_through() {
+        let Some(mut encoder) = make_encoder(100) else {
+            return;
+        };
+        encoder.encode(&make_noise(1), 0, false).unwrap();
+        assert!(encoder.is_behind());
+        let mut sent = Vec::new();
+        for n in 1..600 {
+            sent.extend(encoder.repeat(n * 33_000, false).unwrap());
+            if !encoder.is_behind() {
+                break;
+            }
+        }
+        assert!(!encoder.is_behind(), "it is paid off");
+        assert!(!find_unit(&sent).key);
     }
 
     #[test]
@@ -273,11 +315,10 @@ mod tests {
             outputs.is_empty() && encoder.is_behind()
         });
         assert!(skipped, "noise is more than 1 Mbit/s takes");
-        let repeated = (30..600)
-            .map(|n| encoder.repeat(n * 33_000, false).unwrap())
-            .find(|outputs| !outputs.is_empty())
-            .expect("the picture gets through");
-        assert!(!find_unit(&repeated).data.is_empty());
-        assert!(!encoder.is_behind());
+        // A change of scene makes a keyframe, which is followed by one more picture
+        let done = (30..600).any(|n| {
+            !encoder.repeat(n * 33_000, false).unwrap().is_empty() && !encoder.is_behind()
+        });
+        assert!(done, "the picture gets through");
     }
 }

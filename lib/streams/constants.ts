@@ -21,7 +21,6 @@ export const MAX_FPS = 60;
 /** Pictures per second of video when the client gives none */
 export const DEFAULT_VIDEO_FPS = 30;
 /** Bits per second of video when the client gives none */
-export const DEFAULT_BITRATE = 4_000_000;
 /** A bitrate out of this range is moved into it, as the Android drivers do */
 export const MIN_BITRATE = 100_000;
 export const MAX_BITRATE = 50_000_000;

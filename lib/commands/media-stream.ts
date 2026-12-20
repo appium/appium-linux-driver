@@ -56,7 +56,7 @@ declare module '../driver.js' {
  * @param idleHeartbeatMs - `jpeg` only: send the last picture again after this much time without a change: 0 (off), or
  *   100 to 60000 (1000 by default)
  * @param codec - `video` only: `h264`, which is the default and the only one
- * @param bitrate - `video` only: bits per second, moved into 100000 to 50000000 (4000000 by default)
+ * @param bitrate - `video` only: bits per second, moved into 100000 to 50000000 (by the size of the pictures by default)
  * @param batchMs - `video` only: send the units that come within this time in one event, 0 to 1000 (40 by default)
  * @returns The id of the stream, and the size of its pictures
  * @throws {errors.InvalidArgumentError} If an option is invalid, the display does not exist, or a stream runs already

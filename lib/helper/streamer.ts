@@ -76,6 +76,10 @@ export class ScreenStreamer implements UnitStreamer {
       return {h264: null, unavailable: 'The streamer is not installed'};
     }
     try {
+      const {protocol} = await process.request<{protocol?: number}>('version');
+      if (typeof protocol !== 'number' || protocol < VIDEO_STREAMER_PROTOCOL) {
+        return {h264: null, unavailable: 'The streamer is too old for video; update or rebuild it'};
+      }
       const {video, unavailable} = await process.request<{
         video?: {h264?: VideoStreamSupport['h264']; h264Unavailable?: string | null};
         unavailable?: string | null;
@@ -84,12 +88,9 @@ export class ScreenStreamer implements UnitStreamer {
       if (unavailable) {
         return {h264: null, unavailable};
       }
-      if (!video) {
-        return {h264: null, unavailable: 'The streamer is too old for video; update or rebuild it'};
-      }
-      return video.h264
+      return video?.h264
         ? {h264: video.h264, unavailable: null}
-        : {h264: null, unavailable: video.h264Unavailable ?? 'The streamer has no H.264 encoder'};
+        : {h264: null, unavailable: video?.h264Unavailable ?? 'The streamer has no H.264 encoder'};
     } catch (e) {
       return {h264: null, unavailable: `The streamer failed: ${(e as Error).message}`};
     } finally {

@@ -6,7 +6,6 @@ import {errors} from 'appium/driver.js';
 import {
   BIDI_EVENT_NAME,
   DEFAULT_BATCH_MS,
-  DEFAULT_BITRATE,
   DEFAULT_FPS,
   DEFAULT_IDLE_HEARTBEAT_MS,
   DEFAULT_QUALITY,
@@ -162,7 +161,8 @@ function resolveOptions(options: StartMediaStreamOptions): MediaStreamOptions {
     fps: options.fps ?? (isVideo ? DEFAULT_VIDEO_FPS : DEFAULT_FPS),
     quality: options.quality ?? DEFAULT_QUALITY,
     scale: options.scale ?? DEFAULT_SCALE,
-    bitrate: options.bitrate ?? DEFAULT_BITRATE,
+    // Left out, the streamer chooses it by the size of the pictures
+    bitrate: options.bitrate,
     batchMs: isVideo ? (options.batchMs ?? DEFAULT_BATCH_MS) : 0,
     idleHeartbeatMs: options.idleHeartbeatMs ?? DEFAULT_IDLE_HEARTBEAT_MS,
   };
@@ -175,10 +175,12 @@ function resolveOptions(options: StartMediaStreamOptions): MediaStreamOptions {
   resolved.fps = Math.min(resolved.fps, MAX_FPS);
   assertInteger('quality', resolved.quality, 1, 100);
   assertInteger('scale', resolved.scale, 1, 100);
-  if (!Number.isInteger(resolved.bitrate) || resolved.bitrate < 1) {
-    throw new errors.InvalidArgumentError(`'bitrate' must be a positive integer, got '${String(resolved.bitrate)}'`);
+  if (resolved.bitrate !== undefined) {
+    if (!Number.isInteger(resolved.bitrate) || resolved.bitrate < 1) {
+      throw new errors.InvalidArgumentError(`'bitrate' must be a positive integer, got '${String(resolved.bitrate)}'`);
+    }
+    resolved.bitrate = Math.min(Math.max(resolved.bitrate, MIN_BITRATE), MAX_BITRATE);
   }
-  resolved.bitrate = Math.min(Math.max(resolved.bitrate, MIN_BITRATE), MAX_BITRATE);
   assertInteger('batchMs', resolved.batchMs, 0, MAX_BATCH_MS);
   const {idleHeartbeatMs} = resolved;
   if (idleHeartbeatMs !== 0) {

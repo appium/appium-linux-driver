@@ -90,11 +90,13 @@ the video (see below), and `scale` shrinks the pictures, which saves bandwidth b
 
 ## What is sent
 
-- A screen that does not change makes no video, except a keyframe that a client needs, and the last picture if it was
-  left out.
-- The encoder holds `bitrate` roughly, by leaving out pictures: a screen that changes a lot gives fewer than `fps`, and
-  after a keyframe of a screen full of detail there may be a gap: about a second at 1080p and several at 4K, with the
-  default `bitrate`. A higher `bitrate` or a lower `scale` helps. A large screen may not reach `fps` either, as the encoder runs on the CPU.
+- A screen that does not change makes no video, except a keyframe that a client needs, the last picture if it was left
+  out, and a few small pictures after each keyframe, until the encoder has made up for its size.
+- The encoder holds `bitrate` roughly, by leaving out pictures: a screen that changes a lot gives fewer than `fps`. The
+  default is a quarter of a bit per pixel per second, 4 to 50 Mbit/s (about 16 for 1920x1080 at 30 fps). A screen that
+  changes little uses far less. With a `bitrate` much lower than the default, scrolling text may drop to one picture a
+  second or fewer; a lower `scale` or `fps` helps there. A large screen may not reach `fps` either, as the encoder runs on the
+  CPU.
 - A picture of `jpeg` that equals the last one is not sent again, except once per `idleHeartbeatMs` and to the first client that
   subscribes, so a screen that does not change costs no bandwidth.
 - The units are droppable: a client that reads too slowly skips pictures, or video up to the next keyframe. `dropped`
