@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import {execFile} from 'node:child_process';
 import {
   chmod,
+  cp,
   mkdir,
   mkdtemp,
   readFile,
@@ -72,7 +73,15 @@ describe('configure-kde-session script', {skip: process.platform === 'win32'}, (
   });
 
   it('says that there is no streamer, and writes no file for one, if none is installed', async () => {
-    const {stdout} = await run('--helper', helper);
+    // A copy of the script, so that the binaries of this checkout (a release build, the prebuilds) are not found
+    const scripts = path.join(dir, 'package', 'scripts');
+    await cp(path.dirname(SCRIPT), scripts, {recursive: true});
+    await symlink(path.join(getModuleRoot(), 'node_modules'), path.join(dir, 'package', 'node_modules'));
+    const {stdout} = await exec(
+      process.execPath,
+      [path.join(scripts, 'configure-kde-session.mjs'), '--dir', applications, '--helper', helper],
+      {env: {PATH: process.env.PATH}},
+    );
     assert.match(stdout, /There is no streamer/);
     assert.deepEqual(await readdir(applications), ['appium-linux-helper.desktop']);
   });
