@@ -1,6 +1,6 @@
 [package]
 name = "appium-linux-streamer"
-version = "0.0.0"
+version = "1.0.0"
 edition = "2021"
 rust-version = "1.89"
 description = "Streams the screen of appium-linux-driver as JPEG pictures, through PipeWire; a separate binary so that the helper needs no libpipewire"

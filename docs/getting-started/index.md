@@ -37,7 +37,7 @@ instead.
 ## Installation
 
 ```bash
-appium driver install --source=npm appium-linux-driver
+appium driver install --source=npm @appium/linux-driver
 appium driver doctor linux
 ```
 

@@ -15,7 +15,7 @@ const prebuiltStreamer = path.join(root, 'prebuilds', `${process.platform}-${pro
 const compiledStreamer = path.join(root, 'native', 'target', 'release', STREAMER);
 
 function log(message) {
-  process.stderr.write(`appium-linux-driver: ${message}\n`);
+  process.stderr.write(`@appium/linux-driver: ${message}\n`);
 }
 
 /** Runs the binary and checks that it answers the version request, which catches foreign architectures and glibc */

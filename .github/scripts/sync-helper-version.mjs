@@ -6,7 +6,7 @@ import {fileURLToPath} from 'node:url';
 
 import {node} from 'appium/support.js';
 
-const NATIVE = path.join(node.getModuleRootSync('appium-linux-driver', fileURLToPath(import.meta.url)), 'native');
+const NATIVE = path.join(node.getModuleRootSync('@appium/linux-driver', fileURLToPath(import.meta.url)), 'native');
 const CRATE = 'appium-linux-helper';
 const STREAMER_CRATE = 'appium-linux-streamer';
 const STREAMER_MANIFEST = path.join('streamer', 'Cargo.toml');

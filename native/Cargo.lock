@@ -35,7 +35,7 @@ checksum = "6c7a9e344b352bef7873e51ff425c2f90d5aa2a252db2b84289c93ff30beb3d7"
 
 [[package]]
 name = "appium-linux-helper"
-version = "0.0.0"
+version = "1.0.0"
 dependencies = [
  "base64",
  "jpeg-encoder",
@@ -55,7 +55,7 @@ dependencies = [
 
 [[package]]
 name = "appium-linux-streamer"
-version = "0.0.0"
+version = "1.0.0"
 dependencies = [
  "async-io",
  "base64",

@@ -1,6 +1,6 @@
 # Appium Linux Driver
 
-[![npm](https://img.shields.io/npm/v/appium-linux-driver.svg)](https://www.npmjs.com/package/appium-linux-driver)
+[![npm](https://img.shields.io/npm/v/@appium/linux-driver.svg)](https://www.npmjs.com/package/@appium/linux-driver)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 
 An [Appium](https://appium.io) driver for black-box testing of Linux desktop applications. It reads and drives
@@ -8,7 +8,7 @@ apps through [AT-SPI2](https://www.freedesktop.org/wiki/Accessibility/AT-SPI2/),
 Electron apps on GNOME and KDE, on Wayland as well as X11.
 
 ```bash
-appium driver install --source=npm appium-linux-driver
+appium driver install --source=npm @appium/linux-driver
 appium driver doctor linux
 ```
 

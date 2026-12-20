@@ -2,7 +2,7 @@ import {fileURLToPath} from 'node:url';
 
 import {node, util} from 'appium/support.js';
 
-const MODULE_NAME = 'appium-linux-driver';
+const MODULE_NAME = '@appium/linux-driver';
 
 /**
  * Root directory of this package, found by its name so that a nested package.json does not confuse it.

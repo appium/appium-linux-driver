@@ -6,7 +6,7 @@ default-members = ["."]
 
 [package]
 name = "appium-linux-helper"
-version = "0.0.0"
+version = "1.0.0"
 edition = "2021"
 rust-version = "1.89"
 description = "Native helper of appium-linux-driver: input injection (libei, KWin), window geometry, screenshots and the clipboard"
