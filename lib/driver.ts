@@ -133,7 +133,7 @@ export class LinuxDriver
 
   /** @returns The frame field that carries the channel of Chromedriver's BiDi, if its socket is proxied */
   override get bidiProxyChannelKey(): string | null {
-    return this.bidiProxyUrl ? 'goog:channel' : null;
+    return this.webviews.bidiProxyChannelKey;
   }
 
   /** @returns Whether commands go to Chromedriver, which they do while a web view is selected */

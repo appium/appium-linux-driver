@@ -17,7 +17,7 @@ interface Setup {
   helper: FakeHelper;
   events: BiDiEvent[];
   /** The events of one kind, such as `units` */
-  of(name: string): BiDiEvent[];
+  filterEvents(name: string): BiDiEvent[];
 }
 
 const drivers: LinuxDriver[] = [];
@@ -31,7 +31,7 @@ function setup(subscribed = true): Setup {
   const events: BiDiEvent[] = [];
   driver.eventEmitter.on('bidiEvent', (event: BiDiEvent) => events.push(event));
   drivers.push(driver);
-  return {driver, helper, events, of: (name) => events.filter((e) => e.method === `${MODULE}.${name}`)};
+  return {driver, helper, events, filterEvents: (name) => events.filter((e) => e.method === `${MODULE}.${name}`)};
 }
 
 async function waitFor(condition: () => boolean, what: string, timeoutMs = 3000): Promise<void> {
@@ -60,7 +60,7 @@ describe('linux: startMediaStream', () => {
   });
 
   it('starts with the defaults, takes the size from the first picture and announces the stream', async () => {
-    const {driver, helper, of} = setup();
+    const {driver, helper, filterEvents} = setup();
     helper.takeJpeg = () => createFakeJpeg(1280, 720);
     const info = await driver.linuxStartMediaStream();
     assert.deepEqual(
@@ -76,16 +76,16 @@ describe('linux: startMediaStream', () => {
       },
     );
     assert.deepEqual(helper.screenshots[0], {format: 'jpeg', quality: 80, scale: 100});
-    assert.deepEqual(of('started')[0].params, {...info});
+    assert.deepEqual(filterEvents('started')[0].params, {...info});
   });
 
   it('sends the pictures as droppable units with a number each', async () => {
-    const {driver, helper, of} = setup();
+    const {driver, helper, filterEvents} = setup();
     let n = 0;
     helper.takeJpeg = () => createFakeJpeg(640, 480, n++);
     const {streamId} = await driver.linuxStartMediaStream('jpeg', 30);
-    await waitFor(() => of('units').length >= 3, 'three units');
-    const [first, second] = of('units');
+    await waitFor(() => filterEvents('units').length >= 3, 'three units');
+    const [first, second] = filterEvents('units');
     assert.equal(first.params?.streamId, streamId);
     assert.equal(first.params?.dropped, 0);
     assert.deepEqual(first.delivery, {policy: 'droppable'});
@@ -120,75 +120,158 @@ describe('linux: startMediaStream', () => {
   });
 
   it('does not take pictures while nobody is subscribed to the units', async () => {
-    const {driver, helper, of} = setup(false);
+    const {driver, helper, filterEvents} = setup(false);
     await driver.linuxStartMediaStream('jpeg', 30);
     await pause(150);
     assert.equal(helper.screenshots.length, 1, 'only the first picture, which proves that the screen can be taken');
-    assert.equal(of('units').length, 0);
+    assert.equal(filterEvents('units').length, 0);
   });
 
   it('does not repeat a picture that has not changed, until the idle heartbeat is due', async () => {
-    const {driver, of} = setup();
+    const {driver, filterEvents} = setup();
     await driver.linuxStartMediaStream('jpeg', 30, undefined, undefined, undefined, 300);
     await pause(200);
-    assert.equal(of('units').length, 1);
-    await waitFor(() => of('units').length >= 2, 'the heartbeat');
+    assert.equal(filterEvents('units').length, 1);
+    await waitFor(() => filterEvents('units').length >= 2, 'the heartbeat');
     assert.deepEqual(
-      of('units').map((e) => e.params?.units[0].seq),
+      filterEvents('units').map((e) => e.params?.units[0].seq),
       [0, 1],
     );
   });
 
   it('sends nothing for a screen that does not change when the heartbeat is off', async () => {
-    const {driver, of} = setup();
+    const {driver, filterEvents} = setup();
     await driver.linuxStartMediaStream('jpeg', 30, undefined, undefined, undefined, 0);
     await pause(200);
-    assert.equal(of('units').length, 1);
+    assert.equal(filterEvents('units').length, 1);
   });
 
   it('sends the picture again to a client that subscribes later', async () => {
-    const {driver, helper, of} = setup(false);
+    const {driver, helper, filterEvents} = setup(false);
     await driver.linuxStartMediaStream('jpeg', 30, undefined, undefined, undefined, 0);
     await pause(100);
     driver.bidiEventSubs = {[MODULE]: ['']};
-    await waitFor(() => of('units').length === 1, 'the unit for the new client');
+    await waitFor(() => filterEvents('units').length === 1, 'the unit for the new client');
     assert.ok(helper.screenshots.length >= 2);
   });
 
-  it('tells the clients that the size changed', async () => {
-    const {driver, helper, of} = setup();
+  it('tells the clients the size with the first picture, as the Android drivers do, and when it changes', async () => {
+    const {driver, helper, filterEvents} = setup();
     await driver.linuxStartMediaStream('jpeg', 30);
-    helper.takeJpeg = () => createFakeJpeg(480, 640);
-    await waitFor(() => of('formatChanged').length === 1, 'the new format');
     assert.deepEqual(
-      {...of('formatChanged')[0].params, streamId: undefined},
-      {
-        streamId: undefined,
-        width: 480,
-        height: 640,
-      },
+      {...filterEvents('formatChanged')[0].params, streamId: undefined},
+      {streamId: undefined, width: 640, height: 480},
+    );
+    helper.takeJpeg = () => createFakeJpeg(480, 640);
+    await waitFor(() => filterEvents('formatChanged').length === 2, 'the new format');
+    assert.deepEqual(
+      {...filterEvents('formatChanged')[1].params, streamId: undefined},
+      {streamId: undefined, width: 480, height: 640},
     );
   });
 
   it('reports the units that the client skipped in the next one', async () => {
-    const {driver, helper, of, events} = setup();
+    const {driver, helper, filterEvents, events} = setup();
     let n = 0;
     helper.takeJpeg = () => createFakeJpeg(640, 480, n++);
     await driver.linuxStartMediaStream('jpeg', 30);
     await waitFor(() => events.length > 1, 'a unit');
     driver.eventEmitter.emit('bidiBackpressure', {method: `${MODULE}.units`, state: 'dropping', dropped: 4});
-    const before = of('units').length;
-    await waitFor(() => of('units').length > before, 'the next unit');
-    assert.equal(of('units')[before].params?.dropped, 4);
-    assert.equal(of('units')[before + 1]?.params?.dropped ?? 0, 0);
+    const before = filterEvents('units').length;
+    await waitFor(() => filterEvents('units').length > before, 'the next unit');
+    assert.equal(filterEvents('units')[before].params?.dropped, 4);
+    assert.equal(filterEvents('units')[before + 1]?.params?.dropped ?? 0, 0);
+  });
+
+  it('sends the picture again to a second client that subscribes while the screen does not change', async () => {
+    const {driver, filterEvents} = setup();
+    await driver.linuxStartMediaStream('jpeg', 30, undefined, undefined, undefined, 0);
+    await pause(100);
+    assert.equal(filterEvents('units').length, 1);
+    driver.bidiEventSubs = {[MODULE]: ['', '']}; // another connection subscribes
+    await waitFor(() => filterEvents('units').length === 2, 'the unit for the second client');
+    await pause(100);
+    assert.equal(filterEvents('units').length, 2);
+  });
+
+  it('sends the unchanged picture on while Appium skips the units, and only after it recovered stops', async () => {
+    const {driver, helper, filterEvents} = setup();
+    await driver.linuxStartMediaStream('jpeg', 60, undefined, undefined, undefined, 0);
+    await pause(100);
+    assert.equal(filterEvents('units').length, 1);
+    const picture = helper.screenshots.length;
+    driver.eventEmitter.emit('bidiBackpressure', {method: `${MODULE}.units`, state: 'dropping', dropped: 2});
+    // The picture may be one of those that were skipped, so it goes out again, at a lower pace
+    await waitFor(() => filterEvents('units').length >= 2, 'the picture again');
+    assert.ok(helper.screenshots.length > picture);
+    driver.eventEmitter.emit('bidiBackpressure', {method: `${MODULE}.units`, state: 'recovered', dropped: 2});
+    await pause(150);
+    const settled = filterEvents('units').length;
+    await pause(150);
+    assert.equal(filterEvents('units').length, settled, 'an unchanged picture is not sent when nobody misses it');
+  });
+
+  it('reports the units that were skipped once, however often Appium repeats the count of the episode', async () => {
+    const {driver, helper, filterEvents} = setup();
+    let n = 0;
+    helper.takeJpeg = () => createFakeJpeg(640, 480, n++);
+    await driver.linuxStartMediaStream('jpeg', 30);
+    await waitFor(() => filterEvents('units').length > 0, 'a unit');
+    const emit = (state: string, dropped: number) =>
+      driver.eventEmitter.emit('bidiBackpressure', {method: `${MODULE}.units`, state, dropped});
+    const before = filterEvents('units').length;
+    emit('dropping', 3);
+    emit('recovered', 3);
+    await waitFor(() => filterEvents('units').length >= before + 3, 'three more units');
+    const reported = filterEvents('units')
+      .slice(before)
+      .map((e) => e.params?.dropped);
+    assert.equal(
+      reported.reduce((sum, d) => sum + d, 0),
+      3,
+      JSON.stringify(reported),
+    );
+  });
+
+  it('stops at once, although a picture is still being taken', async () => {
+    const {driver, helper, filterEvents} = setup();
+    await driver.linuxStartMediaStream('jpeg', 30);
+    helper.takeJpeg = () => {
+      throw new Error('unused');
+    };
+    let release: (b: Buffer) => void = () => {};
+    const hung = new Promise<Buffer>((resolve) => (release = resolve));
+    Object.assign(driver, {
+      helper: {screenshotJpeg: async () => await hung},
+    });
+    await pause(80); // the loop is waiting for a picture that does not come
+    const begun = Date.now();
+    await driver.streams.stopAll();
+    assert.ok(Date.now() - begun < 500, 'the stop waited for the picture');
+    assert.equal(filterEvents('ended').length, 1);
+    release(createFakeJpeg());
+  });
+
+  it('answers a start that the end of the session overtakes with no such driver', async () => {
+    const {driver, helper} = setup();
+    helper.delayMs = 50;
+    const starting = driver.linuxStartMediaStream();
+    await pause(10);
+    await driver.streams.stopAll();
+    await assert.rejects(starting, errors.NoSuchDriverError);
+  });
+
+  it('accepts as many pictures per second as the Android drivers', async () => {
+    const {driver} = setup();
+    await driver.linuxStartMediaStream('jpeg', 60);
   });
 
   it('refuses a stream while another runs, and allows one after it was stopped', async () => {
-    const {driver, of} = setup();
+    const {driver, filterEvents} = setup();
     const {streamId} = await driver.linuxStartMediaStream();
     await assert.rejects(driver.linuxStartMediaStream(), errors.InvalidArgumentError);
     await driver.linuxStopMediaStream(streamId);
-    assert.deepEqual(of('ended')[0].params, {streamId, reason: 'stopped'});
+    assert.deepEqual(filterEvents('ended')[0].params, {streamId, reason: 'stopped'});
     const next = await driver.linuxStartMediaStream();
     assert.notEqual(next.streamId, streamId);
   });
@@ -208,15 +291,15 @@ describe('linux: startMediaStream', () => {
   });
 
   it('ends the streams with the session', async () => {
-    const {driver, of} = setup();
+    const {driver, filterEvents} = setup();
     const {streamId} = await driver.linuxStartMediaStream();
     await driver.streams.stopAll();
-    assert.deepEqual(of('ended')[0].params, {streamId, reason: 'session ended'});
+    assert.deepEqual(filterEvents('ended')[0].params, {streamId, reason: 'session ended'});
     await assert.rejects(driver.linuxStartMediaStream(), errors.NoSuchDriverError);
   });
 
   it('survives a picture that fails, and ends after repeated failures', async () => {
-    const {driver, helper, of} = setup();
+    const {driver, helper, filterEvents} = setup();
     await driver.linuxStartMediaStream('jpeg', 30);
     let calls = 0;
     helper.takeJpeg = () => {
@@ -226,14 +309,14 @@ describe('linux: startMediaStream', () => {
       }
       return createFakeJpeg(640, 480, 9);
     };
-    await waitFor(() => of('units').length >= 2, 'a unit after the glitch');
-    assert.equal(of('ended').length, 0);
+    await waitFor(() => filterEvents('units').length >= 2, 'a unit after the glitch');
+    assert.equal(filterEvents('ended').length, 0);
 
     helper.takeJpeg = () => {
       throw new Error('the screen is gone');
     };
-    await waitFor(() => of('ended').length === 1, 'the end');
-    assert.match(String(of('ended')[0].params?.reason), /^error: .*the screen is gone/);
+    await waitFor(() => filterEvents('ended').length === 1, 'the end');
+    assert.match(String(filterEvents('ended')[0].params?.reason), /^error: .*the screen is gone/);
   });
 
   it('does not keep a stream whose first picture failed', async () => {
@@ -251,7 +334,7 @@ describe('linux: startMediaStream', () => {
     const bad: [string, ...unknown[]][] = [
       ['video'],
       ['jpeg', 0],
-      ['jpeg', 31],
+      ['jpeg', 61],
       ['jpeg', 1.5],
       ['jpeg', '5'],
       ['jpeg', 5, 0],

@@ -60,7 +60,7 @@ export class MediaStreamSession {
     const stream = new MediaStream(resolved, source, {
       emit: (event) => this.emit(event),
       emitter: this.host.eventEmitter,
-      hasSubscribers: () => hasSubscribers(this.host.bidiEventSubs, `${MEDIA_STREAM_MODULE}.units`),
+      countSubscribers: () => countSubscriptions(this.host.bidiEventSubs, `${MEDIA_STREAM_MODULE}.units`),
       log: this.host.log,
       onEnded: (id) => {
         this.streams.delete(id);
@@ -72,6 +72,9 @@ export class MediaStreamSession {
       return await stream.start();
     } catch (e) {
       await stream.stop('failed to start');
+      if (this.closed) {
+        throw new errors.NoSuchDriverError('The session was deleted while the media stream was starting');
+      }
       throw e;
     }
   }
@@ -99,7 +102,7 @@ export class MediaStreamSession {
 
   /** Hands the event to the clients that are subscribed to it; the others get nothing */
   private emit(event: BiDiEvent): void {
-    if (hasSubscribers(this.host.bidiEventSubs, event.method)) {
+    if (countSubscriptions(this.host.bidiEventSubs, event.method) > 0) {
       this.host.eventEmitter.emit(BIDI_EVENT_NAME, event);
     }
   }
@@ -113,9 +116,9 @@ interface MediaStreamHost {
   readonly bidiEventSubs: Record<string, string[]>;
 }
 
-/** @returns Whether a client is subscribed to the event, or to its whole module */
-function hasSubscribers(subscriptions: Record<string, string[]>, method: string): boolean {
-  return [method, method.split('.')[0]].some((name) => Boolean(subscriptions[name]?.length));
+/** @returns The subscriptions to the event and to its whole module; each client that subscribes adds one */
+function countSubscriptions(subscriptions: Record<string, string[]>, method: string): number {
+  return [method, method.split('.')[0]].reduce((count, name) => count + (subscriptions[name]?.length ?? 0), 0);
 }
 
 /**

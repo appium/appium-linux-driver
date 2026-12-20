@@ -315,6 +315,25 @@ describe('web view contexts', () => {
       assert.equal(driver.bidiProxyChannelKey, null);
     });
 
+    it('forwards only to a BiDi socket on this machine', async () => {
+      const driver = await createDriver(forward);
+      const read = (url: unknown) => (driver.webviews as any).readBiDiUrl({webSocketUrl: url});
+      assert.equal(read('ws://127.0.0.1:9515/session/abc'), 'ws://127.0.0.1:9515/session/abc');
+      assert.equal(read('ws://localhost:9515/session/abc'), 'ws://localhost:9515/session/abc');
+      assert.equal(read('ws://[::1]:9515/session/abc'), 'ws://[::1]:9515/session/abc');
+      for (const url of [
+        'ws://evil.example:9515/s',
+        'wss://127.0.0.1:9515/s',
+        'http://127.0.0.1/s',
+        'nope',
+        '',
+        7,
+        undefined,
+      ]) {
+        assert.equal(read(url), null, String(url));
+      }
+    });
+
     it('stops forwarding when the application exits', async () => {
       const driver = await createProxiedDriver();
       driver.isAppRunning = () => false;

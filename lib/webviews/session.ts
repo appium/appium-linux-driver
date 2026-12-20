@@ -62,6 +62,11 @@ export class WebViewSession {
     return this.isActive && this.wantsBiDi() ? this.bidiUrl : null;
   }
 
+  /** @returns The BiDi frame field that carries the channel of Chromedriver's BiDi, if its socket is forwarded to */
+  get bidiProxyChannelKey(): string | null {
+    return this.bidiProxyUrl ? CHROMEDRIVER_BIDI_CHANNEL_KEY : null;
+  }
+
   /** @returns `NATIVE_APP`, or `WEBVIEW_<id>` of the selected web view */
   get contextName(): string {
     this.dropIfAppExited();
@@ -129,18 +134,7 @@ export class WebViewSession {
       await this.leave();
       return;
     }
-    this.assertEnabled();
-    const pageId = name.startsWith(WEBVIEW_PREFIX) ? name.slice(WEBVIEW_PREFIX.length) : name;
-    this.dropIfAppExited();
-    const page = (await this.readPages(CDP_REQUEST_TIMEOUT_MS)).find((p) => p.id === pageId);
-    if (!page) {
-      throw new errors.InvalidArgumentError(
-        `Web view not found: ${name}` +
-          (this.endpointError
-            ? `. The debugging endpoint at ${CDP_HOST}:${this.port} does not answer: ${this.endpointError}`
-            : ''),
-      );
-    }
+    const page = await this.findPage(name);
     if (this.chromedriver && this.pageId === page.id) {
       return; // already there
     }
@@ -151,44 +145,14 @@ export class WebViewSession {
     if (/\bEdg\//.test(browser ?? '')) {
       throw new errors.InvalidArgumentError('Microsoft Edge web views are not supported');
     }
-
-    const port = String(await net.getFreePort({host: CDP_HOST})); // each Chromedriver has its own
-    const {Chromedriver} = await import('appium-chromedriver'); // it is heavy, and most sessions have no web view
-    const opts = getChromedriverOpts(this.host, browser, port);
-    // The one that was found for this browser is used again, without looking at the executables once more
-    if (this.found && this.found.browser === browser && !opts.executable) {
-      opts.executable = this.found.executable;
-    }
-    const cd = new Chromedriver(opts);
-    cd.on(Chromedriver.EVENT_CHANGED, (msg: {state: string}) => {
-      // An unexpected exit must not leave the proxy pointing at a dead process
-      if (msg.state === Chromedriver.STATE_STOPPED && this.chromedriver === cd) {
-        this.host.log.warn('Chromedriver has stopped unexpectedly. Switching back to the native context');
-        this.forget();
-      }
-    });
-    let bidiUrl: string | null;
-    try {
-      // The address is ours: the one in the page description comes from whatever listens on the port
-      const sessionCaps = await cd.start({
-        'goog:chromeOptions': {debuggerAddress: `${CDP_HOST}:${this.port}`},
-        ...(this.wantsBiDi() ? {webSocketUrl: true} : {}),
-      });
-      bidiUrl = this.readBiDiUrl(sessionCaps);
-      await selectPage(cd, page.id);
-      // Timeouts belong to the session, but a new Chromedriver session starts with its defaults
-      await cd.jwproxy.command('/timeouts', 'POST', this.currentTimeouts());
-    } catch (e) {
-      await this.stopQuietly(cd);
-      throw e;
-    }
-    if (browser && cd.chromedriver) {
-      this.found = {browser, executable: cd.chromedriver};
+    const started = await this.startChromedriver(page.id, browser);
+    if (browser && started.cd.chromedriver) {
+      this.found = {browser, executable: started.cd.chromedriver};
     }
     const previous = this.chromedriver;
-    this.chromedriver = cd;
+    this.chromedriver = started.cd;
     this.pageId = page.id;
-    this.bidiUrl = bidiUrl;
+    this.bidiUrl = started.bidiUrl;
     // The new context is usable already; the next start waits for the old process
     if (previous) {
       void this.stopInBackground(previous);
@@ -261,6 +225,71 @@ export class WebViewSession {
     };
   }
 
+  /**
+   * @param name - `WEBVIEW_<id>`, or the id alone
+   * @returns The page of the app that the name stands for
+   * @throws {errors.InvalidArgumentError} If web views are not enabled, or the app has no such page
+   */
+  private async findPage(name: string): Promise<CdpPage> {
+    this.assertEnabled();
+    const pageId = name.startsWith(WEBVIEW_PREFIX) ? name.slice(WEBVIEW_PREFIX.length) : name;
+    this.dropIfAppExited();
+    const page = (await this.readPages(CDP_REQUEST_TIMEOUT_MS)).find((p) => p.id === pageId);
+    if (!page) {
+      throw new errors.InvalidArgumentError(
+        `Web view not found: ${name}` +
+          (this.endpointError
+            ? `. The debugging endpoint at ${CDP_HOST}:${this.port} does not answer: ${this.endpointError}`
+            : ''),
+      );
+    }
+    return page;
+  }
+
+  /**
+   * Starts a Chromedriver that is attached to the browser of the app and has switched to the page, with the timeouts
+   * of the session. It is stopped again if any of that fails.
+   *
+   * @param pageId - The page to switch to
+   * @param browser - The browser of the app, such as `Chrome/150.0.0.1`; null if it does not tell
+   * @returns The Chromedriver, and its BiDi socket if the session asks for BiDi and Chromedriver has one
+   */
+  private async startChromedriver(
+    pageId: string,
+    browser: string | null,
+  ): Promise<{cd: Chromedriver; bidiUrl: string | null}> {
+    const port = String(await net.getFreePort({host: CDP_HOST})); // each Chromedriver has its own
+    const {Chromedriver} = await import('appium-chromedriver'); // it is heavy, and most sessions have no web view
+    const opts = getChromedriverOpts(this.host, browser, port);
+    // The one that was found for this browser is used again, without looking at the executables once more
+    if (this.found && this.found.browser === browser && !opts.executable) {
+      opts.executable = this.found.executable;
+    }
+    const cd = new Chromedriver(opts);
+    cd.on(Chromedriver.EVENT_CHANGED, (msg: {state: string}) => {
+      // An unexpected exit must not leave the proxy pointing at a dead process
+      if (msg.state === Chromedriver.STATE_STOPPED && this.chromedriver === cd) {
+        this.host.log.warn('Chromedriver has stopped unexpectedly. Switching back to the native context');
+        this.forget();
+      }
+    });
+    try {
+      // The address is ours: the one in the page description comes from whatever listens on the port
+      const sessionCaps = await cd.start({
+        'goog:chromeOptions': {debuggerAddress: `${CDP_HOST}:${this.port}`},
+        ...(this.wantsBiDi() ? {webSocketUrl: true} : {}),
+      });
+      const bidiUrl = this.readBiDiUrl(sessionCaps);
+      await selectPage(cd, pageId);
+      // Timeouts belong to the session, but a new Chromedriver session starts with its defaults
+      await cd.jwproxy.command('/timeouts', 'POST', this.currentTimeouts());
+      return {cd, bidiUrl};
+    } catch (e) {
+      await this.stopQuietly(cd);
+      throw e;
+    }
+  }
+
   /** @returns Whether the Chromedriver that runs now has switched to the page; false if there is none, or it cannot */
   private async selectPageOfCurrentChromedriver(pageId: string): Promise<boolean> {
     if (!this.chromedriver) {
@@ -287,8 +316,10 @@ export class WebViewSession {
       return null;
     }
     const url = (sessionCaps as {webSocketUrl?: unknown} | null)?.webSocketUrl;
-    if (typeof url !== 'string' || !url) {
-      this.host.log.warn(`Chromedriver gave no BiDi socket, so the BiDi connections stay with the driver`);
+    if (typeof url !== 'string' || !isLocalWebSocketUrl(url)) {
+      this.host.log.warn(
+        `Chromedriver gave no BiDi socket on this machine (${JSON.stringify(url)}), so the BiDi connections stay with the driver`,
+      );
       return null;
     }
     return url;
@@ -427,6 +458,16 @@ async function selectPage(cd: Pick<Chromedriver, 'jwproxy'>, pageId: string): Pr
   await cd.jwproxy.command('/window', 'POST', {handle});
 }
 
+/** @returns Whether the URL is a WebSocket on this machine, which is where a Chromedriver that we started listens */
+function isLocalWebSocketUrl(url: string): boolean {
+  try {
+    const {protocol, hostname} = new URL(url);
+    return protocol === 'ws:' && LOOPBACK_HOSTS.includes(hostname);
+  } catch {
+    return false;
+  }
+}
+
 /** The name of the context of the accessibility tree */
 const NATIVE_APP = 'NATIVE_APP';
 /** The prefix of the name of a context of a web view; the rest is the id of its page */
@@ -453,6 +494,9 @@ interface WebViewHost {
   isFeatureEnabled(name: string): boolean;
 }
 
+/** The frame field of Chromedriver's BiDi that tells the channel of a command */
+const CHROMEDRIVER_BIDI_CHANNEL_KEY = 'goog:channel';
+const LOOPBACK_HOSTS = ['localhost', '127.0.0.1', '[::1]'];
 const CHROMEDRIVER_AUTODOWNLOAD_FEATURE = 'chromedriver_autodownload';
 const CHROMEDRIVER_ANY_EXECUTABLE_FEATURE = 'chromedriver_allow_any_executable';
 const CDP_REQUEST_TIMEOUT_MS = 10_000;

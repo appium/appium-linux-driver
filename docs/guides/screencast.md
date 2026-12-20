@@ -17,7 +17,7 @@ The session needs the `webSocketUrl: true` capability. To receive the pictures:
 | -- | -- |
 | `appium:mediaStream.started` | The result of `linux: startMediaStream`: `streamId`, `kind`, `tracks`, `codec`, `event`, `width`, `height` |
 | `appium:mediaStream.units` | `streamId`, `units` (each `{track: "jpeg", seq, ts, key: true, data}`, `data` being the base64 of the JPEG, `ts` the microseconds since the start), and `dropped`, the number of events that the client missed since the last one |
-| `appium:mediaStream.formatChanged` | `streamId`, `width`, `height`, when the size of the pictures changes (a rotated or resized screen) |
+| `appium:mediaStream.formatChanged` | `streamId`, `width`, `height`: with the first picture, as the Android drivers do, and whenever the size changes (a rotated or resized screen) |
 | `appium:mediaStream.ended` | `streamId` and the `reason`: `stopped`, `session ended`, or `error: ...` if the screen could no longer be taken |
 
 ## How the pictures are taken
@@ -25,8 +25,10 @@ The session needs the `webSocketUrl: true` capability. To receive the pictures:
 The driver asks the native helper for one JPEG after another, at most `fps` per second, through the same channel as the
 [screenshots](screenshots.md): the extension on GNOME, the screenshot service of KWin on KDE. It takes none while no
 client is subscribed. A picture that equals the last one that was sent is not sent again, except once per
-`idleHeartbeatMs` and to a client that has just subscribed, so a screen that does not change costs next to nothing.
-The units are droppable: a client that reads too slowly skips pictures, and learns it from `dropped`.
+`idleHeartbeatMs` and to a client that has just subscribed (also a second one), so a screen that does not change costs no bandwidth. It does cost the capture: the helper takes, encodes and hands over each picture before the driver can tell that it is the same, so lower `fps` or `scale` for a long stream of a screen that rarely changes.
+The units are droppable: a client that reads too slowly skips pictures, and learns it from `dropped`. While Appium skips the units the driver takes pictures at a quarter of the pace, and sends a picture again although it has not changed, as the last one may be one that was skipped.
+
+The `fps` goes up to 60 as on the Android drivers, but the default is 5, not 60, as every picture costs a capture. A picture that takes longer than its interval is followed by a short pause, in which the helper answers the other commands (input, windows, the clipboard).
 
 The picture is the screen, or the display of `displayId`; `scale` shrinks it, `quality` sets the JPEG quality. The frame
 rate that is reached depends on the compositor and on the size of the screen. The driver does not wait for a picture

@@ -22,10 +22,10 @@ declare module '../driver.js' {
  * `linux: startMediaStream`: streams the screen as JPEG pictures in the `appium:mediaStream.*` BiDi events. Subscribe
  * to `appium:mediaStream` before this (the session needs the `webSocketUrl` capability), as the first events come at
  * once. Only one stream runs per session. A picture that is the same as the last one is not sent again before the idle
- * heartbeat, so a screen that does not change costs little.
+ * heartbeat, which saves the bandwidth but not the capture.
  *
  * @param kind - The kind of the stream; only `jpeg`, which is the default
- * @param fps - The most pictures per second, 1 to 30 (5 by default)
+ * @param fps - The most pictures per second, 1 to 60 (5 by default)
  * @param quality - The JPEG quality, 1 to 100 (80 by default)
  * @param scale - The size of the pictures in percent of the display, 1 to 100 (100 by default)
  * @param displayId - The display to stream, as `linux: listDisplays` has it; the whole screen if left out

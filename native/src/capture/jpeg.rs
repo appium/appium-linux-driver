@@ -68,7 +68,9 @@ fn decode(png: &[u8]) -> Result<Raster, CaptureError> {
         data
     } else {
         let (pixels, _) = data.as_chunks::<4>();
-        pixels.iter().flat_map(|&[r, g, b, _]| [r, g, b]).collect()
+        let mut rgb = Vec::with_capacity(pixels.len() * 3);
+        rgb.extend(pixels.iter().flat_map(|&[r, g, b, _]| [r, g, b]));
+        rgb
     };
     Ok(Raster {
         width: info.width as usize,

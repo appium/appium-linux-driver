@@ -81,12 +81,12 @@
     "@appium/oxc-config": "^2.0.0",
     "@appium/semantic-release-config": "^2.0.0",
     "@appium/tsconfig": "^2.0.0",
-    "@appium/types": "^3.0.0",
+    "@appium/types": "^3.1.0",
     "@types/node": "^26.0.0",
     "webdriverio": "^10.1.0"
   },
   "peerDependencies": {
-    "appium": "^4.0.0"
+    "appium": "^4.1.0"
   },
   "engines": {
     "node": "^22.22.2 || ^24.15.0 || >=26.0.0",
