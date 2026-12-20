@@ -2,6 +2,7 @@
 //! clients no way to read the screen, so each compositor has its own channel: the ScreenShot2 service of KWin, and for
 //! Mutter the extension of the driver (Shell's own screenshot service refuses every client but a few of its own).
 
+mod jpeg;
 #[cfg(target_os = "linux")]
 mod kwin;
 #[cfg(target_os = "linux")]
@@ -57,6 +58,7 @@ impl Capture {
         match method {
             "capture.screenshot" => {
                 let p: ScreenshotParams = parse(params)?;
+                let encoding = p.encoding()?;
                 let target = match (p.area, p.window) {
                     (None, None) => Target::Screen,
                     (Some(area), None) => {
@@ -75,10 +77,17 @@ impl Capture {
                 };
                 self.run(|backend| {
                     let png = backend.screenshot(&target, deadline)?;
-                    Ok(json!({
-                        "backend": backend.name(),
-                        "png": base64::engine::general_purpose::STANDARD.encode(png),
-                    }))
+                    let base64 = base64::engine::general_purpose::STANDARD;
+                    Ok(match encoding {
+                        Encoding::Png => json!({
+                            "backend": backend.name(),
+                            "png": base64.encode(png),
+                        }),
+                        Encoding::Jpeg { quality, scale } => json!({
+                            "backend": backend.name(),
+                            "jpeg": base64.encode(jpeg::convert_png_to_jpeg(&png, quality, scale)?),
+                        }),
+                    })
                 })
             }
             other => Err(CaptureError::MethodNotFound(format!(
@@ -125,6 +134,8 @@ const MAX_SIDE: i32 = 100_000;
 /// The largest picture, as raw bytes: 8K by 8K, or four 4K screens side by side. A compositor allocates it before
 /// it renders, so it is limited before the request is sent.
 const MAX_IMAGE_BYTES: u64 = 256 << 20;
+/// The quality of a JPEG picture that a request gives none for
+const DEFAULT_JPEG_QUALITY: u8 = 80;
 
 /// A compositor-specific capture channel
 trait Backend {
@@ -141,6 +152,49 @@ type Connector = Box<dyn Fn() -> Result<Box<dyn Backend>, String>>;
 struct ScreenshotParams {
     area: Option<Rect>,
     window: Option<String>,
+    format: Option<Format>,
+    quality: Option<u8>,
+    scale: Option<u8>,
+}
+
+/// The format of the picture that a request asks for
+#[derive(Deserialize, Clone, Copy, PartialEq)]
+#[serde(rename_all = "lowercase")]
+enum Format {
+    Png,
+    Jpeg,
+}
+
+/// How the picture goes out
+#[derive(Clone, Copy)]
+enum Encoding {
+    Png,
+    Jpeg { quality: u8, scale: u8 },
+}
+
+impl ScreenshotParams {
+    /// @returns How to encode the picture. The quality and the scale are the options of JPEG, so PNG refuses them.
+    fn encoding(&self) -> Result<Encoding, CaptureError> {
+        let percent = |name: &str, value: Option<u8>, default: u8| match value {
+            None => Ok(default),
+            Some(v @ 1..=100) => Ok(v),
+            Some(v) => Err(CaptureError::InvalidParams(format!(
+                "the {name} must be between 1 and 100, got {v}"
+            ))),
+        };
+        if self.format.unwrap_or(Format::Png) == Format::Png {
+            if self.quality.is_some() || self.scale.is_some() {
+                return Err(CaptureError::InvalidParams(
+                    "the quality and the scale need the format 'jpeg'".into(),
+                ));
+            }
+            return Ok(Encoding::Png);
+        }
+        Ok(Encoding::Jpeg {
+            quality: percent("quality", self.quality, DEFAULT_JPEG_QUALITY)?,
+            scale: percent("scale", self.scale, 100)?,
+        })
+    }
 }
 
 fn validate_window_id(id: &str) -> Result<(), CaptureError> {
@@ -277,6 +331,93 @@ mod tests {
         assert_eq!(
             *log.borrow(),
             ["screenshot Area(Rect { x: 10, y: -5, width: 300, height: 200 })"]
+        );
+    }
+
+    /// A backend whose screenshot is a real PNG of 2 by 2 pixels
+    struct Pixels;
+
+    impl Backend for Pixels {
+        fn name(&self) -> &'static str {
+            "pixels"
+        }
+        fn screenshot(
+            &mut self,
+            _target: &Target,
+            _deadline: Instant,
+        ) -> Result<Vec<u8>, CaptureError> {
+            let mut out = Vec::new();
+            let mut encoder = png::Encoder::new(&mut out, 2, 2);
+            encoder.set_color(png::ColorType::Rgb);
+            encoder.set_depth(png::BitDepth::Eight);
+            encoder
+                .write_header()
+                .unwrap()
+                .write_image_data(&[90; 12])
+                .unwrap();
+            Ok(out)
+        }
+    }
+
+    fn capture_pixels() -> Capture {
+        Capture::with_connector(
+            Box::new(|| Ok(Box::new(Pixels) as Box<dyn Backend>)),
+            Duration::ZERO,
+        )
+    }
+
+    #[test]
+    fn takes_a_screenshot_as_jpeg_with_a_default_quality() {
+        let result = capture_pixels()
+            .call("capture.screenshot", &json!({"format": "jpeg"}))
+            .ok()
+            .unwrap();
+        assert!(result.get("png").is_none());
+        let jpeg = base64::engine::general_purpose::STANDARD
+            .decode(result["jpeg"].as_str().unwrap())
+            .unwrap();
+        assert_eq!(jpeg[..2], [0xff, 0xd8]);
+    }
+
+    #[test]
+    fn takes_a_screenshot_as_jpeg_with_a_quality_and_a_scale() {
+        let params = json!({"format": "jpeg", "quality": 30, "scale": 50});
+        assert_eq!(
+            code(capture_pixels().call("capture.screenshot", &params)),
+            "ok"
+        );
+    }
+
+    #[test]
+    fn refuses_a_format_that_is_unknown_or_options_that_do_not_fit_it() {
+        let log = Log::default();
+        let mut capture = capture(&log);
+        for params in [
+            json!({"format": "gif"}),
+            json!({"quality": 50}),
+            json!({"format": "png", "scale": 50}),
+            json!({"format": "jpeg", "quality": 0}),
+            json!({"format": "jpeg", "quality": 101}),
+            json!({"format": "jpeg", "scale": 0}),
+            json!({"format": "jpeg", "scale": 300}),
+            json!({"format": "jpeg", "quality": -1}),
+        ] {
+            assert_eq!(
+                code(capture.call("capture.screenshot", &params)),
+                "invalid",
+                "{params}"
+            );
+        }
+        assert!(log.borrow().is_empty());
+    }
+
+    #[test]
+    fn reports_a_picture_that_cannot_be_converted_as_failed() {
+        let log = Log::default();
+        let params = json!({"format": "jpeg"});
+        assert_eq!(
+            code(capture(&log).call("capture.screenshot", &params)),
+            "failed"
         );
     }
 

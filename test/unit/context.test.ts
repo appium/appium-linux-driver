@@ -276,6 +276,53 @@ describe('web view contexts', () => {
     });
   });
 
+  describe('BiDi proxy', () => {
+    const URL = 'ws://127.0.0.1:9515/session/abc';
+    const forward = {webviewEnabled: true, chromedriverForwardBiDi: true, webSocketUrl: true};
+
+    /** A driver with a selected web view whose Chromedriver has a BiDi socket */
+    async function createProxiedDriver(opts: Record<string, unknown> = forward) {
+      const driver = await createDriver(opts);
+      select(driver, createFakeChromedriver());
+      Object.assign(driver.webviews, {bidiUrl: URL});
+      return driver;
+    }
+
+    it('has nothing to forward to while no web view is selected', async () => {
+      const driver = await createDriver(forward);
+      assert.equal(driver.bidiProxyUrl, null);
+      assert.equal(driver.bidiProxyChannelKey, null);
+    });
+
+    it('forwards to the BiDi socket of the Chromedriver of the selected web view', async () => {
+      const driver = await createProxiedDriver();
+      assert.equal(driver.bidiProxyUrl, URL);
+      assert.equal(driver.bidiProxyChannelKey, 'goog:channel');
+    });
+
+    it('does not forward unless the driver and the client ask for it', async () => {
+      assert.equal((await createProxiedDriver({webviewEnabled: true, webSocketUrl: true})).bidiProxyUrl, null);
+      assert.equal(
+        (await createProxiedDriver({webviewEnabled: true, chromedriverForwardBiDi: true})).bidiProxyUrl,
+        null,
+      );
+    });
+
+    it('stops forwarding when the session goes back to the native context', async () => {
+      const driver = await createProxiedDriver();
+      await driver.setContext('NATIVE_APP');
+      assert.equal(driver.bidiProxyUrl, null);
+      assert.equal(driver.bidiProxyChannelKey, null);
+    });
+
+    it('stops forwarding when the application exits', async () => {
+      const driver = await createProxiedDriver();
+      driver.isAppRunning = () => false;
+      Object.assign(driver, {appInfo: {pid: 1}});
+      assert.equal(driver.bidiProxyUrl, null);
+    });
+  });
+
   describe('getChromedriverOpts', () => {
     const host = (opts: Record<string, unknown>, features: string[] = []) =>
       ({

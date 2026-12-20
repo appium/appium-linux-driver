@@ -49,6 +49,7 @@ import {
 } from './commands/element.js';
 import {execute} from './commands/execute.js';
 import {findElOrEls} from './commands/find.js';
+import {linuxStartMediaStream, linuxStopMediaStream} from './commands/media-stream.js';
 import {
   getElementScreenshot,
   getScreenshot,
@@ -76,6 +77,7 @@ import type {LinuxConstraints} from './constraints.js';
 import {ElementRegistry} from './element-registry.js';
 import {executeMethodMap} from './execute-method-map.js';
 import {HelperManager, createHelperLauncher} from './helper/index.js';
+import {MEDIA_STREAM_BIDI_EVENTS, MediaStreamSession} from './streams/index.js';
 import {WEBVIEW_PROXY_AVOID_LIST, WebViewSession} from './webviews/index.js';
 
 type LinuxDriverOpts = DriverOpts<LinuxConstraints>;
@@ -89,6 +91,9 @@ export class LinuxDriver
 {
   /** `linux:` execute methods, see `execute-method-map.ts` */
   static executeMethodMap = executeMethodMap;
+
+  /** The BiDi events that the driver emits itself: the pictures of the screen, see `streams/` */
+  static newBidiEvents = MEDIA_STREAM_BIDI_EVENTS;
 
   /** @internal Connection to the AT-SPI bus; set while a session is active */
   atspi: AtspiSession | null = null;
@@ -109,6 +114,9 @@ export class LinuxDriver
   /** @internal The web views of the application under test, and the debugging port that they are reached by */
   webviews = new WebViewSession(this, () => !this.appInfo || this.isAppRunning(this.appInfo));
 
+  /** @internal The stream of the screen as BiDi events; it ends with the session */
+  streams = new MediaStreamSession(this);
+
   private appInfo: AppInfo | null = null;
 
   /** @param opts - Initial driver options, as passed by the Appium server */
@@ -116,6 +124,16 @@ export class LinuxDriver
     super(opts);
     this.desiredCapConstraints = structuredClone(LINUX_CONSTRAINTS);
     this.locatorStrategies = [...SUPPORTED_STRATEGIES];
+  }
+
+  /** @returns The BiDi socket of Chromedriver while a web view is selected and `chromedriverForwardBiDi` is set, else null */
+  override get bidiProxyUrl(): string | null {
+    return this.webviews.bidiProxyUrl;
+  }
+
+  /** @returns The frame field that carries the channel of Chromedriver's BiDi, if its socket is proxied */
+  override get bidiProxyChannelKey(): string | null {
+    return this.bidiProxyUrl ? 'goog:channel' : null;
   }
 
   /** @returns Whether commands go to Chromedriver, which they do while a web view is selected */
@@ -185,6 +203,7 @@ export class LinuxDriver
 
   /** Terminates the apps that the driver launched (unless `skipAppKill` is set), closes the AT-SPI connection and clears the state */
   override async deleteSession(): Promise<void> {
+    await this.streams.stopAll();
     await this.webviews.dispose();
     await this.apps?.shutdown(!this.opts?.skipAppKill);
     await this.helper.stop();
@@ -356,6 +375,9 @@ Object.assign(LinuxDriver.prototype, {
   getContexts,
   setContext,
   linuxGetContexts,
+  // media stream
+  linuxStartMediaStream,
+  linuxStopMediaStream,
   // clipboard
   linuxGetClipboard,
   linuxSetClipboard,

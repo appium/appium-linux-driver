@@ -1,0 +1,36 @@
+---
+title: Screen stream
+---
+
+[`linux: startMediaStream`](../reference/execute-methods.md#linux-startmediastream) shows the screen live: it takes
+pictures of it and sends them to the client as [BiDi](https://w3c.github.io/webdriver-bidi/) events. The events and
+their payloads are those of the `appium:mediaStream` module of the Android drivers, so a client that reads one reads the
+other, with the JPEG track only: there is no H.264 video and no audio.
+
+The session needs the `webSocketUrl: true` capability. To receive the pictures:
+
+1. Open the BiDi connection that `webSocketUrl` of the session capabilities gives.
+2. Send `session.subscribe` for `appium:mediaStream`.
+3. Call `linux: startMediaStream`. Stop with `linux: stopMediaStream`, or with the end of the session.
+
+| Event | Parameters |
+| -- | -- |
+| `appium:mediaStream.started` | The result of `linux: startMediaStream`: `streamId`, `kind`, `tracks`, `codec`, `event`, `width`, `height` |
+| `appium:mediaStream.units` | `streamId`, `units` (each `{track: "jpeg", seq, ts, key: true, data}`, `data` being the base64 of the JPEG, `ts` the microseconds since the start), and `dropped`, the number of events that the client missed since the last one |
+| `appium:mediaStream.formatChanged` | `streamId`, `width`, `height`, when the size of the pictures changes (a rotated or resized screen) |
+| `appium:mediaStream.ended` | `streamId` and the `reason`: `stopped`, `session ended`, or `error: ...` if the screen could no longer be taken |
+
+## How the pictures are taken
+
+The driver asks the native helper for one JPEG after another, at most `fps` per second, through the same channel as the
+[screenshots](screenshots.md): the extension on GNOME, the screenshot service of KWin on KDE. It takes none while no
+client is subscribed. A picture that equals the last one that was sent is not sent again, except once per
+`idleHeartbeatMs` and to a client that has just subscribed, so a screen that does not change costs next to nothing.
+The units are droppable: a client that reads too slowly skips pictures, and learns it from `dropped`.
+
+The picture is the screen, or the display of `displayId`; `scale` shrinks it, `quality` sets the JPEG quality. The frame
+rate that is reached depends on the compositor and on the size of the screen. The driver does not wait for a picture
+to be taken to start the next, so a slow compositor lowers the frame rate and does not pile pictures up.
+
+The stream ends with the session, and by itself if five pictures in a row fail. Only one stream runs per session. The
+stream works in a web view context too, and on a [forwarded BiDi connection](hybrid.md#bidi).

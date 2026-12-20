@@ -4,6 +4,21 @@ import {HelperManager} from '../../lib/helper/manager.js';
 import {ERROR_INVALID_PARAMS, ERROR_NOT_FOUND, PROTOCOL_VERSION} from '../../lib/helper/protocol.js';
 import type {CompositorWindow} from '../../lib/helper/windows.js';
 
+/**
+ * @param width - The width that the picture reports
+ * @param height - The height that the picture reports
+ * @param variant - Makes two pictures of one size differ
+ * @returns The bytes of a JPEG with a start-of-frame marker: enough to read its size, not to show it
+ */
+export function createFakeJpeg(width = 640, height = 480, variant = 0): Buffer {
+  const frame = Buffer.alloc(17);
+  frame.writeUInt16BE(17, 0); // the length of the segment, which counts these two bytes
+  frame[2] = 8; // the precision
+  frame.writeUInt16BE(height, 3);
+  frame.writeUInt16BE(width, 5);
+  return Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xc0]), frame, Buffer.from([0xff, variant & 0xff, 0xff, 0xd9])]);
+}
+
 /** Answers like the helper and records the requests; the `version` request is answered but not recorded */
 export class FakeHelper {
   readonly requests: string[] = [];
@@ -18,6 +33,8 @@ export class FakeHelper {
   windows: CompositorWindow[] = [];
   /** Makes `window.update` with `activate` leave the window as it is, like a compositor that refuses the focus */
   refusesActivation = false;
+  /** The picture that a JPEG `capture.screenshot` returns; it may throw, as a compositor that fails would */
+  takeJpeg: () => Buffer = () => createFakeJpeg();
   /** The parameters of the `capture.screenshot` requests */
   readonly screenshots: Record<string, unknown>[] = [];
   /** The text that `clipboard.setText` sets and `clipboard.getText` returns */
@@ -42,6 +59,9 @@ export class FakeHelper {
     }
     if (method === 'capture.screenshot') {
       this.screenshots.push(params);
+      if (params.format === 'jpeg') {
+        return {backend: 'fake', jpeg: this.takeJpeg().toString('base64')} as T;
+      }
       return {backend: 'fake', png: 'iVBORw=='} as T;
     }
     if (method === 'clipboard.setText') {

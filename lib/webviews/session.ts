@@ -30,6 +30,8 @@ export class WebViewSession {
   private pageId: string | null = null;
   private port: number | null = null;
   private pickedPort = false;
+  /** Where the BiDi socket of the Chromedriver of the selected web view is; null if there is none or BiDi is off */
+  private bidiUrl: string | null = null;
   /** The Chromedriver that was found for a browser, so that the next one for it need not look for it again */
   private found: {browser: string; executable: string} | null = null;
   /** What the last request to the debugging endpoint ended with; null if it answered */
@@ -50,6 +52,14 @@ export class WebViewSession {
   get isActive(): boolean {
     this.dropIfAppExited();
     return this.chromedriver !== null;
+  }
+
+  /**
+   * @returns The BiDi socket of Chromedriver, which Appium forwards the BiDi connections that are made now to; null
+   *   while no web view is selected, or if `chromedriverForwardBiDi` and the `webSocketUrl` of the client do not ask
+   */
+  get bidiProxyUrl(): string | null {
+    return this.isActive && this.wantsBiDi() ? this.bidiUrl : null;
   }
 
   /** @returns `NATIVE_APP`, or `WEBVIEW_<id>` of the selected web view */
@@ -157,9 +167,14 @@ export class WebViewSession {
         this.forget();
       }
     });
+    let bidiUrl: string | null;
     try {
       // The address is ours: the one in the page description comes from whatever listens on the port
-      await cd.start({'goog:chromeOptions': {debuggerAddress: `${CDP_HOST}:${this.port}`}});
+      const sessionCaps = await cd.start({
+        'goog:chromeOptions': {debuggerAddress: `${CDP_HOST}:${this.port}`},
+        ...(this.wantsBiDi() ? {webSocketUrl: true} : {}),
+      });
+      bidiUrl = this.readBiDiUrl(sessionCaps);
       await selectPage(cd, page.id);
       // Timeouts belong to the session, but a new Chromedriver session starts with its defaults
       await cd.jwproxy.command('/timeouts', 'POST', this.currentTimeouts());
@@ -173,6 +188,7 @@ export class WebViewSession {
     const previous = this.chromedriver;
     this.chromedriver = cd;
     this.pageId = page.id;
+    this.bidiUrl = bidiUrl;
     // The new context is usable already; the next start waits for the old process
     if (previous) {
       void this.stopInBackground(previous);
@@ -260,6 +276,24 @@ export class WebViewSession {
     return true;
   }
 
+  /** @returns Whether Chromedriver gets a BiDi socket: the driver forwards BiDi, and the client asked for BiDi */
+  private wantsBiDi(): boolean {
+    return Boolean(this.host.opts?.chromedriverForwardBiDi && this.host.opts?.webSocketUrl);
+  }
+
+  /** @returns The BiDi socket that the session capabilities of Chromedriver name; null if BiDi is off or it has none */
+  private readBiDiUrl(sessionCaps: unknown): string | null {
+    if (!this.wantsBiDi()) {
+      return null;
+    }
+    const url = (sessionCaps as {webSocketUrl?: unknown} | null)?.webSocketUrl;
+    if (typeof url !== 'string' || !url) {
+      this.host.log.warn(`Chromedriver gave no BiDi socket, so the BiDi connections stay with the driver`);
+      return null;
+    }
+    return url;
+  }
+
   private isEnabled(): boolean {
     return Boolean(this.host.opts?.webviewEnabled);
   }
@@ -288,6 +322,7 @@ export class WebViewSession {
   private forget(): void {
     this.chromedriver = null;
     this.pageId = null;
+    this.bidiUrl = null;
   }
 
   private async stopQuietly(cd: Chromedriver | null): Promise<void> {

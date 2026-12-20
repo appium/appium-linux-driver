@@ -57,6 +57,10 @@ export const LINUX_CONSTRAINTS = {
   chromedriverExecutableDir: {
     isString: true,
   },
+  /** Forward the BiDi connections to the Chromedriver of the selected web view (needs the `webSocketUrl` capability) */
+  chromedriverForwardBiDi: {
+    isBoolean: true,
+  },
 } as const satisfies Constraints;
 
 /** Type of `LINUX_CONSTRAINTS` */

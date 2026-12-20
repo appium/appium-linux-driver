@@ -46,3 +46,26 @@ export class HelperDisplays {
     }
   }
 }
+
+/**
+ * @param helper - Lists the monitors
+ * @param displayId - The id of a display, as `linux: listDisplays` has it; all displays if undefined
+ * @returns The displays ordered by position, or the one with the id
+ * @throws {errors.InvalidArgumentError} If the id is not a string, or no display has it
+ * @throws {errors.UnsupportedOperationError} If the session has no way to list displays
+ */
+export async function selectDisplays(
+  helper: {listDisplays(): Promise<DisplayInfo[]>},
+  displayId?: string,
+): Promise<DisplayInfo[]> {
+  if (displayId !== undefined && typeof displayId !== 'string') {
+    throw new errors.InvalidArgumentError('The displayId must be a string, an id from "linux: listDisplays"');
+  }
+  const displays = await helper.listDisplays();
+  const selected = displayId === undefined ? displays : displays.filter((d) => d.id === displayId);
+  if (displayId !== undefined && selected.length === 0) {
+    const known = displays.map((d) => `'${d.id}'`).join(', ') || 'none';
+    throw new errors.InvalidArgumentError(`There is no display '${displayId}'. The displays are: ${known}`);
+  }
+  return selected;
+}

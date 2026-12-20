@@ -2,6 +2,7 @@ import {errors} from 'appium/driver.js';
 
 import {CoordType, isGoneError} from '../atspi/index.js';
 import type {LinuxDriver} from '../driver.js';
+import {selectDisplays} from '../helper/index.js';
 
 /** The screenshot of one display, as `linux: screenshots` returns it */
 export interface DisplayScreenshot {
@@ -87,15 +88,7 @@ export async function linuxTakeWindowScreenshot(this: LinuxDriver): Promise<stri
  * @throws {errors.UnableToCaptureScreen} If the compositor failed to take a picture
  */
 export async function linuxTakeScreenshots(this: LinuxDriver, displayId?: string): Promise<DisplayScreenshot[]> {
-  if (displayId !== undefined && typeof displayId !== 'string') {
-    throw new errors.InvalidArgumentError('The displayId must be a string, an id from "linux: listDisplays"');
-  }
-  const displays = await this.helper.listDisplays();
-  const selected = displayId === undefined ? displays : displays.filter((d) => d.id === displayId);
-  if (displayId !== undefined && selected.length === 0) {
-    const known = displays.map((d) => `'${d.id}'`).join(', ') || 'none';
-    throw new errors.InvalidArgumentError(`There is no display '${displayId}'. The displays are: ${known}`);
-  }
+  const selected = await selectDisplays(this.helper, displayId);
   const shots: DisplayScreenshot[] = [];
   for (const {id, primary, rect} of selected) {
     shots.push({id, primary, payload: await this.helper.screenshot({area: rect})});

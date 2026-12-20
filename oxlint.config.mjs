@@ -22,6 +22,8 @@ export default defineConfig({
                   '!**/helper/index.js',
                   '**/webviews/*',
                   '!**/webviews/index.js',
+                  '**/streams/*',
+                  '!**/streams/index.js',
                 ],
                 message: 'Import from the index of the domain, not from its internals',
               },

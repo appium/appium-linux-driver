@@ -1,0 +1,57 @@
+import assert from 'node:assert/strict';
+import {afterEach, beforeEach, describe, it} from 'node:test';
+
+import {remote} from 'webdriverio';
+import type {Browser} from 'webdriverio';
+
+import {BidiClient} from '../helpers/bidi-client.js';
+import {HOST, PORT, TEST_APP, TEST_TIMEOUT} from '../utils.js';
+
+describe('LinuxDriver - screen stream over BiDi', {timeout: TEST_TIMEOUT}, () => {
+  let driver: Browser;
+  let bidi: BidiClient | null = null;
+
+  beforeEach(async () => {
+    driver = await remote({
+      hostname: HOST,
+      port: PORT,
+      capabilities: {
+        platformName: 'linux',
+        webSocketUrl: true,
+        'appium:automationName': 'Linux',
+        'appium:appPath': TEST_APP,
+      } as WebdriverIO.Capabilities,
+      logLevel: 'error',
+    });
+  });
+
+  afterEach(async () => {
+    bidi?.close();
+    bidi = null;
+    await driver?.deleteSession();
+  });
+
+  it('streams JPEG pictures of the screen and ends the stream when asked', async () => {
+    bidi = await BidiClient.connect(String(driver.capabilities.webSocketUrl));
+    await bidi.send('session.subscribe', {events: ['appium:mediaStream']});
+
+    const info = (await driver.executeScript('linux: startMediaStream', [{fps: 10, scale: 50}])) as {
+      streamId: string;
+      width: number;
+      height: number;
+    };
+    assert.ok(info.width > 0 && info.height > 0, JSON.stringify(info));
+    const started = await bidi.waitForEvent('appium:mediaStream.started');
+    assert.equal(started.streamId, info.streamId);
+
+    const units = await bidi.waitForEvent('appium:mediaStream.units');
+    const [unit] = units.units;
+    const jpeg = Buffer.from(unit.data, 'base64');
+    assert.deepEqual([...jpeg.subarray(0, 3)], [0xff, 0xd8, 0xff], 'not a JPEG');
+    assert.equal(unit.track, 'jpeg');
+
+    await driver.executeScript('linux: stopMediaStream', [{streamId: info.streamId}]);
+    const ended = await bidi.waitForEvent('appium:mediaStream.ended');
+    assert.deepEqual(ended, {streamId: info.streamId, reason: 'stopped'});
+  });
+});

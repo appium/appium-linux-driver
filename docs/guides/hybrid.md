@@ -56,6 +56,25 @@ changes, is terminated or exits (the driver notices that at the next command), o
 to another web view replaces the Chromedriver once the new one runs, so a switch that fails leaves the current context
 as it was; a switch to the web view that is selected does nothing.
 
+## BiDi
+
+The driver can hand the [BiDi](https://w3c.github.io/webdriver-bidi/) connection of the session over to the Chromedriver
+of the selected web view, so that a client gets the commands and the events of the page, such as `log.entryAdded`,
+`browsingContext.load` or `network.responseCompleted`. It takes two capabilities, as Chromedriver opens a BiDi socket
+only if it is asked to:
+
+* `webSocketUrl: true`, to ask for BiDi at all;
+* [`appium:chromedriverForwardBiDi`](../reference/capabilities.md#web-context): `true`.
+
+Appium connects the upstream socket when the client opens its BiDi connection, to the Chromedriver that runs at that
+moment. So **open the connection after switching to the web view**. A connection that was opened before stays with the
+driver, which handles the events of Appium itself only, and so does one opened in the native context or after the
+switch back to it. A switch to another page of the same app keeps the Chromedriver, and with it the connection. A
+connection that is forwarded closes when its Chromedriver exits, such as at the switch back to `NATIVE_APP`.
+
+The events of the driver itself, such as those of the [screen stream](screencast.md), reach the client on a forwarded
+connection too.
+
 ## Managing Chromedriver
 
 The version of Chromedriver has to follow the version of Chromium in the web view, and a mismatch makes it fail to

@@ -1,0 +1,148 @@
+import type {EventEmitter} from 'node:events';
+
+import type {AppiumLogger, BiDiEvent, BidiEventMap} from '@appium/types';
+import {errors} from 'appium/driver.js';
+
+import {
+  BIDI_EVENT_NAME,
+  DEFAULT_FPS,
+  DEFAULT_IDLE_HEARTBEAT_MS,
+  DEFAULT_QUALITY,
+  DEFAULT_SCALE,
+  MAX_FPS,
+  MAX_IDLE_HEARTBEAT_MS,
+  MEDIA_STREAM_MODULE,
+  MIN_IDLE_HEARTBEAT_MS,
+} from './constants.js';
+import {MediaStream} from './stream.js';
+import type {FrameSource, MediaStreamInfo, MediaStreamOptions, StartMediaStreamOptions} from './types.js';
+
+/** The BiDi events that the streams emit; a driver declares them as its `newBidiEvents` */
+export const MEDIA_STREAM_BIDI_EVENTS: BidiEventMap = {
+  [MEDIA_STREAM_MODULE]: {started: {}, formatChanged: {}, units: {}, ended: {}},
+};
+
+/**
+ * The media streams of a session. Only one stream runs at a time, as every stream takes the screen again and again.
+ */
+export class MediaStreamSession {
+  private readonly streams = new Map<string, MediaStream>();
+  private readonly endedIds = new Set<string>();
+  private closed = false;
+
+  /** @param host - The driver, for the log and the BiDi subscriptions of the session */
+  constructor(private readonly host: MediaStreamHost) {}
+
+  /**
+   * Starts a stream of pictures as `appium:mediaStream.*` BiDi events. The client subscribes to `appium:mediaStream`
+   * before it calls this, as the first events come at once.
+   *
+   * @param options - What the client asked for
+   * @param source - Takes a picture of what the stream shows
+   * @returns The id of the stream, and what the client needs to read it
+   * @throws {errors.InvalidArgumentError} If an option is out of range, or a stream is running already
+   * @throws {errors.NoSuchDriverError} If the session was deleted while the stream was starting
+   * @throws {Error} If the first picture cannot be taken
+   */
+  async start(options: StartMediaStreamOptions, source: FrameSource): Promise<MediaStreamInfo> {
+    const resolved = resolveOptions(options);
+    // A stream that is still stopping owns the screen until its last picture is done
+    for (const stopping of [...this.streams.values()].filter((s) => s.isStopped)) {
+      await stopping.stop();
+    }
+    if (this.closed) {
+      throw new errors.NoSuchDriverError('The session was deleted while the media stream was starting');
+    }
+    if (this.streams.size > 0) {
+      throw new errors.InvalidArgumentError('A media stream is already running in this session');
+    }
+    // No await between the check above and the registration below, or two starts could both pass
+    const stream = new MediaStream(resolved, source, {
+      emit: (event) => this.emit(event),
+      emitter: this.host.eventEmitter,
+      hasSubscribers: () => hasSubscribers(this.host.bidiEventSubs, `${MEDIA_STREAM_MODULE}.units`),
+      log: this.host.log,
+      onEnded: (id) => {
+        this.streams.delete(id);
+        this.endedIds.add(id);
+      },
+    });
+    this.streams.set(stream.streamId, stream);
+    try {
+      return await stream.start();
+    } catch (e) {
+      await stream.stop('failed to start');
+      throw e;
+    }
+  }
+
+  /**
+   * Stops a stream and waits until it is done, also if it was stopping already. Stopping one that has ended does nothing.
+   *
+   * @param streamId - The id that `start` returned
+   * @throws {errors.InvalidArgumentError} If the id is not one of this session
+   */
+  async stop(streamId: string): Promise<void> {
+    const stream = this.streams.get(streamId);
+    if (stream) {
+      await stream.stop();
+    } else if (!this.endedIds.has(streamId)) {
+      throw new errors.InvalidArgumentError(`Unknown media stream id '${String(streamId)}'`);
+    }
+  }
+
+  /** Stops all streams, also those that are stopping, and refuses the starts that wait; for the end of the session */
+  async stopAll(): Promise<void> {
+    this.closed = true;
+    await Promise.all([...this.streams.values()].map((s) => s.stop('session ended')));
+  }
+
+  /** Hands the event to the clients that are subscribed to it; the others get nothing */
+  private emit(event: BiDiEvent): void {
+    if (hasSubscribers(this.host.bidiEventSubs, event.method)) {
+      this.host.eventEmitter.emit(BIDI_EVENT_NAME, event);
+    }
+  }
+}
+
+/** What the streams read of the driver */
+interface MediaStreamHost {
+  readonly log: AppiumLogger;
+  readonly eventEmitter: EventEmitter;
+  /** The BiDi subscriptions of the session, by event or module name, with the contexts of each */
+  readonly bidiEventSubs: Record<string, string[]>;
+}
+
+/** @returns Whether a client is subscribed to the event, or to its whole module */
+function hasSubscribers(subscriptions: Record<string, string[]>, method: string): boolean {
+  return [method, method.split('.')[0]].some((name) => Boolean(subscriptions[name]?.length));
+}
+
+/**
+ * @returns The options with the defaults filled in
+ * @throws {errors.InvalidArgumentError} If an option is not a number in its range
+ */
+function resolveOptions(options: StartMediaStreamOptions): MediaStreamOptions {
+  const resolved = {
+    fps: options.fps ?? DEFAULT_FPS,
+    quality: options.quality ?? DEFAULT_QUALITY,
+    scale: options.scale ?? DEFAULT_SCALE,
+    idleHeartbeatMs: options.idleHeartbeatMs ?? DEFAULT_IDLE_HEARTBEAT_MS,
+  };
+  assertInteger('fps', resolved.fps, 1, MAX_FPS);
+  assertInteger('quality', resolved.quality, 1, 100);
+  assertInteger('scale', resolved.scale, 1, 100);
+  const {idleHeartbeatMs} = resolved;
+  if (idleHeartbeatMs !== 0) {
+    assertInteger('idleHeartbeatMs', idleHeartbeatMs, MIN_IDLE_HEARTBEAT_MS, MAX_IDLE_HEARTBEAT_MS, '0 or ');
+  }
+  return resolved;
+}
+
+function assertInteger(name: string, value: unknown, min: number, max: number, prefix = ''): void {
+  if (!Number.isInteger(value) || (value as number) < min || (value as number) > max) {
+    throw new errors.InvalidArgumentError(
+      `'${name}' must be ${prefix}an integer between ${min} and ${max}, got '${String(value)}'`,
+    );
+  }
+}

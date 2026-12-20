@@ -179,6 +179,31 @@ The compositor is asked when it can be, so GTK 4 apps in a headless session, whi
 themselves, still have the state `4` once they have the focus (for instance after
 [`linux: activateApp`](#linux-activateapp)).
 
+## linux: startMediaStream
+
+Streams the screen as JPEG pictures in the `appium:mediaStream.*` BiDi events, see [Screen stream](../guides/screencast.md).
+Subscribe to `appium:mediaStream` before the call. Needs the native helper of protocol 10, and a way to take screenshots.
+
+| Parameter | Meaning |
+| -- | -- |
+| `kind` | `jpeg`, which is the default and the only one |
+| `fps` | The most pictures per second, 1 to 30. `5` by default |
+| `quality` | The JPEG quality, 1 to 100. `80` by default |
+| `scale` | The size of the pictures in percent of the display, 1 to 100. `100` by default |
+| `displayId` | The display to stream, as [`linux: listDisplays`](#linux-listdisplays) has it. The whole screen by default |
+| `idleHeartbeatMs` | Send the last picture again after this much time without a change: `0` (never), or 100 to 60000. `1000` by default |
+
+Returns `{streamId, kind, tracks, codec, event, width, height}`. Only one stream runs per session.
+
+## linux: stopMediaStream
+
+Stops a stream and returns once its last picture is done; the `ended` event follows. Stopping a stream that has ended
+does nothing.
+
+| Parameter | Meaning |
+| -- | -- |
+| `streamId` | The id that `linux: startMediaStream` returned |
+
 ## linux: getContexts
 
 Lists the contexts with the details of each web view (title, URL and so on), like the standard `getContexts` command

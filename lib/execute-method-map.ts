@@ -26,6 +26,14 @@ export const executeMethodMap = {
     command: 'linuxListDisplays',
     params: {},
   },
+  'linux: startMediaStream': {
+    command: 'linuxStartMediaStream',
+    params: {optional: ['kind', 'fps', 'quality', 'scale', 'displayId', 'idleHeartbeatMs']},
+  },
+  'linux: stopMediaStream': {
+    command: 'linuxStopMediaStream',
+    params: {required: ['streamId']},
+  },
   'linux: getContexts': {
     command: 'linuxGetContexts',
     params: {optional: ['waitForWebviewMs']},

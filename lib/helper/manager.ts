@@ -2,7 +2,7 @@ import type {AppiumLogger} from '@appium/types';
 import {errors} from 'appium/driver.js';
 
 import {HelperCapture} from './capture.js';
-import type {ScreenshotTarget} from './capture.js';
+import type {JpegOptions, ScreenshotTarget} from './capture.js';
 import {HelperClient, resolveHelperPath} from './client.js';
 import {HelperClipboard} from './clipboard.js';
 import {HelperDisplays} from './display.js';
@@ -14,6 +14,7 @@ import {
   CLIPBOARD_PROTOCOL,
   DISPLAY_PROTOCOL,
   INPUT_PROTOCOL,
+  JPEG_PROTOCOL,
   POINTER_PROTOCOL,
   SCROLL_PROTOCOL,
   WINDOW_PROTOCOL,
@@ -148,6 +149,18 @@ export class HelperManager {
    */
   async screenshot(target: ScreenshotTarget = {}): Promise<string> {
     return await new HelperCapture(await this.acquire(CAPTURE_PROTOCOL)).screenshot(target);
+  }
+
+  /**
+   * Takes a screenshot as JPEG; see `HelperCapture.screenshotJpeg`.
+   *
+   * @returns The picture as JPEG
+   * @throws {errors.UnsupportedOperationError} If the helper is not installed, too old (it needs protocol 10), or the session has no capture channel
+   * @throws {errors.InvalidArgumentError} If the quality or the scale is out of range
+   * @throws {errors.UnableToCaptureScreen} If the compositor failed to take it
+   */
+  async screenshotJpeg(target: ScreenshotTarget, options: JpegOptions): Promise<Buffer> {
+    return await new HelperCapture(await this.acquire(JPEG_PROTOCOL)).screenshotJpeg(target, options);
   }
 
   /**

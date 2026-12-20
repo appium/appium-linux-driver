@@ -37,6 +37,10 @@ model {
       description 'Web views of Chromium-based apps: the debugging port that the apps get, the pages that it lists, and the Chromedriver that the commands go to while one is selected'
       metadata { paths 'lib/webviews/**' }
     }
+    streams = component 'streams' {
+      description 'Streams of the screen as BiDi events (appium:mediaStream): the pictures that are taken at a pace while a client is subscribed, and the one stream of a session; the source of the pictures is given to it'
+      metadata { paths 'lib/streams/**' }
+    }
     doctor = component 'doctor' {
       description 'Doctor checks that verify the host can automate Linux apps'
       metadata { paths 'lib/doctor/**' }
@@ -52,10 +56,12 @@ model {
   linux.driver -> linux.helper
   linux.driver -> linux.protocol
   linux.driver -> linux.registry
+  linux.driver -> linux.streams
   linux.driver -> linux.webviews
   linux.commands -> linux.actions
   linux.commands -> linux.atspi
   linux.commands -> linux.locators
+  linux.commands -> linux.streams
   linux.commands -> linux.driver
   linux.commands -> linux.helper
   linux.actions -> linux.helper
