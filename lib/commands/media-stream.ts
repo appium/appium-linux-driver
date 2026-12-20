@@ -25,7 +25,7 @@ declare module '../driver.js' {
  * heartbeat, which saves the bandwidth but not the capture.
  *
  * @param kind - The kind of the stream; only `jpeg`, which is the default
- * @param fps - The most pictures per second, 1 to 60 (5 by default)
+ * @param fps - The most pictures per second, 1 or more, lowered to 60 (5 by default)
  * @param quality - The JPEG quality, 1 to 100 (80 by default)
  * @param scale - The size of the pictures in percent of the display, 1 to 100 (100 by default)
  * @param displayId - The display to stream, as `linux: listDisplays` has it; the whole screen if left out

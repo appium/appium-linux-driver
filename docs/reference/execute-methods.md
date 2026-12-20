@@ -187,7 +187,7 @@ Subscribe to `appium:mediaStream` before the call. Needs the native helper of pr
 | Parameter | Meaning |
 | -- | -- |
 | `kind` | `jpeg`, which is the default and the only one |
-| `fps` | The most pictures per second, 1 to 60. `5` by default |
+| `fps` | The most pictures per second, `1` or more; more than `60` is lowered to `60`. `5` by default |
 | `quality` | The JPEG quality, 1 to 100. `80` by default |
 | `scale` | The size of the pictures in percent of the display, 1 to 100. `100` by default |
 | `displayId` | The display to stream, as [`linux: listDisplays`](#linux-listdisplays) has it. The whole screen by default |

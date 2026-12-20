@@ -6,7 +6,7 @@ title: Getting Started
 
 | Component | Minimum | Notes |
 |--|--|--|
-| Appium | 4.0.0 | |
+| Appium | 4.1.0 | |
 | Node.js | 22.22.2, 24.15.0 or 26 | npm 10 or newer |
 | Operating system | Linux, x64 or arm64 | Not macOS or Windows |
 | glibc | 2.35 | Needed by the prebuilt helper only, see below. Ubuntu 22.04, Debian 12, Fedora and RHEL 10 or newer qualify |

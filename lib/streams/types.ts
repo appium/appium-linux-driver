@@ -1,6 +1,6 @@
 /** What a client gives to start a stream; the missing options get the defaults */
 export interface StartMediaStreamOptions {
-  /** Frames per second to take at most, 1 to 30 */
+  /** Frames per second to take at most, 1 or more; more than 60 is lowered to 60 */
   fps?: number;
   /** The JPEG quality, 1 to 100 */
   quality?: number;

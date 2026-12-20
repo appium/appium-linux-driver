@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import {afterEach, describe, it} from 'node:test';
+import v8 from 'node:v8';
+import vm from 'node:vm';
 
 import type {BiDiEvent} from '@appium/types';
 import {errors} from 'appium/driver.js';
@@ -9,6 +11,10 @@ import {JPEG_PROTOCOL} from '../../lib/helper/protocol.js';
 import {createFakeJpeg} from '../helpers/fake-helper.js';
 import type {FakeHelper} from '../helpers/fake-helper.js';
 import {createDriver, createHelper} from '../helpers/mouse-session.js';
+
+// The pictures that the stream drops have to be collected before the memory is read
+v8.setFlagsFromString('--expose-gc');
+const collectGarbage = vm.runInNewContext('gc') as () => void;
 
 const MODULE = 'appium:mediaStream';
 
@@ -183,32 +189,49 @@ describe('linux: startMediaStream', () => {
     assert.equal(filterEvents('units')[before + 1]?.params?.dropped ?? 0, 0);
   });
 
-  it('sends the picture again to a second client that subscribes while the screen does not change', async () => {
+  it('sends the picture again to a client that subscribes for another context while the screen does not change', async () => {
     const {driver, filterEvents} = setup();
     await driver.linuxStartMediaStream('jpeg', 30, undefined, undefined, undefined, 0);
     await pause(100);
     assert.equal(filterEvents('units').length, 1);
-    driver.bidiEventSubs = {[MODULE]: ['', '']}; // another connection subscribes
+    driver.bidiEventSubs = {[MODULE]: ['', 'ctx']}; // another client subscribes for a context of its own
     await waitFor(() => filterEvents('units').length === 2, 'the unit for the second client');
     await pause(100);
     assert.equal(filterEvents('units').length, 2);
   });
 
-  it('sends the unchanged picture on while Appium skips the units, and only after it recovered stops', async () => {
+  it('probes with the unchanged picture now and then while Appium skips the units, and stops after it recovered', async () => {
     const {driver, helper, filterEvents} = setup();
     await driver.linuxStartMediaStream('jpeg', 60, undefined, undefined, undefined, 0);
     await pause(100);
     assert.equal(filterEvents('units').length, 1);
     const picture = helper.screenshots.length;
     driver.eventEmitter.emit('bidiBackpressure', {method: `${MODULE}.units`, state: 'dropping', dropped: 2});
-    // The picture may be one of those that were skipped, so it goes out again, at a lower pace
-    await waitFor(() => filterEvents('units').length >= 2, 'the picture again');
+    // Appium learns that the client reads again from a unit that it is offered, and the last one may have been skipped
+    await waitFor(() => filterEvents('units').length >= 2, 'the probe', 4000);
+    assert.equal(filterEvents('units').length, 2, 'one probe, not one picture per tick');
     assert.ok(helper.screenshots.length > picture);
     driver.eventEmitter.emit('bidiBackpressure', {method: `${MODULE}.units`, state: 'recovered', dropped: 2});
     await pause(150);
     const settled = filterEvents('units').length;
     await pause(150);
     assert.equal(filterEvents('units').length, settled, 'an unchanged picture is not sent when nobody misses it');
+  });
+
+  it('does not keep the pictures that it has taken', async () => {
+    const {driver, helper} = setup();
+    let n = 0;
+    helper.takeJpeg = () => Buffer.concat([createFakeJpeg(640, 480, n++), Buffer.alloc(512 * 1024)]);
+    const collect = () => {
+      collectGarbage();
+      return process.memoryUsage().arrayBuffers;
+    };
+    const before = collect();
+    await driver.linuxStartMediaStream('jpeg', 60);
+    await waitFor(() => helper.screenshots.length >= 60, 'sixty pictures', 10_000);
+    const held = collect() - before;
+    // Sixty pictures of half a megabyte are 30 MB, which a stream that keeps them until it ends would hold
+    assert.ok(held < 10 * 1024 * 1024, `${Math.round(held / 1024 / 1024)} MB of pictures are still held`);
   });
 
   it('reports the units that were skipped once, however often Appium repeats the count of the episode', async () => {
@@ -261,9 +284,12 @@ describe('linux: startMediaStream', () => {
     await assert.rejects(starting, errors.NoSuchDriverError);
   });
 
-  it('accepts as many pictures per second as the Android drivers', async () => {
-    const {driver} = setup();
-    await driver.linuxStartMediaStream('jpeg', 60);
+  it('lowers more pictures per second than 60 to 60, as the Android drivers do', async () => {
+    const {driver, helper} = setup();
+    await driver.linuxStartMediaStream('jpeg', 120);
+    await pause(200);
+    // 60 per second is one picture per 16.7 ms: far fewer than 120 per second would take, whatever the fake costs
+    assert.ok(helper.screenshots.length <= 20, String(helper.screenshots.length));
   });
 
   it('refuses a stream while another runs, and allows one after it was stopped', async () => {
@@ -334,7 +360,7 @@ describe('linux: startMediaStream', () => {
     const bad: [string, ...unknown[]][] = [
       ['video'],
       ['jpeg', 0],
-      ['jpeg', 61],
+      ['jpeg', 0.5],
       ['jpeg', 1.5],
       ['jpeg', '5'],
       ['jpeg', 5, 0],

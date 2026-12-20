@@ -20,8 +20,12 @@ export interface MediaStreamDeps {
   emit: (event: BiDiEvent) => void;
   /** The emitter that Appium reports the skipped events on */
   emitter: EventEmitter;
-  /** Tells how many subscriptions to the units there are; more than before means that a client has joined */
-  countSubscribers: () => number;
+  /**
+   * Tells how many contexts the units are subscribed for, which is 0 if nobody listens. Appium lists each context
+   * once, whoever subscribed to it, so more than before means that a client has subscribed for a context that was
+   * not subscribed for yet; the same context again cannot be told from the one that was there.
+   */
+  countSubscribedContexts: () => number;
   log: AppiumLogger;
   /** Called once when the stream has ended and its last picture is done, for whatever reason */
   onEnded: (streamId: string) => void;
@@ -46,18 +50,15 @@ export class MediaStream {
   private episodeDropped = 0;
   /** Whether Appium is skipping the units for a slow client */
   private congested = false;
-  private subscriptions = 0;
+  private subscribedContexts = 0;
   private announced = false;
   private stopped = false;
   private reported = false;
   private startedAt = 0;
   private loop: Promise<void> | null = null;
   private sleeping: {timer: NodeJS.Timeout; wake: () => void} | null = null;
-  private signalStop: () => void = () => {};
-  /** Settles when the stream stops, so that a picture that is being taken does not hold the stop back */
-  private readonly stopSignal = new Promise<null>((resolve) => {
-    this.signalStop = () => resolve(null);
-  });
+  /** Gives up the pictures that are being taken; a picture is in it only until it is taken */
+  private readonly abandoners = new Set<() => void>();
 
   /**
    * @param options - The resolved options of the stream
@@ -129,7 +130,7 @@ export class MediaStream {
     let reason = 'ended';
     while (!this.stopped) {
       const begun = Date.now();
-      if (this.deps.countSubscribers() > 0) {
+      if (this.deps.countSubscribedContexts() > 0) {
         try {
           const frame = await this.takePicture();
           if (frame) {
@@ -145,21 +146,38 @@ export class MediaStream {
           this.deps.log.debug(`Cannot take a picture for stream ${this.streamId}: ${(e as Error).message}`);
         }
       } else {
-        this.subscriptions = 0;
+        this.subscribedContexts = 0;
       }
-      // A picture that took longer than the interval is followed by a pause, in which the helper answers other requests
-      const wait = (this.congested ? interval * CONGESTED_SLOWDOWN : interval) - (Date.now() - begun);
-      await this.sleep(wait > 0 ? wait : MIN_IDLE_GAP_MS);
+      // The helper is not kept busy all the time: it rests for at least a quarter of what a picture took
+      const taken = Date.now() - begun;
+      const pace = this.congested ? interval * CONGESTED_SLOWDOWN : interval;
+      await this.sleep(Math.max(pace - taken, taken * MIN_REST_RATIO));
     }
     this.finish(reason);
     this.report();
   }
 
-  /** @returns The next picture; null if the stream stopped meanwhile, in which case the picture is given up on */
+  /**
+   * @returns The next picture; null if the stream stopped meanwhile, in which case the picture is given up on. The
+   *   race is against a promise of its own that goes when the picture is taken: one that outlived it would keep the
+   *   picture, and so every picture of the stream, until the stream ends.
+   */
   private async takePicture(): Promise<Buffer | null> {
+    if (this.stopped) {
+      return null;
+    }
     const pending = this.source(this.options);
     void Promise.allSettled([pending]); // a picture that is given up on may fail unseen
-    return await Promise.race([pending, this.stopSignal]);
+    let abandon: () => void = () => {};
+    const abandoned = new Promise<null>((resolve) => {
+      abandon = () => resolve(null);
+    });
+    this.abandoners.add(abandon);
+    try {
+      return await Promise.race([pending, abandoned]);
+    } finally {
+      this.abandoners.delete(abandon);
+    }
   }
 
   /** Sends the picture if it is news: it differs from the last one, a client has just subscribed, or the heartbeat is due */
@@ -168,18 +186,20 @@ export class MediaStream {
       return;
     }
     this.updateSize(frame);
-    const count = this.deps.countSubscribers();
-    // A client that joins gets a picture at once, also if the screen has not changed
-    const joined = count > this.subscriptions;
-    this.subscriptions = count;
+    const count = this.deps.countSubscribedContexts();
+    // A client that subscribes for a new context gets a picture at once, also if the screen has not changed
+    const joined = count > this.subscribedContexts;
+    this.subscribedContexts = count;
     if (count === 0) {
       return;
     }
     const now = Date.now();
     const {idleHeartbeatMs} = this.options;
     const idle = idleHeartbeatMs > 0 && now - this.lastSentAt >= idleHeartbeatMs;
-    // While Appium skips the units, an unchanged picture may be one that was skipped, so it goes out again
-    if (!joined && !idle && !this.congested && this.lastSent?.equals(frame)) {
+    // Appium finds out that a client reads again only from a unit that it offers, and the last picture may be one
+    // that was skipped, so an unchanged picture goes out now and then while the units are skipped
+    const probe = this.congested && now - this.lastSentAt >= CONGESTED_PROBE_MS;
+    if (!joined && !idle && !probe && this.lastSent?.equals(frame)) {
       return;
     }
     this.lastSent = frame;
@@ -230,7 +250,9 @@ export class MediaStream {
       return;
     }
     this.stopped = true;
-    this.signalStop();
+    for (const abandon of this.abandoners) {
+      abandon();
+    }
     if (this.sleeping) {
       clearTimeout(this.sleeping.timer);
       this.sleeping.wake();
@@ -258,6 +280,8 @@ export class MediaStream {
     if (event.method !== MEDIA_UNITS_EVENT) {
       return;
     }
+    // Best effort: Appium reports while it admits or skips a unit, after this one has been read, so the count comes
+    // with a later unit, and with none if the skipped ones were the last. The `seq` of the units shows every gap.
     // The count of an episode only grows and is repeated by the events that follow, so report what is new
     if (event.dropped < this.episodeDropped) {
       this.episodeDropped = 0;
@@ -276,5 +300,7 @@ export class MediaStream {
 const MAX_CONSECUTIVE_FAILURES = 5;
 /** While Appium skips the units, the pictures are taken this many times slower: nobody receives the ones in between */
 const CONGESTED_SLOWDOWN = 4;
-/** In milliseconds: the least pause after a picture that took longer than its interval */
-const MIN_IDLE_GAP_MS = 50;
+/** The least rest of the helper after a picture, in the time that the picture took, so that it is idle at least a fifth of the time */
+const MIN_REST_RATIO = 0.25;
+/** In milliseconds: while Appium skips the units, an unchanged picture goes out this often, to find out when it stops */
+const CONGESTED_PROBE_MS = 1000;

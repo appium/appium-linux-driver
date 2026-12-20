@@ -46,7 +46,7 @@ export class MediaStreamSession {
    */
   async start(options: StartMediaStreamOptions, source: FrameSource): Promise<MediaStreamInfo> {
     const resolved = resolveOptions(options);
-    // A stream that is still stopping owns the screen until its last picture is done
+    // A stream that is still stopping finishes first, but a picture that it gave up on may still be in the helper
     for (const stopping of [...this.streams.values()].filter((s) => s.isStopped)) {
       await stopping.stop();
     }
@@ -60,7 +60,7 @@ export class MediaStreamSession {
     const stream = new MediaStream(resolved, source, {
       emit: (event) => this.emit(event),
       emitter: this.host.eventEmitter,
-      countSubscribers: () => countSubscriptions(this.host.bidiEventSubs, `${MEDIA_STREAM_MODULE}.units`),
+      countSubscribedContexts: () => countSubscribedContexts(this.host.bidiEventSubs, `${MEDIA_STREAM_MODULE}.units`),
       log: this.host.log,
       onEnded: (id) => {
         this.streams.delete(id);
@@ -102,7 +102,7 @@ export class MediaStreamSession {
 
   /** Hands the event to the clients that are subscribed to it; the others get nothing */
   private emit(event: BiDiEvent): void {
-    if (countSubscriptions(this.host.bidiEventSubs, event.method) > 0) {
+    if (countSubscribedContexts(this.host.bidiEventSubs, event.method) > 0) {
       this.host.eventEmitter.emit(BIDI_EVENT_NAME, event);
     }
   }
@@ -116,8 +116,8 @@ interface MediaStreamHost {
   readonly bidiEventSubs: Record<string, string[]>;
 }
 
-/** @returns The subscriptions to the event and to its whole module; each client that subscribes adds one */
-function countSubscriptions(subscriptions: Record<string, string[]>, method: string): number {
+/** @returns The contexts that the event, and its whole module, are subscribed for; Appium lists each context once */
+function countSubscribedContexts(subscriptions: Record<string, string[]>, method: string): number {
   return [method, method.split('.')[0]].reduce((count, name) => count + (subscriptions[name]?.length ?? 0), 0);
 }
 
@@ -132,7 +132,9 @@ function resolveOptions(options: StartMediaStreamOptions): MediaStreamOptions {
     scale: options.scale ?? DEFAULT_SCALE,
     idleHeartbeatMs: options.idleHeartbeatMs ?? DEFAULT_IDLE_HEARTBEAT_MS,
   };
-  assertInteger('fps', resolved.fps, 1, MAX_FPS);
+  // As the Android drivers do, a larger number means as fast as possible, so it is lowered to the most
+  assertInteger('fps', resolved.fps, 1, Number.MAX_SAFE_INTEGER);
+  resolved.fps = Math.min(resolved.fps, MAX_FPS);
   assertInteger('quality', resolved.quality, 1, 100);
   assertInteger('scale', resolved.scale, 1, 100);
   const {idleHeartbeatMs} = resolved;
