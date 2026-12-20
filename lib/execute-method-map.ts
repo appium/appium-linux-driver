@@ -29,7 +29,18 @@ export const executeMethodMap = {
   'linux: startMediaStream': {
     command: 'linuxStartMediaStream',
     params: {
-      optional: ['kind', 'fps', 'quality', 'scale', 'displayId', 'idleHeartbeatMs', 'codec', 'bitrate', 'batchMs'],
+      optional: [
+        'kind',
+        'fps',
+        'quality',
+        'scale',
+        'displayId',
+        'idleHeartbeatMs',
+        'codec',
+        'bitrate',
+        'batchMs',
+        'audio',
+      ],
     },
   },
   'linux: stopMediaStream': {

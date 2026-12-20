@@ -32,7 +32,8 @@ class FakeProcess implements StreamerProcess {
       if (this.startFails) {
         throw this.startFails;
       }
-      return {width: 1280, height: 800, source: 'mutter'} as T;
+      const audio = params?.audio ? {audio: {sampleRate: 44100, channels: 1}} : {};
+      return {width: 1280, height: 800, source: 'mutter', ...audio} as T;
     }
     return {} as T;
   }
@@ -110,9 +111,33 @@ describe('ScreenStreamer', () => {
     await streamer.open(REQUEST, handlers().handlers);
     // What a 1.0.0 streamer answers
     process.capabilities = {video: {codecs: ['jpeg'], maxFps: 60}, source: 'mutter', unavailable: null};
-    assert.match((await streamer.getVideoSupport()).unavailable ?? '', /too old for video/);
+    assert.match((await streamer.getStreamSupport()).unavailable ?? '', /too old for video/);
     process.protocol = 2;
     await streamer.open(video, handlers().handlers);
+  });
+
+  it('gives an audio track with a streamer of protocol 3 only', async () => {
+    const process = new FakeProcess();
+    process.protocol = 2;
+    const streamer = new ScreenStreamer(() => process);
+    const request: ScreenStreamRequest = {...REQUEST, video: {codec: 'h264', fps: 30}, audio: {codec: 'aac'}};
+    await assert.rejects(streamer.open(request, handlers().handlers), /protocol 2, this needs 3/);
+    const h264 = {encoder: 'OpenH264 2.6.0', maxWidth: 3840, maxHeight: 2160};
+    // What a streamer of protocol 2 answers
+    process.capabilities = {video: {h264}, audio: false, source: 'mutter'};
+    assert.match((await streamer.getStreamSupport()).audioUnavailable ?? '', /too old for audio/);
+
+    process.protocol = 3;
+    const handle = await streamer.open(request, handlers().handlers);
+    assert.deepEqual(handle.info.audio, {sampleRate: 44100, channels: 1});
+    process.capabilities = {video: {h264}, audio: null, audioUnavailable: 'FDK AAC is not installed', source: 'mutter'};
+    assert.deepEqual(await streamer.getStreamSupport(), {
+      h264,
+      unavailable: null,
+      audioUnavailable: 'FDK AAC is not installed',
+    });
+    process.capabilities = {video: {h264}, audio: {codecs: ['aac']}, source: 'mutter'};
+    assert.equal((await streamer.getStreamSupport()).audioUnavailable, null);
   });
 
   it('passes on the units, the sizes and the end of its stream, and no other', async () => {

@@ -61,6 +61,7 @@ dependencies = [
  "base64",
  "futures-lite",
  "jpeg-encoder",
+ "libloading",
  "openh264-sys2",
  "pipewire",
  "rustix",

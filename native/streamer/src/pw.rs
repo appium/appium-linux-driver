@@ -20,8 +20,12 @@ use spa::pod::serialize::PodSerializer;
 use spa::pod::{CanonicalFixedSizedPod, ChoiceValue, Object, Pod, Property, Value};
 use spa::utils::{Choice, ChoiceEnum, ChoiceFlags, Direction, Fraction, Id, Rectangle, SpaTypes};
 
+use std::sync::mpsc::Sender;
+
+use crate::audio::Recorder;
 use crate::frame::{PixelFormat, RawFrame};
 use crate::pipeline::Slot;
+use crate::pw_audio;
 
 /// What the thread of the loop is told to do
 pub enum Command {
@@ -42,7 +46,14 @@ struct State {
     mainloop: pw::main_loop::MainLoopRc,
 }
 
-/// Receives the pictures of a node until `control` says `Stop`, or the stream ends.
+/// What the audio track needs of the loop
+pub struct Audio {
+    pub recorder: Recorder,
+    /// Told when the first sound comes
+    pub heard: Sender<()>,
+}
+
+/// Receives the pictures of a node, and the sound of the output if asked for, until `control` says `Stop`, or the stream ends.
 ///
 /// @param node - The PipeWire node of the screen
 /// @param fps - The pictures per second that the stream is to give, at most
@@ -54,10 +65,12 @@ pub fn run(
     fps: u32,
     slot: &Arc<Slot>,
     control: pw::channel::Receiver<Command>,
+    audio: Option<Audio>,
 ) -> Result<(), String> {
     pw::init();
     let mainloop = pw::main_loop::MainLoopRc::new(None).map_err(|e| format!("PipeWire: {e}"))?;
-    let stream = make_stream(&mainloop)?;
+    let core = connect_core(&mainloop)?;
+    let stream = make_stream(core.clone())?;
     let state = State {
         format: VideoInfoRaw::new(),
         pixel: None,
@@ -67,18 +80,25 @@ pub fn run(
     };
     let _listener = listen(&stream, state)?;
     connect_stream(&stream, node, fps)?;
-    let _control = attach_control(control, &mainloop, &stream);
+    let sound = audio
+        .map(|a| pw_audio::connect(core, a.recorder, slot, &mainloop, a.heard))
+        .transpose()?;
+    let _control = attach_control(control, &mainloop, &stream, sound.as_ref());
     mainloop.run();
     Ok(())
 }
 
-/// Connects to the PipeWire daemon and makes the stream that receives the screen
-fn make_stream(mainloop: &pw::main_loop::MainLoopRc) -> Result<pw::stream::StreamRc, String> {
+/// Connects to the PipeWire daemon
+fn connect_core(mainloop: &pw::main_loop::MainLoopRc) -> Result<pw::core::CoreRc, String> {
     let context =
         pw::context::ContextRc::new(mainloop, None).map_err(|e| format!("PipeWire: {e}"))?;
-    let core = context
+    context
         .connect_rc(None)
-        .map_err(|e| format!("cannot connect to PipeWire: {e}"))?;
+        .map_err(|e| format!("cannot connect to PipeWire: {e}"))
+}
+
+/// Makes the stream that receives the screen
+fn make_stream(core: pw::core::CoreRc) -> Result<pw::stream::StreamRc, String> {
     pw::stream::StreamRc::new(
         core,
         "appium-linux-streamer",
@@ -144,18 +164,23 @@ fn connect_stream(stream: &pw::stream::StreamRc, node: u32, fps: u32) -> Result<
         .map_err(|e| format!("cannot connect to the screen node {node}: {e}"))
 }
 
-/// Lets the commands of the driver act on the stream and the loop
+/// Lets the commands of the driver act on the streams and the loop
 fn attach_control<'a>(
     control: pw::channel::Receiver<Command>,
     mainloop: &'a pw::main_loop::MainLoopRc,
     stream: &pw::stream::StreamRc,
+    sound: Option<&pw_audio::Capture>,
 ) -> pw::channel::AttachedReceiver<'a, Command> {
     let quit = mainloop.clone();
     let controlled = stream.clone();
+    let sound = sound.map(pw_audio::Capture::make_activator);
     control.attach(mainloop.loop_(), move |command| match command {
         Command::Stop => quit.quit(),
         Command::Active(active) => {
             let _ = controlled.set_active(active);
+            if let Some(set_active) = &sound {
+                set_active(active);
+            }
         }
     })
 }
@@ -249,7 +274,7 @@ fn pixel_format(format: VideoFormat) -> Option<PixelFormat> {
     }
 }
 
-fn pod_bytes(object: Object) -> Vec<u8> {
+pub(crate) fn pod_bytes(object: Object) -> Vec<u8> {
     PodSerializer::serialize(Cursor::new(Vec::new()), &Value::Object(object))
         .expect("a pod of our own is serializable")
         .0

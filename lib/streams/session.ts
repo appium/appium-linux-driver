@@ -165,7 +165,14 @@ function resolveOptions(options: StartMediaStreamOptions): MediaStreamOptions {
     bitrate: options.bitrate,
     batchMs: isVideo ? (options.batchMs ?? DEFAULT_BATCH_MS) : 0,
     idleHeartbeatMs: options.idleHeartbeatMs ?? DEFAULT_IDLE_HEARTBEAT_MS,
+    audio: options.audio ?? false,
   };
+  if (typeof resolved.audio !== 'boolean') {
+    throw new errors.InvalidArgumentError(`'audio' must be a boolean, got '${String(resolved.audio)}'`);
+  }
+  if (resolved.audio && !isVideo) {
+    throw new errors.InvalidArgumentError(`'audio' comes with a stream of kind 'video' only`);
+  }
   // As the Android drivers do, a larger number means as fast as possible, so it is lowered to the most
   if (!Number.isInteger(resolved.fps) || resolved.fps < 1) {
     throw new errors.InvalidArgumentError(

@@ -13,8 +13,10 @@ export interface StartMediaStreamOptions {
   scale?: number;
   /** Bits per second of video; moved into 100000 to 50000000 */
   bitrate?: number;
-  /** The units of video that come within this time go out in one event, 0 to 1000 */
+  /** The units of video and audio that come within this time go out in one event, 0 to 1000 */
   batchMs?: number;
+  /** Video only: whether to add an audio track of what the default output plays; off if left out */
+  audio?: boolean;
   /** Re-send the last picture after this much time without a change; 0 turns it off, else 100 to 60000 */
   idleHeartbeatMs?: number;
 }
@@ -28,12 +30,13 @@ export interface MediaStreamOptions {
   bitrate?: number;
   /** 0 for `jpeg`, whose pictures are never held back */
   batchMs: number;
+  audio: boolean;
   idleHeartbeatMs: number;
 }
 
 /**
  * A track of a stream, as in the `appium:mediaStream` events of the Android drivers: `jpeg` is a stream of pictures that
- * stand alone, `video` is H.264, and `audio` is for the feed that is to come
+ * stand alone, `video` is H.264, and `audio` is AAC in ADTS frames
  */
 export type MediaTrack = 'jpeg' | 'video' | 'audio';
 
@@ -56,13 +59,21 @@ export interface MediaFormat {
   height: number;
 }
 
-/** What to stream from a streamer of the screen; the tracks are named, so that video and audio can be asked for as well */
+/** The sound of an audio track, as the Android drivers tell it */
+export interface AudioFormat {
+  sampleRate: number;
+  channels: number;
+}
+
+/** What to stream from a streamer of the screen; the tracks are named, so that each has a codec of its own */
 export interface UnitStreamRequest {
   /** The part of the screen, in logical pixels */
   area: {x: number; y: number; width: number; height: number};
   video:
     | {codec: 'jpeg'; fps: number; quality?: number; scale?: number}
     | {codec: 'h264'; fps: number; bitrate?: number; scale?: number};
+  /** What the default output plays, along with `h264` video */
+  audio?: {codec: 'aac'};
 }
 
 /** What a streamer calls while a stream runs */
@@ -75,8 +86,8 @@ export interface UnitStreamHandlers {
 
 /** A stream that a streamer makes */
 export interface UnitStreamHandle {
-  /** The size of the first picture, and the compositor that it comes from */
-  readonly info: {width: number; height: number; source: string};
+  /** The size of the first picture, the compositor that it comes from, and the sound if it was asked for */
+  readonly info: {width: number; height: number; source: string; audio?: AudioFormat};
   /** Stops the stream and the streamer; does nothing if it has ended */
   stop(): Promise<void>;
   /** Pauses the stream while nobody receives its units, or lets it go on; the compositor makes no pictures meanwhile */
@@ -107,9 +118,18 @@ export interface MediaControls {
   isCongested(): boolean;
 }
 
+/** What a feed tells of its stream when it starts */
+export interface FeedInfo {
+  /** The size of the first picture */
+  width: number;
+  height: number;
+  /** The sound of the audio track, if there is one */
+  audio?: AudioFormat;
+}
+
 /**
  * What makes the units of a stream: screenshots that are taken one after the other, or a stream of the compositor. A
- * feed for video or audio is one more of these.
+ * feed for video, with or without audio, is one more of these.
  */
 export interface MediaFeed {
   /** What the pictures are taken with, as the `started` event tells: `screenshots` or `pipewire` */
@@ -117,10 +137,10 @@ export interface MediaFeed {
   /**
    * Starts the feed, which delivers its first picture before this returns or after.
    *
-   * @returns The size of the first picture
+   * @returns The size of the first picture, and the sound if there is an audio track
    * @throws {FeedUnavailableError} If the feed cannot work here, which makes the stream try the next one
    */
-  start(sink: MediaSink, controls: MediaControls): Promise<{width: number; height: number}>;
+  start(sink: MediaSink, controls: MediaControls): Promise<FeedInfo>;
   /** Stops the feed and waits until it is done; never rejects */
   stop(): Promise<void>;
   /** Tells the feed that nobody receives its units (or somebody does again), so that it may stop making them */
@@ -147,7 +167,7 @@ export type FrameSource = (options: Pick<MediaStreamOptions, 'quality' | 'scale'
 export interface MediaStreamInfo {
   streamId: string;
   kind: MediaStreamKind;
-  tracks: ['jpeg'] | ['video'];
+  tracks: ['jpeg'] | ['video'] | ['video', 'audio'];
   codec: 'jpeg' | 'h264';
   /** The BiDi module that the units come in */
   event: string;
@@ -155,6 +175,8 @@ export interface MediaStreamInfo {
   capture: string;
   width: number;
   height: number;
+  /** Only with an audio track */
+  audio?: AudioFormat;
 }
 
 /** A unit as it goes into the `units` event */

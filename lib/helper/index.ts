@@ -23,5 +23,5 @@ export type {
   StreamedUnit,
   StreamerLauncher,
   StreamerProcess,
-  VideoStreamSupport,
+  StreamSupport,
 } from './streamer.js';

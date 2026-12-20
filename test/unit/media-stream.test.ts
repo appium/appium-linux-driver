@@ -478,7 +478,12 @@ class FakeStreamer {
     }
     this.handlers = handlers;
     return {
-      info: {width: 2560, height: 1600, source: 'kwin'},
+      info: {
+        width: 2560,
+        height: 1600,
+        source: 'kwin',
+        ...(request.audio ? {audio: {sampleRate: 44100, channels: 1}} : {}),
+      },
       stop: async () => {
         this.stops++;
       },
@@ -494,6 +499,11 @@ class FakeStreamer {
   /** A piece of video, whose first byte tells it from the others */
   makeVideoUnit(first: number, key = false): void {
     this.handlers?.onUnit({track: 'video', seq: 0, ts: first * 1000, key, data: Buffer.from([first])});
+  }
+
+  /** A frame of sound, whose first byte tells it from the others */
+  makeAudioUnit(first: number): void {
+    this.handlers?.onUnit({track: 'audio', seq: 0, ts: first * 1000, key: true, data: Buffer.from([first])});
   }
 
   /** The compositor makes a picture: the first byte tells it from the others */
@@ -727,7 +737,7 @@ describe('linux: startMediaStream with video', () => {
   });
 
   /** Starts a video stream whose units are not batched, unless a batch is asked for */
-  function startVideo(driver: LinuxDriver, batchMs = 0, bitrate?: number) {
+  function startVideo(driver: LinuxDriver, batchMs = 0, bitrate?: number, audio?: boolean) {
     return driver.linuxStartMediaStream(
       'video',
       undefined,
@@ -738,6 +748,7 @@ describe('linux: startMediaStream with video', () => {
       undefined,
       bitrate,
       batchMs,
+      audio,
     );
   }
 
@@ -758,6 +769,82 @@ describe('linux: startMediaStream with video', () => {
     assert.equal(filterEvents('formatChanged').length, 0);
     streamer.handlers?.onFormat({track: 'video', width: 1280, height: 800});
     assert.equal(filterEvents('formatChanged')[0].params?.width, 1280);
+  });
+
+  it('adds an audio track when asked, and describes it', async () => {
+    const {driver, streamer, filterEvents} = setupStreamer();
+    const info = await startVideo(driver, 0, undefined, true);
+    assert.deepEqual(info.tracks, ['video', 'audio']);
+    assert.deepEqual(info.audio, {sampleRate: 44100, channels: 1});
+    assert.deepEqual(streamer.opened[0].audio, {codec: 'aac'});
+    assert.deepEqual(filterEvents('started')[0].params, {...info});
+  });
+
+  it('refuses audio with pictures, and a value that is not a boolean', async () => {
+    const {driver, streamer} = setupStreamer();
+    for (const [kind, audio] of [
+      ['jpeg', true],
+      ['video', 'yes'],
+    ]) {
+      await assert.rejects(
+        driver.linuxStartMediaStream(
+          kind as string,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          audio as boolean,
+        ),
+        errors.InvalidArgumentError,
+      );
+    }
+    assert.equal(streamer.opened.length, 0);
+  });
+
+  it('sends audio in events of its own, which Appium never skips, batched apart from the video', async () => {
+    const {driver, streamer, filterEvents} = setupStreamer();
+    const info = await startVideo(driver, 1000, undefined, true);
+    streamer.makeVideoUnit(1, true);
+    streamer.makeAudioUnit(11);
+    streamer.makeVideoUnit(2);
+    streamer.makeAudioUnit(12);
+    driver.eventEmitter.emit('bidiBackpressure', {
+      method: `${MODULE}.units`,
+      state: 'dropping',
+      dropped: 2,
+      chain: `${info.streamId}:video`,
+    });
+    await driver.linuxStopMediaStream(info.streamId);
+    assert.deepEqual(readBatches(filterEvents), [
+      [1, 2],
+      [11, 12],
+    ]);
+    const [video, audio] = filterEvents('units');
+    assert.equal(video.params?.dropped, 2);
+    assert.equal(audio.params?.dropped, 0);
+    assert.deepEqual(audio.delivery, {policy: 'reliable'});
+    assert.deepEqual(
+      (audio.params as {units: {track: string; seq: number}[]}).units.map((u) => [u.track, u.seq]),
+      [
+        ['audio', 0],
+        ['audio', 1],
+      ],
+    );
+  });
+
+  it('asks for a keyframe for a client that comes, also if audio is the first that it gets', async () => {
+    const {driver, streamer, filterEvents} = setupStreamer(false);
+    await startVideo(driver, 0, undefined, true);
+    streamer.makeAudioUnit(11);
+    driver.bidiEventSubs = {[MODULE]: ['']};
+    streamer.makeAudioUnit(12);
+    await sleep(250);
+    assert.equal(streamer.keyFrameRequests, 1);
+    assert.deepEqual(readBatches(filterEvents), [[12]], 'what came before the client is not kept');
   });
 
   it('moves a bitrate out of range into it', async () => {
@@ -857,13 +944,15 @@ describe('linux: getMediaStreamCapabilities', () => {
   it('lists video when the streamer has an encoder, and says why when it has none', async () => {
     const {driver} = setup();
     driver.streamer = {
-      getVideoSupport: async () => ({
+      getStreamSupport: async () => ({
         h264: {encoder: 'OpenH264 2.6.0', maxWidth: 3840, maxHeight: 2160},
         unavailable: null,
+        audioUnavailable: null,
       }),
     } as unknown as ScreenStreamer;
     const capabilities = await driver.linuxGetMediaStreamCapabilities();
     assert.deepEqual(capabilities.kinds, ['jpeg', 'video']);
+    assert.equal(capabilities.audio, true);
     assert.equal(capabilities.codecs.h264[0].name, 'OpenH264 2.6.0');
 
     driver.streamer = new ScreenStreamer(() => null);
@@ -873,6 +962,7 @@ describe('linux: getMediaStreamCapabilities', () => {
       audio: false,
       codecs: {h264: [], hevc: []},
       videoUnavailable: 'The streamer is not installed',
+      audioUnavailable: 'The streamer is not installed',
     });
   });
 });

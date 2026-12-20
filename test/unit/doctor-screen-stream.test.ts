@@ -1,7 +1,11 @@
 import assert from 'node:assert/strict';
 import {describe, it} from 'node:test';
 
-import {OptionalScreenStreamCheck, OptionalScreenVideoCheck} from '../../lib/doctor/index.js';
+import {
+  OptionalScreenStreamCheck,
+  OptionalScreenVideoCheck,
+  OptionalScreenVideoSoundCheck,
+} from '../../lib/doctor/index.js';
 import type {CheckedStreamer} from '../../lib/doctor/stream-checks.js';
 
 const makeCheck = (process: CheckedStreamer | null) => {
@@ -112,6 +116,47 @@ describe('OptionalScreenVideoCheck', () => {
   it('leaves a streamer that is missing or does not run to the screen stream check', async () => {
     for (const result of [
       await new OptionalScreenVideoCheck(() => null).diagnose(),
+      await diagnose(new Error('exited with code 127')),
+    ]) {
+      assert.equal(result.ok, true);
+      assert.match(result.message, /^Skipped/);
+    }
+  });
+});
+
+describe('OptionalScreenVideoSoundCheck', () => {
+  const diagnose = async (answer: unknown) => {
+    const check = new OptionalScreenVideoSoundCheck(() => ({
+      path: '/opt/streamer',
+      process: makeStreamer({capabilities: answer}),
+    }));
+    return await check.diagnose();
+  };
+
+  it('is fine when the streamer can encode the audio', async () => {
+    const result = await diagnose({audio: {codecs: ['aac']}});
+    assert.equal(result.ok, true);
+    assert.match(result.message, /AAC audio/);
+  });
+
+  it('fails, and says what to install, without FDK AAC', async () => {
+    const result = await diagnose({audio: null, audioUnavailable: 'FDK AAC is not installed'});
+    assert.equal(result.ok, false);
+    assert.match(result.message, /FDK AAC is not installed/);
+    const check = new OptionalScreenVideoSoundCheck(() => null);
+    assert.equal(check.isOptional(), true);
+    assert.match(await check.fix(), /libfdk-aac2/);
+  });
+
+  it('asks to update a streamer that knows no audio', async () => {
+    const result = await diagnose({audio: false});
+    assert.equal(result.ok, false);
+    assert.match(result.message, /update or rebuild/);
+  });
+
+  it('leaves a streamer that is missing or does not run to the screen stream check', async () => {
+    for (const result of [
+      await new OptionalScreenVideoSoundCheck(() => null).diagnose(),
       await diagnose(new Error('exited with code 127')),
     ]) {
       assert.equal(result.ok, true);

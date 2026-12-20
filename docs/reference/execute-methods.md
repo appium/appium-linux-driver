@@ -161,17 +161,19 @@ Starts the [screen stream](../guides/screencast.md). Subscribe to `appium:mediaS
 | `codec` | `video` only: `h264`, which is the default and the only one |
 | `bitrate` | `video` only: the target in bits per second, moved into 100000 to 50000000. By default it goes by the size and `fps` of the video, see the [guide](../guides/screencast.md#what-is-sent) |
 | `batchMs` | `video` only: the units that come within this time are sent in one event, `0` (each at once) to `1000`. `40` by default |
+| `audio` | `video` only: `true` adds an [audio track](../guides/screencast.md#audio) of what the default audio output plays. `false` by default |
 
-Returns `{streamId, kind, tracks, codec, event, capture, width, height}`. Only one stream runs per session.
+Returns `{streamId, kind, tracks, codec, event, capture, width, height}`, and `audio` (`{sampleRate, channels}`) with an
+audio track. Only one stream runs per session.
 
 ### linux: getMediaStreamCapabilities
 
 Tells what `linux: startMediaStream` can stream. Takes no parameters.
 
-Returns `{supported, kinds, audio, codecs: {h264, hevc}, videoUnavailable}`. `kinds` always has `jpeg`, and has `video`
-if the [video stream](../guides/screencast.md#video) works; `videoUnavailable` says why it does not. `codecs.h264`
-lists the encoder as `{name, codec, softwareOnly, maxWidth, maxHeight}`. `audio` is `false` and `hevc` empty, as there
-is neither yet.
+Returns `{supported, kinds, audio, codecs: {h264, hevc}, videoUnavailable, audioUnavailable}`. `kinds` always has `jpeg`,
+and has `video` if the [video stream](../guides/screencast.md#video) works; `videoUnavailable` says why it does not.
+`audio` is whether video can have an [audio track](../guides/screencast.md#audio), and `audioUnavailable` says why it
+cannot. `codecs.h264` lists the encoder as `{name, codec, softwareOnly, maxWidth, maxHeight}`; `hevc` is empty.
 
 ### linux: stopMediaStream
 

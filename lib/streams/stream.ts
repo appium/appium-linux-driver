@@ -17,6 +17,8 @@ import {
 } from './constants.js';
 import {KeyFrameRequester} from './key-frames.js';
 import type {
+  AudioFormat,
+  FeedInfo,
   MediaControls,
   MediaFeed,
   MediaFormat,
@@ -69,7 +71,7 @@ export function getDelivery(unit: Pick<MediaUnit, 'track' | 'key'>, streamId: st
  * pictures of `jpeg` it sends only those that differ from the last one sent (and the last one again after the idle
  * heartbeat, and to a client that has just subscribed), so a screen that does not change costs no bandwidth, and sends
  * fewer while Appium skips the units. The units of video depend on each other: all go out from a keyframe on, and one is
- * asked for when a client subscribes or Appium skips some.
+ * asked for when a client subscribes or Appium skips some. Audio goes out as it comes, and Appium never skips it.
  */
 export class MediaStream {
   readonly streamId = randomUUID();
@@ -85,6 +87,7 @@ export class MediaStream {
   private lastSentData: Buffer | null = null;
   private lastSentAt = 0;
   private size: {width: number; height: number} | null = null;
+  private audio: AudioFormat | undefined;
   /** What Appium skipped since the last event that went out: pictures, or for video `units` events */
   private dropped = 0;
   /** What Appium said it skipped in the current episode of backpressure, so that a report adds only the news */
@@ -140,9 +143,9 @@ export class MediaStream {
       throw new Error('The stream was stopped before it started');
     }
     this.startQueue = [];
-    let size: {width: number; height: number};
+    let info: FeedInfo;
     try {
-      size = await this.feed.start(this.sink, this.controls);
+      info = await this.feed.start(this.sink, this.controls);
     } catch (e) {
       this.startQueue = null;
       throw e;
@@ -151,7 +154,9 @@ export class MediaStream {
       this.startQueue = null;
       throw new Error('The stream was stopped while it was starting');
     }
-    this.size = size.width > 0 && size.height > 0 ? size : null;
+    const {width, height, audio} = info;
+    this.size = width > 0 && height > 0 ? {width, height} : null;
+    this.audio = audio;
     this.deps.emitter.on(BIDI_BACKPRESSURE_EVENT_NAME, this.handleBackpressure);
     this.announced = true;
     this.deps.emit({method: MEDIA_STARTED_EVENT, params: {...this.describe()}});
@@ -188,15 +193,17 @@ export class MediaStream {
 
   private describe(): MediaStreamInfo {
     const isVideo = this.options.kind === 'video';
+    const videoTracks: MediaStreamInfo['tracks'] = this.audio ? ['video', 'audio'] : ['video'];
     return {
       streamId: this.streamId,
       kind: this.options.kind,
-      tracks: isVideo ? ['video'] : ['jpeg'],
+      tracks: isVideo ? videoTracks : ['jpeg'],
       codec: isVideo ? 'h264' : 'jpeg',
       event: MEDIA_STREAM_MODULE,
       capture: this.feed.capture,
       width: this.size?.width ?? 0,
       height: this.size?.height ?? 0,
+      ...(this.audio ? {audio: this.audio} : {}),
     };
   }
 
@@ -217,9 +224,11 @@ export class MediaStream {
       this.acceptVideo(unit);
       return;
     }
-    if (unit.track !== 'jpeg') {
-      // Audio is not thinned out
-      this.send(unit, Date.now());
+    if (unit.track === 'audio') {
+      // Not through `refreshSubscription`: that a client came is for the video to see, which asks for a keyframe then
+      if (this.deps.hasSubscribers()) {
+        this.send(unit, Date.now());
+      }
       return;
     }
     const {joined} = this.refreshSubscription();
@@ -322,8 +331,9 @@ export class MediaStream {
   }
 
   private emitUnits(units: MediaUnit[]): void {
-    const dropped = this.dropped;
-    this.dropped = 0;
+    // Appium skips no audio: what it skipped is told with the next pictures
+    const dropped = units[0].track === 'audio' ? 0 : this.dropped;
+    this.dropped -= dropped;
     const wire = units.map(({track, seq, ts, key, data}): WireUnit => ({
       track,
       seq,

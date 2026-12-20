@@ -26,6 +26,12 @@ const INSTALL_OPENH264 =
   'it for noopenh264, if that is installed). Or set APPIUM_LINUX_OPENH264, also for the Appium server, to the path of ' +
   'a library';
 
+/** What to install for the audio track */
+const INSTALL_FDK_AAC =
+  'For audio in video streams install FDK AAC: libfdk-aac2 with apt (in universe on Ubuntu, in non-free on Debian), ' +
+  'or fdk-aac-free with dnf on Fedora and the RHEL family. Or set APPIUM_LINUX_FDK_AAC, also for the Appium server, ' +
+  'to the path of a library';
+
 /**
  * Checks that the streamer, which streams the screen through PipeWire, runs and has a way to stream in this session.
  * It is optional: without it the screen is streamed as screenshots, which are taken one after the other.
@@ -116,6 +122,47 @@ export class OptionalScreenVideoCheck extends OptionalSessionCheck {
 
 /** Instance registered in the driver's doctor checks; its name puts it right after the screen stream check */
 export const optionalScreenVideoCheck = new OptionalScreenVideoCheck();
+
+/**
+ * Checks that the streamer can add audio to H.264 video, which needs the FDK AAC library of the host. Whether there is an
+ * audio output to record shows only when a stream starts.
+ */
+export class OptionalScreenVideoSoundCheck extends OptionalSessionCheck {
+  constructor(private readonly startStreamer: StartCheckedStreamer = startBundledStreamer) {
+    super();
+  }
+
+  /** Runs the check */
+  async diagnose(): Promise<DoctorCheckResult> {
+    const started = this.startStreamer(this.log);
+    if (!started) {
+      return doctor.okOptional('Skipped: there is no streamer, which audio needs (see the screen stream check)');
+    }
+    try {
+      const {audio, audioUnavailable} = await started.process.request<{
+        audio?: object | false | null;
+        audioUnavailable?: string | null;
+      }>('capabilities');
+      return audio
+        ? doctor.okOptional('The streamer can add AAC audio to video, with FDK AAC')
+        : doctor.nokOptional(
+            `No audio in video streams: ${audioUnavailable ?? 'this streamer cannot encode it; update or rebuild it'}`,
+          );
+    } catch {
+      return doctor.okOptional('Skipped: the streamer does not run (see the screen stream check)');
+    } finally {
+      await started.process.stop();
+    }
+  }
+
+  /** @returns What the user should do to make the check pass */
+  async fix(): Promise<string> {
+    return INSTALL_FDK_AAC;
+  }
+}
+
+/** Instance registered in the driver's doctor checks; its name puts it right after the screen video check */
+export const optionalScreenVideoSoundCheck = new OptionalScreenVideoSoundCheck();
 
 function startBundledStreamer(log: AppiumLogger): ReturnType<StartCheckedStreamer> {
   const path = resolveStreamerPath();

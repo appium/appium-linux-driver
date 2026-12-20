@@ -3,21 +3,22 @@ title: Screen stream
 ---
 
 [`linux: startMediaStream`](../reference/execute-methods.md#linux-startmediastream) streams the screen live to the client
-as JPEG pictures or H.264 video in [BiDi](https://w3c.github.io/webdriver-bidi/) events. The events are those of the
-`appium:mediaStream` module of the Android drivers, so a client that reads one reads the other. There is no audio yet.
+as JPEG pictures or H.264 video, with [audio](#audio) if wanted, in [BiDi](https://w3c.github.io/webdriver-bidi/) events.
+The events are those of the `appium:mediaStream` module of the Android drivers, so a client that reads one reads the
+other.
 
 The session needs the `webSocketUrl: true` capability. To receive the stream:
 
 1. Open the BiDi connection that `webSocketUrl` of the session capabilities gives.
 2. Send `session.subscribe` for `appium:mediaStream`, with no `contexts`: the units have no context, so a subscription
    for one context gets none.
-3. Call `linux: startMediaStream`, with `kind: 'video'` for H.264. Stop with `linux: stopMediaStream`, or with the end
+3. Call `linux: startMediaStream`, with `kind: 'video'` for H.264, and `audio: true` for sound along with it. Stop with `linux: stopMediaStream`, or with the end
    of the session.
 
 | Event | Parameters |
 | -- | -- |
-| `appium:mediaStream.started` | The result of `linux: startMediaStream`: `streamId`, `kind`, `tracks`, `codec`, `event`, `capture`, `width`, `height` |
-| `appium:mediaStream.units` | `streamId`, `units` (each `{track, seq, ts, key, data}`; `track` is `jpeg` or `video`, `data` the base64 of the JPEG or the H.264, `ts` the microseconds since the start) and `dropped` |
+| `appium:mediaStream.started` | The result of `linux: startMediaStream`: `streamId`, `kind`, `tracks`, `codec`, `event`, `capture`, `width`, `height`, `audio` |
+| `appium:mediaStream.units` | `streamId`, `units` (each `{track, seq, ts, key, data}`; `track` is `jpeg`, `video` or `audio`, `data` the base64 of the JPEG, H.264 or AAC, `ts` the microseconds since the start) and `dropped`. An event holds the units of one track |
 | `appium:mediaStream.formatChanged` | `streamId`, `width`, `height`: whenever the size changes, and for `jpeg` also with the first picture |
 | `appium:mediaStream.ended` | `streamId` and the `reason`: `stopped`, `session ended`, the reason that the compositor or the streamer gave, or `error: ...` |
 
@@ -56,6 +57,30 @@ for its own binary, not for a build of a distribution.
 
 `appium driver doctor linux` tells whether the streamer finds the library.
 
+## Audio
+
+With `audio: true`, a `video` stream has a second track, `audio`, of what the default audio output of the session plays,
+never of a microphone (with WirePlumber before 0.5, a mixer tool on the host can still move the recording to one). As
+with the Android drivers, its units are AAC-LC frames in ADTS, 44.1 kHz, mono, at 64 kbit/s, and `audio` in the result
+is `{sampleRate, channels}`. The `ts` of both tracks is on one clock. Join the `data` of the track to get a file that
+players read, for example `ffmpeg -f aac -i sound.aac -c copy sound.m4a`.
+
+The frames go on also when the output is silent, and while the screen does not change. Appium skips none of them for a
+slow client; one that does not keep up is disconnected in the end. The stream does not start without an audio output. If
+the only one goes away during the stream, the audio stops and goes on with the next one, and `ts` shows the gap.
+
+It needs [FDK AAC](https://github.com/mstorsjo/fdk-aac) on the host; `linux: getMediaStreamCapabilities` tells whether
+`audio` works, and if not, why:
+
+| Distribution | Command |
+| -- | -- |
+| Ubuntu | `sudo apt install libfdk-aac2` (in `universe`) |
+| Debian | `sudo apt install libfdk-aac2` (in `non-free`) |
+| Fedora, RHEL family | `sudo dnf install fdk-aac-free` |
+
+To use another library, set `APPIUM_LINUX_FDK_AAC` to its path for the Appium server. `appium driver doctor linux` tells
+whether the streamer finds it.
+
 ## How the pictures are made
 
 The driver takes the first way that works in the session; `capture` in the result tells which. Video needs the first.
@@ -85,7 +110,7 @@ video.
 ## Options
 
 `fps` is 15 by default for `jpeg` and 30 for `video`, and at most 60. `quality` sets the JPEG quality, `bitrate` that of
-the video (see below), and `scale` shrinks the pictures, which saves bandwidth but not the work of the compositor. `displayId` streams one display instead of the whole screen. See
+the video (see below), `audio` adds [the audio track](#audio), and `scale` shrinks the pictures, which saves bandwidth but not the work of the compositor. `displayId` streams one display instead of the whole screen. See
 [`linux: startMediaStream`](../reference/execute-methods.md#linux-startmediastream).
 
 ## What is sent
@@ -99,7 +124,7 @@ the video (see below), and `scale` shrinks the pictures, which saves bandwidth b
   CPU.
 - A picture of `jpeg` that equals the last one is not sent again, except once per `idleHeartbeatMs` and to the first client that
   subscribes, so a screen that does not change costs no bandwidth.
-- The units are droppable: a client that reads too slowly skips pictures, or video up to the next keyframe. `dropped`
+- The pictures and the video are droppable: a client that reads too slowly skips pictures, or video up to the next keyframe. `dropped`
   counts the skipped `units` events (for video one holds the units of up to `batchMs`) on a best-effort basis, and can come
   with a later unit or never, so use the gaps of `seq` to find the missing units.
 - The stream ends with the session, when the compositor closes it, or, for `screenshots`, after five failed pictures in a row. Only one

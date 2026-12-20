@@ -34,6 +34,8 @@ struct SlotState {
     behind: bool,
     /// Whether the picture that was given out last was one given again
     repeating: bool,
+    /// When the first picture came, which the clock of the units starts at
+    origin: Option<Instant>,
     /// When a picture was last given out, and its time, to tell the time of one that is given out again
     last: Option<(Instant, i64)>,
     /// The time of the first picture, which the clock of the units starts at
@@ -94,6 +96,7 @@ impl Slot {
                 key_wanted: false,
                 behind: false,
                 repeating: false,
+                origin: None,
                 last: None,
                 base_pts: None,
                 next_allowed: Instant::now(),
@@ -110,6 +113,7 @@ impl Slot {
             state.keep_memory(frame.data);
             return;
         }
+        state.origin.get_or_insert_with(Instant::now);
         if let Some(replaced) = state.frame.replace(frame) {
             state.keep_memory(replaced.data);
         }
@@ -136,6 +140,11 @@ impl Slot {
     /// @returns Why the stream ended, if it did
     pub fn reason(&self) -> Option<String> {
         self.state.lock().unwrap().closed.clone()
+    }
+
+    /// @returns When the time of the units is 0, once the first picture has come
+    pub fn get_origin(&self) -> Option<Instant> {
+        self.state.lock().unwrap().origin
     }
 
     /// Asks for a keyframe: the next picture, or the last one again if none comes

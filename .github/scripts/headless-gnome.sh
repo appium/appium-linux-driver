@@ -46,7 +46,15 @@ done
 [ ${#monitors[@]} -gt 0 ] || monitors=(--virtual-monitor 1280x800)
 # Streaming the screen needs PipeWire and the session manager that links its streams, which a desktop starts with systemd
 if command -v pipewire >/dev/null && command -v wireplumber >/dev/null; then
-  pipewire >"${PIPEWIRE_LOG:-/tmp/pipewire.log}" 2>&1 &
+  # An output whose sound the stream can record, as a container has no sound card
+  pw_config="$(mktemp -d)"
+  mkdir -p "$pw_config/pipewire/pipewire.conf.d"
+  cat >"$pw_config/pipewire/pipewire.conf.d/null-sink.conf" <<'EOF_CONF'
+context.objects = [
+  { factory = adapter args = { factory.name = support.null-audio-sink node.name = null-sink media.class = Audio/Sink audio.position = [ FL FR ] } }
+]
+EOF_CONF
+  XDG_CONFIG_HOME="$pw_config" pipewire >"${PIPEWIRE_LOG:-/tmp/pipewire.log}" 2>&1 &
   pw_pids="$!"
   wireplumber >"${WIREPLUMBER_LOG:-/tmp/wireplumber.log}" 2>&1 &
   pw_pids="$pw_pids $!"

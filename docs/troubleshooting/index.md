@@ -22,6 +22,7 @@ and asks the compositor. If the helper check fails, the doctor offers to build t
 | KDE authorization, KDE decoration | The [desktop file](../guides/compositor-setup.md#kde-desktop-file) is in place (it says to run `configure-kde-session` if not), and KWin has a decoration theme |
 | Screen stream | The streamer runs, and which compositor it can stream, or why it cannot |
 | Screen video | The streamer finds [OpenH264](../guides/screencast.md#openh264), which H.264 video needs, or what to install |
+| Screen video sound | The streamer finds FDK AAC, which the [audio track](../guides/screencast.md#audio) needs, or what to install |
 | Session channels | Asks the compositor for input, windows, a one-pixel screenshot and the clipboard, and shows the backend of each or why it is not available. The clipboard text is not shown. Each request may take up to 25 s |
 
 ## "DBUS_SESSION_BUS_ADDRESS is not set"
@@ -43,6 +44,9 @@ Up to KWin 6.7, KWin gives screenshots and input only to a program whose desktop
   the second comes from `noopenh264`, a stand-in without a codec.
 - **"The streamer is not installed"**, or a reason of the compositor: see
   [how the pictures are made](../guides/screencast.md#how-the-pictures-are-made).
+- With `audio: true`, **"FDK AAC is not installed"**: install [FDK AAC](../guides/screencast.md#audio).
+- With `audio: true`, **"cannot record the sound: no target node available"**: the session has no audio output. A
+  headless one can have a null sink, as `.github/scripts/headless-gnome.sh` of the driver makes.
 
 ## "did not appear on the AT-SPI bus"
 

@@ -2,10 +2,12 @@
 //! needs no libpipewire: the driver starts this one only for a stream, and takes screenshots as before if it is missing
 //! or the session has no way to stream. See `protocol.rs` for the wire; `stream.rs` for what a stream is.
 //!
-//! What it makes is units of tracks (`jpeg` or `video`, which is H.264), with the fields of the units of
-//! `appium:mediaStream`, so that an audio track can join them with an encoder of its own and no change of the protocol.
+//! What it makes is units of tracks (`jpeg`, `video`, which is H.264, and `audio`, which is AAC), with the fields of the
+//! units of `appium:mediaStream`.
 
+mod audio;
 mod encoder;
+mod fdk;
 mod frame;
 mod h264;
 mod openh264;
@@ -21,6 +23,8 @@ mod raster;
 
 #[cfg(target_os = "linux")]
 mod pw;
+#[cfg(target_os = "linux")]
+mod pw_audio;
 #[cfg(target_os = "linux")]
 mod screen;
 
@@ -130,6 +134,7 @@ fn capabilities() -> Value {
         .copied()
         .filter(|&c| c != "h264" || h264.is_ok())
         .collect();
+    let aac = fdk::Library::load();
     json!({
         "video": {
             "codecs": codecs,
@@ -141,7 +146,12 @@ fn capabilities() -> Value {
             })),
             "h264Unavailable": h264.as_ref().err(),
         },
-        "audio": false,
+        "audio": aac.as_ref().ok().map(|_| json!({
+            "codecs": params::AUDIO_CODECS,
+            "sampleRate": audio::SAMPLE_RATE,
+            "channels": audio::CHANNELS,
+        })),
+        "audioUnavailable": aac.as_ref().err(),
         "source": source.as_ref().ok(),
         "unavailable": source.as_ref().err(),
     })
@@ -209,7 +219,10 @@ mod tests {
         };
         assert_eq!(caps["video"]["codecs"], json!(expected));
         assert_eq!(caps["video"]["h264Unavailable"].is_string(), !with_h264);
-        assert_eq!(caps["audio"], json!(false));
+        assert_eq!(
+            caps["audioUnavailable"].is_string(),
+            !caps["audio"].is_object()
+        );
     }
 
     #[test]
@@ -218,7 +231,7 @@ mod tests {
         let area = json!({"x": 0, "y": 0, "width": 100, "height": 100});
         for params in [
             json!({"stream": "s", "area": area, "video": {"codec": "hevc", "fps": 30}}),
-            json!({"stream": "s", "area": area, "video": {"codec": "jpeg", "fps": 30}, "audio": {}}),
+            json!({"stream": "s", "area": area, "video": {"codec": "jpeg", "fps": 30}, "audio": {"codec": "aac"}}),
             json!({"stream": "s", "area": area, "video": {"codec": "jpeg", "fps": 0}}),
             json!({"stream": "s"}),
         ] {

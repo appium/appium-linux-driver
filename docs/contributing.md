@@ -33,7 +33,8 @@ npm run lint && npm run format:check
 cargo test --workspace --manifest-path native/Cargo.toml   # the streamer needs libpipewire-0.3-dev and libclang-dev
 ```
 
-The H.264 tests of the streamer need OpenH264 (`libopenh264-dev`), and pass without running if there is none.
+The codec tests of the streamer need OpenH264 (`libopenh264-dev`) and FDK AAC (`libfdk-aac2`), and pass without running
+if there is none.
 
 Functional tests need a Linux session with AT-SPI and GNOME Calculator. The easiest way is a container, which also works
 on macOS (see [Developing in a container](development-container.md) for the setup):

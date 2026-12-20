@@ -31,7 +31,7 @@ offers to build it from source, which needs Rust 1.89 or newer. `APPIUM_LINUX_HE
 The [screen stream](../guides/screencast.md) uses a second optional program, `appium-linux-streamer`, shipped prebuilt
 for the same platforms. It needs glibc 2.39 or newer and `libpipewire-0.3.so.0`. Without it the stream takes screenshots
 instead. [H.264 video](../guides/screencast.md#video) also needs the [OpenH264 library](../guides/screencast.md#openh264)
-of the host.
+of the host, and its [audio track](../guides/screencast.md#audio) FDK AAC.
 
 `appium driver doctor linux` checks all of this.
 

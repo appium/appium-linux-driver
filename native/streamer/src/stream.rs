@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 use serde_json::{json, Value};
 
+use crate::audio::{CHANNELS, SAMPLE_RATE};
 use crate::params::StartParams;
 use crate::pipeline::Emit;
 
@@ -73,13 +74,23 @@ impl Stream {
 
 /// What the client gets for a started stream
 fn start_info(width: usize, height: usize, source: &str, params: &StartParams) -> Value {
-    json!({
+    let video = if params.video.codec == "jpeg" {
+        "jpeg"
+    } else {
+        "video"
+    };
+    let mut info = json!({
         "stream": params.stream,
-        "tracks": [if params.video.codec == "jpeg" { "jpeg" } else { "video" }],
+        "tracks": [video],
         "width": width,
         "height": height,
         "source": source,
-    })
+    });
+    if params.audio.is_some() {
+        info["tracks"] = json!([video, "audio"]);
+        info["audio"] = json!({"sampleRate": SAMPLE_RATE, "channels": CHANNELS});
+    }
+    info
 }
 
 #[cfg(target_os = "linux")]
@@ -89,13 +100,16 @@ mod linux {
     use std::time::Duration;
 
     use super::*;
+    use crate::audio::Recorder;
     use crate::encoder::{make_video_encoder, parallelism};
     use crate::pipeline::{run_encoders, Slot};
     use crate::protocol::notification;
-    use crate::{pw, screen};
+    use crate::{fdk, pw, screen};
 
     /// How long the compositor may take to send the first picture
     const FIRST_PICTURE_TIMEOUT: Duration = Duration::from_secs(10);
+    /// How long after that the default output may take to give sound, silence included
+    const FIRST_SOUND_TIMEOUT: Duration = Duration::from_secs(3);
 
     pub struct Running {
         slot: Arc<Slot>,
@@ -136,15 +150,39 @@ mod linux {
             .collect::<Result<Vec<_>, _>>()
             // The codec has been checked: what is missing is on the host
             .map_err(StartError::Unavailable)?;
+        let sound_encoder = params
+            .audio
+            .as_ref()
+            .map(|_| fdk::Library::load().and_then(|library| fdk::Encoder::new(&library)))
+            .transpose()
+            .map_err(StartError::Unavailable)?;
         let screen = screen::open(params.area).map_err(StartError::Unavailable)?;
         let interval = Duration::from_micros(1_000_000 / u64::from(params.video.fps));
         let slot = Arc::new(Slot::new(interval));
         let done = Arc::new(AtomicBool::new(false));
         let (first_tx, first_rx) = channel();
 
+        let (heard_tx, heard_rx) = channel();
+        let audio = sound_encoder
+            .map(|encoder| {
+                Recorder::new(
+                    Box::new(encoder),
+                    slot.clone(),
+                    params.stream.clone(),
+                    emit.clone(),
+                )
+                .map(|recorder| pw::Audio {
+                    recorder,
+                    heard: heard_tx,
+                })
+            })
+            .transpose()
+            .map_err(|e| StartError::Failed(format!("cannot start a thread: {e}")))?;
+
         let encoding = spawn_encoding(params, encoders, &slot, &done, emit, first_tx)?;
         let (control, receiver) = pipewire::channel::channel::<pw::Command>();
-        let receiving = match spawn_receiving(&slot, screen.node, params.video.fps, receiver) {
+        let receiving = match spawn_receiving(&slot, screen.node, params.video.fps, receiver, audio)
+        {
             Ok(thread) => thread,
             Err(e) => {
                 // The encoder waits for pictures that will not come
@@ -160,6 +198,9 @@ mod linux {
             _screen: screen,
         };
         let (width, height) = await_first_picture(&mut running, &first_rx)?;
+        if params.audio.is_some() {
+            await_first_sound(&mut running, &heard_rx)?;
+        }
         let info = start_info(width, height, running._screen.source, params);
         Ok((running, done, info))
     }
@@ -195,15 +236,31 @@ mod linux {
         node: u32,
         fps: u32,
         receiver: pipewire::channel::Receiver<pw::Command>,
+        audio: Option<pw::Audio>,
     ) -> Result<JoinHandle<()>, StartError> {
         let slot = slot.clone();
         thread::Builder::new()
             .name("pipewire".into())
-            .spawn(move || match pw::run(node, fps, &slot, receiver) {
+            .spawn(move || match pw::run(node, fps, &slot, receiver, audio) {
                 Ok(()) => slot.close("ended"),
                 Err(reason) => slot.close(format!("error: {reason}")),
             })
             .map_err(|e| StartError::Failed(format!("cannot start a thread: {e}")))
+    }
+
+    /// Waits for the default output to give sound; stops the stream if it does not
+    fn await_first_sound(running: &mut Running, heard: &Receiver<()>) -> Result<(), StartError> {
+        if heard.recv_timeout(FIRST_SOUND_TIMEOUT).is_ok() {
+            return Ok(());
+        }
+        let message = running.slot.reason().unwrap_or_else(|| {
+            format!(
+                "no sound can be recorded: the default audio output gave none within {} s; is there one?",
+                FIRST_SOUND_TIMEOUT.as_secs()
+            )
+        });
+        running.stop_in_place();
+        Err(StartError::Unavailable(message))
     }
 
     /// Waits for the size of the first picture; stops the stream if it does not come

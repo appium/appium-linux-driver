@@ -1,12 +1,13 @@
-//! What a client asks `start` for. The request names the tracks: a video track with the codec that encodes it, and later
-//! an audio track. Asking for a codec that does not exist is answered with what there is, so that a client can fall back.
+//! What a client asks `start` for. The request names the tracks: a video track with the codec that encodes it, and an
+//! audio track if wanted. Asking for a codec that does not exist is answered with what there is, so that a client can fall back.
 
 use serde::Deserialize;
-use serde_json::Value;
 
 /// The codecs of the video track that this streamer can encode
 /// `h264` also needs OpenH264 on the host
 pub const VIDEO_CODECS: &[&str] = &["jpeg", "h264"];
+/// The codecs of the audio track, which needs FDK AAC on the host
+pub const AUDIO_CODECS: &[&str] = &["aac"];
 /// The most pictures per second that a stream may ask for
 pub const MAX_FPS: u32 = 240;
 const MAX_SIDE: u32 = 100_000;
@@ -40,6 +41,13 @@ pub struct VideoSpec {
     pub scale: Option<u8>,
 }
 
+/// The sound that is asked for with the video
+#[derive(Deserialize, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct AudioSpec {
+    pub codec: String,
+}
+
 #[derive(Deserialize, Debug)]
 #[serde(deny_unknown_fields)]
 pub struct StartParams {
@@ -47,9 +55,9 @@ pub struct StartParams {
     pub stream: String,
     pub area: Area,
     pub video: VideoSpec,
-    /// Not supported yet; a request that has it is refused instead of streamed without sound
+    /// What the default output plays, along with `h264` video
     #[serde(default)]
-    pub audio: Option<Value>,
+    pub audio: Option<AudioSpec>,
 }
 
 impl StartParams {
@@ -64,10 +72,19 @@ impl StartParams {
                 "the area must be 1 to {MAX_SIDE} pixels wide and high"
             ));
         }
-        if self.audio.is_some() {
-            return Err("an audio track is not supported yet".into());
-        }
         let video = &self.video;
+        if let Some(audio) = &self.audio {
+            if !AUDIO_CODECS.contains(&audio.codec.as_str()) {
+                return Err(format!(
+                    "the audio codec '{}' is not supported; this streamer has: {}",
+                    audio.codec,
+                    AUDIO_CODECS.join(", ")
+                ));
+            }
+            if video.codec != "h264" {
+                return Err("an audio track comes with h264 video only".into());
+            }
+        }
         if !VIDEO_CODECS.contains(&video.codec.as_str()) {
             return Err(format!(
                 "the video codec '{}' is not supported; this streamer has: {}",
@@ -97,7 +114,7 @@ impl StartParams {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
+    use serde_json::{json, Value};
 
     fn params(video: Value) -> Result<StartParams, serde_json::Error> {
         serde_json::from_value(json!({
@@ -128,10 +145,17 @@ mod tests {
     }
 
     #[test]
-    fn refuses_an_audio_track_instead_of_streaming_without_it() {
-        let mut with_audio = params(json!({"codec": "jpeg", "fps": 5})).unwrap();
-        with_audio.audio = Some(json!({}));
-        assert!(with_audio.validate().unwrap_err().contains("audio"));
+    fn takes_an_aac_track_with_h264_video_only() {
+        let validate = |video: &str, audio: &str| {
+            let mut with_audio = params(json!({"codec": video, "fps": 5})).unwrap();
+            with_audio.audio = Some(AudioSpec {
+                codec: audio.into(),
+            });
+            with_audio.validate()
+        };
+        assert!(validate("h264", "aac").is_ok());
+        assert!(validate("h264", "opus").unwrap_err().contains("'opus'"));
+        assert!(validate("jpeg", "aac").unwrap_err().contains("h264"));
     }
 
     #[test]

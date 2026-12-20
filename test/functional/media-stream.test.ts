@@ -121,4 +121,34 @@ describe('LinuxDriver - screen stream over BiDi', {timeout: TEST_TIMEOUT}, () =>
       await bidi.waitForEvent('appium:mediaStream.ended');
     },
   );
+
+  it('adds AAC audio of the default output to the video', {skip: !process.env.APPIUM_LINUX_STREAMER}, async (t) => {
+    const capabilities = (await driver.executeScript('linux: getMediaStreamCapabilities', [])) as {
+      audio: boolean;
+      audioUnavailable?: string;
+    };
+    if (!capabilities.audio) {
+      t.skip(capabilities.audioUnavailable);
+      return;
+    }
+    bidi = await BidiClient.connect(String(driver.capabilities.webSocketUrl));
+    await bidi.send('session.subscribe', {events: ['appium:mediaStream']});
+
+    const info = (await driver.executeScript('linux: startMediaStream', [{kind: 'video', audio: true}])) as {
+      streamId: string;
+      tracks: string[];
+      audio: {sampleRate: number; channels: number};
+    };
+    assert.deepEqual(info.tracks, ['video', 'audio']);
+    assert.deepEqual(info.audio, {sampleRate: 44100, channels: 1});
+
+    // Silence is sound too: the frames come whether anything plays or not
+    const audio = await bidi.waitForEvent('appium:mediaStream.units', (p) => p.units[0].track === 'audio');
+    // The syncword of an ADTS header
+    const data = Buffer.from(audio.units[0].data, 'base64');
+    assert.deepEqual([data[0], data[1] & 0xf0], [0xff, 0xf0]);
+
+    await driver.executeScript('linux: stopMediaStream', [{streamId: info.streamId}]);
+    await bidi.waitForEvent('appium:mediaStream.ended');
+  });
 });

@@ -3,6 +3,7 @@ import {randomUUID} from 'node:crypto';
 import type {AppiumLogger} from '@appium/types';
 
 import type {
+  AudioFormat,
   MediaTrack,
   MediaUnit,
   UnitStreamer,
@@ -17,6 +18,8 @@ import type {HelperNotification} from './protocol.js';
 export const STREAMER_PROTOCOL = 1;
 /** The protocol that video needs */
 export const VIDEO_STREAMER_PROTOCOL = 2;
+/** The protocol that an audio track needs */
+export const AUDIO_STREAMER_PROTOCOL = 3;
 /** What to stream; the stream domain owns the shape, so that the feed and the client cannot drift apart */
 export type ScreenStreamRequest = UnitStreamRequest;
 /** A piece of a track, with the fields of the units of `appium:mediaStream` */
@@ -26,12 +29,14 @@ export type ScreenStreamHandlers = UnitStreamHandlers;
 /** What the caller of `open` gets to control the stream with */
 export type ScreenStreamHandle = UnitStreamHandle;
 
-/** What the streamer can do with video in this session */
-export interface VideoStreamSupport {
+/** What the streamer can do with video and audio in this session */
+export interface StreamSupport {
   /** The H.264 encoder and the largest picture that it takes; null if there is none */
   h264: {encoder: string; maxWidth: number; maxHeight: number} | null;
   /** Why there is no video; null if there is */
   unavailable: string | null;
+  /** Why video cannot have an audio track; null if it can */
+  audioUnavailable: string | null;
 }
 
 /** The streamer cannot stream here: it is not installed, or the session or the compositor has no way */
@@ -69,30 +74,39 @@ export function createStreamerLauncher(log: () => AppiumLogger): StreamerLaunche
 export class ScreenStreamer implements UnitStreamer {
   constructor(private readonly launch: StreamerLauncher) {}
 
-  /** @returns What the streamer says it can do with video; never rejects, as a failure is why there is none */
-  async getVideoSupport(): Promise<VideoStreamSupport> {
+  /** @returns What the streamer says it can do with video and audio; never rejects, as a failure is why there is none */
+  async getStreamSupport(): Promise<StreamSupport> {
     const process = this.launch();
     if (!process) {
-      return {h264: null, unavailable: 'The streamer is not installed'};
+      return describeNoVideo('The streamer is not installed');
     }
     try {
       const {protocol} = await process.request<{protocol?: number}>('version');
       if (typeof protocol !== 'number' || protocol < VIDEO_STREAMER_PROTOCOL) {
-        return {h264: null, unavailable: 'The streamer is too old for video; update or rebuild it'};
+        return describeNoVideo('The streamer is too old for video; update or rebuild it');
       }
-      const {video, unavailable} = await process.request<{
-        video?: {h264?: VideoStreamSupport['h264']; h264Unavailable?: string | null};
+      const {video, audio, audioUnavailable, unavailable} = await process.request<{
+        video?: {h264?: StreamSupport['h264']; h264Unavailable?: string | null};
+        audio?: object | false | null;
+        audioUnavailable?: string | null;
         unavailable?: string | null;
       }>('capabilities');
       // The compositor first: without it an encoder is of no use
       if (unavailable) {
-        return {h264: null, unavailable};
+        return describeNoVideo(unavailable);
       }
-      return video?.h264
-        ? {h264: video.h264, unavailable: null}
-        : {h264: null, unavailable: video?.h264Unavailable ?? 'The streamer has no H.264 encoder'};
+      if (!video?.h264) {
+        return describeNoVideo(video?.h264Unavailable ?? 'The streamer has no H.264 encoder');
+      }
+      let whyNoAudio: string | null = null;
+      if (protocol < AUDIO_STREAMER_PROTOCOL) {
+        whyNoAudio = 'The streamer is too old for audio; update or rebuild it';
+      } else if (!audio) {
+        whyNoAudio = audioUnavailable ?? 'The streamer has no AAC encoder';
+      }
+      return {h264: video.h264, unavailable: null, audioUnavailable: whyNoAudio};
     } catch (e) {
-      return {h264: null, unavailable: `The streamer failed: ${(e as Error).message}`};
+      return describeNoVideo(`The streamer failed: ${(e as Error).message}`);
     } finally {
       await process.stop().catch(() => {});
     }
@@ -128,13 +142,13 @@ export class ScreenStreamer implements UnitStreamer {
     };
     try {
       const {protocol} = await process.request<{protocol?: number}>('version');
-      const needed = request.video.codec === 'h264' ? VIDEO_STREAMER_PROTOCOL : STREAMER_PROTOCOL;
+      const needed = getNeededProtocol(request);
       if (typeof protocol !== 'number' || protocol < needed) {
         throw new StreamUnavailableError(
           `The streamer speaks protocol ${protocol}, this needs ${needed}; update or rebuild it`,
         );
       }
-      const info = await process.request<{width: number; height: number; source: string}>('start', {
+      const info = await process.request<ScreenStreamHandle['info']>('start', {
         stream,
         ...request,
       });
@@ -148,6 +162,18 @@ export class ScreenStreamer implements UnitStreamer {
           );
     }
   }
+}
+
+/** @returns The support of a streamer or session that makes no video, and so no audio either */
+function describeNoVideo(reason: string): StreamSupport {
+  return {h264: null, unavailable: reason, audioUnavailable: reason};
+}
+
+function getNeededProtocol(request: ScreenStreamRequest): number {
+  if (request.audio) {
+    return AUDIO_STREAMER_PROTOCOL;
+  }
+  return request.video.codec === 'h264' ? VIDEO_STREAMER_PROTOCOL : STREAMER_PROTOCOL;
 }
 
 /** Passes the notifications of one stream on to its handlers, and ignores the others and those after the end */
@@ -190,12 +216,17 @@ function createNotificationHandler(
 function createHandle(
   process: StreamerProcess,
   stream: string,
-  info: {width: number; height: number; source: string},
+  info: ScreenStreamHandle['info'],
   state: {ended: boolean},
   close: () => Promise<void>,
 ): ScreenStreamHandle {
   return {
-    info: {width: info.width, height: info.height, source: info.source},
+    info: {
+      width: info.width,
+      height: info.height,
+      source: info.source,
+      ...(info.audio ? {audio: info.audio satisfies AudioFormat} : {}),
+    },
     setActive: async (active) => {
       if (!state.ended) {
         await process.request('pause', {stream, paused: !active}).catch(() => {});

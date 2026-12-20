@@ -1,6 +1,6 @@
 //! The wire of the streamer: newline-delimited JSON on stdin/stdout, like the helper's (see `lib/helper/protocol.ts`).
 //! A request has an `id` and is answered with a response of that `id`. What a stream produces comes as notifications,
-//! which have no `id`: `unit` (a picture or a piece of video, later also of audio), `format` (the size of the pictures
+//! which have no `id`: `unit` (a picture, or a piece of video or audio), `format` (the size of the pictures
 //! changed) and `ended`. Every notification names its stream, so that one connection can carry several tracks.
 
 use std::io::{self, Write};
@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 /// The version of this protocol; the driver checks it with `version`
-pub const PROTOCOL_VERSION: u32 = 2;
+pub const PROTOCOL_VERSION: u32 = 3;
 
 pub const ERROR_PARSE: i32 = -32700;
 pub const ERROR_METHOD_NOT_FOUND: i32 = -32601;

@@ -30,7 +30,7 @@ model {
       metadata { paths 'lib/actions/**' }
     }
     helper = component 'helper' {
-      description 'Clients of the native sidecars (JSON-RPC over stdio): the helper, with the keyboard and mouse input that goes through it, the window geometry that it reads and changes (and the window that it activates), the screenshots that it takes, the clipboard and the monitors that it lists; and the streamer, which streams the screen through PipeWire'
+      description 'Clients of the native sidecars (JSON-RPC over stdio): the helper, with the keyboard and mouse input that goes through it, the window geometry that it reads and changes (and the window that it activates), the screenshots that it takes, the clipboard and the monitors that it lists; and the streamer, which streams the screen and the sound of the output through PipeWire'
       metadata { paths 'lib/helper/**' }
     }
     webviews = component 'webviews' {
@@ -38,7 +38,7 @@ model {
       metadata { paths 'lib/webviews/**' }
     }
     streams = component 'streams' {
-      description 'Streams of the screen as BiDi events (appium:mediaStream): the units (pictures or video now; audio later) that a feed makes, what is sent of them and to whom, and the one stream of a session; the feeds (screenshots taken one after the other, or the stream of the compositor) know the sidecars only through what they are given'
+      description 'Streams of the screen as BiDi events (appium:mediaStream): the units (pictures, video and audio) that a feed makes, what is sent of them and to whom, and the one stream of a session; the feeds (screenshots taken one after the other, or the stream of the compositor) know the sidecars only through what they are given'
       metadata { paths 'lib/streams/**' }
     }
     doctor = component 'doctor' {

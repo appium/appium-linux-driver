@@ -9,11 +9,13 @@ import type {MediaFeedFactory, MediaStreamInfo, MediaStreamKind} from '../stream
 export interface MediaStreamCapabilities {
   supported: boolean;
   kinds: MediaStreamKind[];
-  /** There is no audio track yet */
+  /** Whether `video` can have an audio track */
   audio: boolean;
   codecs: {h264: VideoEncoderInfo[]; hevc: VideoEncoderInfo[]};
   /** Why `video` is not among the kinds */
   videoUnavailable?: string;
+  /** Why `audio` is false */
+  audioUnavailable?: string;
 }
 
 /** An H.264 encoder, as `MediaStreamCapabilities` lists it */
@@ -37,6 +39,7 @@ declare module '../driver.js' {
       codec?: string,
       bitrate?: number,
       batchMs?: number,
+      audio?: boolean,
     ): Promise<MediaStreamInfo>;
     linuxStopMediaStream(streamId: string): Promise<void>;
     linuxGetMediaStreamCapabilities(): Promise<MediaStreamCapabilities>;
@@ -58,6 +61,7 @@ declare module '../driver.js' {
  * @param codec - `video` only: `h264`, which is the default and the only one
  * @param bitrate - `video` only: bits per second, moved into 100000 to 50000000 (by the size of the pictures by default)
  * @param batchMs - `video` only: send the units that come within this time in one event, 0 to 1000 (40 by default)
+ * @param audio - `video` only: add an AAC track of what the default audio output plays (off by default)
  * @returns The id of the stream, and the size of its pictures
  * @throws {errors.InvalidArgumentError} If an option is invalid, the display does not exist, or a stream runs already
  * @throws {errors.UnsupportedOperationError} If the session has no way to make such a stream
@@ -73,6 +77,7 @@ export async function linuxStartMediaStream(
   codec?: string,
   bitrate?: number,
   batchMs?: number,
+  audio?: boolean,
 ): Promise<MediaStreamInfo> {
   if (kind !== 'jpeg' && kind !== 'video') {
     throw new errors.InvalidArgumentError(`'kind' must be 'jpeg' or 'video', got '${String(kind)}'`);
@@ -92,7 +97,7 @@ export async function linuxStartMediaStream(
   if (kind === 'jpeg') {
     feeds.push((options) => new PollingFeed((frame) => this.helper.screenshotJpeg(target, frame), options, this.log));
   }
-  return await this.streams.start({kind, fps, quality, scale, bitrate, batchMs, idleHeartbeatMs}, feeds);
+  return await this.streams.start({kind, fps, quality, scale, bitrate, batchMs, idleHeartbeatMs, audio}, feeds);
 }
 
 /**
@@ -109,10 +114,10 @@ export async function linuxStopMediaStream(this: LinuxDriver, streamId: string):
 
 /**
  * `linux: getMediaStreamCapabilities`: tells what can be streamed. `jpeg` is always listed, as it falls back to
- * screenshots; `video` needs the streamer, a compositor that it can stream, and OpenH264.
+ * screenshots; `video` needs the streamer, a compositor that it can stream, and OpenH264, and its audio track FDK AAC.
  */
 export async function linuxGetMediaStreamCapabilities(this: LinuxDriver): Promise<MediaStreamCapabilities> {
-  const {h264, unavailable} = await this.streamer.getVideoSupport();
+  const {h264, unavailable, audioUnavailable} = await this.streamer.getStreamSupport();
   const encoders: VideoEncoderInfo[] = h264
     ? [
         {
@@ -127,8 +132,9 @@ export async function linuxGetMediaStreamCapabilities(this: LinuxDriver): Promis
   return {
     supported: true,
     kinds: h264 ? ['jpeg', 'video'] : ['jpeg'],
-    audio: false,
+    audio: audioUnavailable === null,
     codecs: {h264: encoders, hevc: []},
     ...(unavailable ? {videoUnavailable: unavailable} : {}),
+    ...(audioUnavailable ? {audioUnavailable} : {}),
   };
 }
