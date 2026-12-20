@@ -15,6 +15,8 @@ import type {HelperNotification} from './protocol.js';
 
 /** The protocol of the streamer that this driver speaks; a streamer with a lower one is not used */
 export const STREAMER_PROTOCOL = 1;
+/** The protocol that video needs */
+export const VIDEO_STREAMER_PROTOCOL = 2;
 /** What to stream; the stream domain owns the shape, so that the feed and the client cannot drift apart */
 export type ScreenStreamRequest = UnitStreamRequest;
 /** A piece of a track, with the fields of the units of `appium:mediaStream` */
@@ -82,9 +84,12 @@ export class ScreenStreamer implements UnitStreamer {
       if (unavailable) {
         return {h264: null, unavailable};
       }
-      return video?.h264
+      if (!video) {
+        return {h264: null, unavailable: 'The streamer is too old for video; update or rebuild it'};
+      }
+      return video.h264
         ? {h264: video.h264, unavailable: null}
-        : {h264: null, unavailable: video?.h264Unavailable ?? 'The streamer has no H.264 encoder'};
+        : {h264: null, unavailable: video.h264Unavailable ?? 'The streamer has no H.264 encoder'};
     } catch (e) {
       return {h264: null, unavailable: `The streamer failed: ${(e as Error).message}`};
     } finally {
@@ -122,8 +127,11 @@ export class ScreenStreamer implements UnitStreamer {
     };
     try {
       const {protocol} = await process.request<{protocol?: number}>('version');
-      if (typeof protocol !== 'number' || protocol < STREAMER_PROTOCOL) {
-        throw new StreamUnavailableError(`The streamer speaks protocol ${protocol}, this needs ${STREAMER_PROTOCOL}`);
+      const needed = request.video.codec === 'h264' ? VIDEO_STREAMER_PROTOCOL : STREAMER_PROTOCOL;
+      if (typeof protocol !== 'number' || protocol < needed) {
+        throw new StreamUnavailableError(
+          `The streamer speaks protocol ${protocol}, this needs ${needed}; update or rebuild it`,
+        );
       }
       const info = await process.request<{width: number; height: number; source: string}>('start', {
         stream,

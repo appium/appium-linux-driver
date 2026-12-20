@@ -390,8 +390,11 @@ export class MediaStream {
       this.episodeDropped = 0;
     }
     if (isVideo) {
-      // Appium skips the video up to a keyframe: ask for one, and do not slow the capture, as no unit can be left out
-      this.keyFrames.request();
+      // Appium skips the video up to a keyframe: ask for one, and do not slow the capture, as no unit can be left out.
+      // It says `recovered` as that keyframe goes out, which needs no other.
+      if (event.state === 'dropping') {
+        this.keyFrames.request();
+      }
     } else {
       this.congested = event.state === 'dropping';
     }

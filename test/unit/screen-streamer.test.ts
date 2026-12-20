@@ -95,6 +95,20 @@ describe('ScreenStreamer', () => {
     assert.ok(process.stream.length > 8);
   });
 
+  it('asks to update a streamer that is too old for video, which still makes pictures', async () => {
+    const process = new FakeProcess();
+    const streamer = new ScreenStreamer(() => process);
+    const video = {...REQUEST, video: {codec: 'h264' as const, fps: 30}};
+    await assert.rejects(
+      streamer.open(video, handlers().handlers),
+      (e) => e instanceof StreamUnavailableError && /update or rebuild/.test(e.message),
+    );
+    await streamer.open(REQUEST, handlers().handlers);
+    process.protocol = 2;
+    await streamer.open(video, handlers().handlers);
+    assert.match((await streamer.getVideoSupport()).unavailable ?? '', /too old for video/);
+  });
+
   it('passes on the units, the sizes and the end of its stream, and no other', async () => {
     const process = new FakeProcess();
     const {units, formats, ended, handlers: h} = handlers();

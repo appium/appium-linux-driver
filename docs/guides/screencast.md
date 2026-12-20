@@ -85,15 +85,20 @@ video.
 ## Options
 
 `fps` is 15 by default for `jpeg` and 30 for `video`, and at most 60. `quality` sets the JPEG quality, `bitrate` that of
-the video, and `scale` shrinks the pictures, which saves bandwidth but not the work of the compositor. `displayId` streams one display instead of the whole screen. See
+the video (see below), and `scale` shrinks the pictures, which saves bandwidth but not the work of the compositor. `displayId` streams one display instead of the whole screen. See
 [`linux: startMediaStream`](../reference/execute-methods.md#linux-startmediastream).
 
 ## What is sent
 
-- A screen that does not change makes no video, except a keyframe that a client needs.
+- A screen that does not change makes no video, except a keyframe that a client needs, and the last picture if it was
+  left out.
+- The encoder holds `bitrate` roughly, by leaving out pictures: a screen that changes a lot gives fewer than `fps`, and
+  after a keyframe of a screen full of detail there may be a gap: about a second at 1080p and several at 4K, with the
+  default `bitrate`. A higher `bitrate` or a lower `scale` helps. A large screen may not reach `fps` either, as the encoder runs on the CPU.
 - A picture of `jpeg` that equals the last one is not sent again, except once per `idleHeartbeatMs` and to the first client that
   subscribes, so a screen that does not change costs no bandwidth.
-- The units are droppable: a client that reads too slowly skips pictures, or video up to the next keyframe. `dropped` counts them on a best-effort basis,
-  and can come with a later unit or never, so use the gaps of `seq` to find the missing pictures.
+- The units are droppable: a client that reads too slowly skips pictures, or video up to the next keyframe. `dropped`
+  counts the skipped `units` events (for video one holds the units of up to `batchMs`) on a best-effort basis, and can come
+  with a later unit or never, so use the gaps of `seq` to find the missing units.
 - The stream ends with the session, when the compositor closes it, or, for `screenshots`, after five failed pictures in a row. Only one
   stream runs per session. It works in a web view context and on a [forwarded BiDi connection](hybrid.md#bidi) too.

@@ -1,6 +1,8 @@
 //! Pixels as RGB, and their size and encoding as JPEG. The helper (for a screenshot) and the streamer (for the pictures
 //! of a stream) both use it, through a `#[path]` module, so that a picture is the same from either.
 
+use std::thread;
+
 use jpeg_encoder::{ColorType, Encoder};
 
 /// The largest side that a JPEG can have
@@ -51,30 +53,73 @@ fn scale_down(raster: Raster, scale: u8) -> Raster {
     shrink(raster, width, height)
 }
 
+/// A smaller picture is shrunk in no time, and needs no threads
+const MIN_PIXELS_FOR_THREADS: usize = 2_000_000;
+const MAX_THREADS: usize = 4;
+
 /// Shrinks the picture to a size that is not larger than its own, each new pixel being the mean of the pixels that it covers
 pub fn shrink(raster: Raster, width: usize, height: usize) -> Raster {
     if (width, height) == (raster.width, raster.height) {
         return raster;
     }
-    let mut rgb = Vec::with_capacity(width * height * 3);
-    for y in 0..height {
+    // Sums a row of the source at a time, and multiplies by a reciprocal instead of dividing each pixel
+    let columns: Vec<(usize, usize)> = (0..width).map(|x| span(x, width, raster.width)).collect();
+    let mut rgb = vec![0; width * height * 3];
+    // A large picture is shrunk in bands of lines, one for each thread
+    let threads = if raster.width * raster.height < MIN_PIXELS_FOR_THREADS {
+        1
+    } else {
+        thread::available_parallelism().map_or(1, |n| n.get().min(MAX_THREADS))
+    };
+    let lines = height.div_ceil(threads).max(1);
+    thread::scope(|scope| {
+        for (band, part) in rgb.chunks_mut(lines * width * 3).enumerate() {
+            let (raster, columns) = (&raster, &columns);
+            scope.spawn(move || shrink_lines(raster, columns, height, band * lines, part));
+        }
+    });
+    Raster { width, height, rgb }
+}
+
+/// Makes the lines of `part`, the first of which is the `top`-th of a picture that is `height` lines high
+fn shrink_lines(
+    raster: &Raster,
+    columns: &[(usize, usize)],
+    height: usize,
+    top: usize,
+    part: &mut [u8],
+) {
+    let width = columns.len();
+    let narrowest = raster.width / width;
+    let stride = raster.width * 3;
+    let mut sums = vec![0u32; width * 3];
+    for (y, line) in (top..).zip(part.chunks_exact_mut(width * 3)) {
         let (y0, y1) = span(y, height, raster.height);
-        for x in 0..width {
-            let (x0, x1) = span(x, width, raster.width);
-            let mut sum = [0usize; 3];
-            for row in y0..y1 {
-                for column in x0..x1 {
-                    let at = (row * raster.width + column) * 3;
-                    for (total, value) in sum.iter_mut().zip(&raster.rgb[at..at + 3]) {
-                        *total += usize::from(*value);
-                    }
+        sums.fill(0);
+        for row in raster.rgb[y0 * stride..y1 * stride].chunks_exact(stride) {
+            for (sum, &(x0, x1)) in sums.chunks_exact_mut(3).zip(columns) {
+                for pixel in row[x0 * 3..x1 * 3].chunks_exact(3) {
+                    sum[0] += u32::from(pixel[0]);
+                    sum[1] += u32::from(pixel[1]);
+                    sum[2] += u32::from(pixel[2]);
                 }
             }
-            let count = (y1 - y0) * (x1 - x0);
-            rgb.extend(sum.iter().map(|total| ((total + count / 2) / count) as u8));
+        }
+        // A column covers `narrowest` pixels of the source, or one more
+        let counts = [narrowest, narrowest + 1].map(|n| ((y1 - y0) * n) as u64);
+        let reciprocals = counts.map(|count| (1u64 << 40).div_ceil(count));
+        for ((pixel, sum), &(x0, x1)) in line
+            .chunks_exact_mut(3)
+            .zip(sums.chunks_exact(3))
+            .zip(columns)
+        {
+            let wider = x1 - x0 - narrowest;
+            for (value, &total) in pixel.iter_mut().zip(sum) {
+                let rounded = u64::from(total) + counts[wider] / 2;
+                *value = ((rounded * reciprocals[wider]) >> 40) as u8;
+            }
         }
     }
-    Raster { width, height, rgb }
 }
 
 /// @returns The pixels of the source that the `index`-th pixel of the target covers; never empty
@@ -87,6 +132,35 @@ fn span(index: usize, target: usize, source: usize) -> (usize, usize) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shrinks_to_the_mean_of_the_pixels_that_each_new_one_covers() {
+        let small = [(36, 22), (19, 11), (10, 7), (3, 2), (1, 1), (37, 5)].map(|to| ((37, 23), to));
+        // The last is large enough to be shrunk in bands
+        for ((width, height), (w, h)) in small.into_iter().chain([((1920, 1100), (1280, 733))]) {
+            let rgb: Vec<u8> = (0..width * height * 3)
+                .map(|i| (i * 7919 % 256) as u8)
+                .collect();
+            let source = Raster {
+                width,
+                height,
+                rgb: rgb.clone(),
+            };
+            let shrunk = shrink(source, w, h);
+            for (i, &value) in shrunk.rgb.iter().enumerate() {
+                let (x0, x1) = span(i / 3 % w, w, width);
+                let (y0, y1) = span(i / 3 / w, h, height);
+                let covered = (y0..y1).flat_map(|y| (x0..x1).map(move |x| (y * width + x) * 3));
+                let sum: usize = covered.map(|at| usize::from(rgb[at + i % 3])).sum();
+                let count = (x1 - x0) * (y1 - y0);
+                assert_eq!(
+                    usize::from(value),
+                    (sum + count / 2) / count,
+                    "{w}x{h} at {i}"
+                );
+            }
+        }
+    }
 
     /// @returns The width and height from the start-of-frame marker, where they follow the precision byte
     fn read_size(jpeg: &[u8]) -> (u16, u16) {

@@ -16,7 +16,8 @@ export interface MediaStreamCapabilities {
   videoUnavailable?: string;
 }
 
-interface VideoEncoderInfo {
+/** An H.264 encoder, as `MediaStreamCapabilities` lists it */
+export interface VideoEncoderInfo {
   name: string;
   codec: 'h264';
   softwareOnly: boolean;

@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 /// The version of this protocol; the driver checks it with `version`
-pub const PROTOCOL_VERSION: u32 = 1;
+pub const PROTOCOL_VERSION: u32 = 2;
 
 pub const ERROR_PARSE: i32 = -32700;
 pub const ERROR_METHOD_NOT_FOUND: i32 = -32601;

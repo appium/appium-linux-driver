@@ -16,7 +16,8 @@ use crate::yuv::I420;
 
 /// Names a library of the user's own, such as the one that Cisco provides
 pub const LIBRARY_ENV: &str = "APPIUM_LINUX_OPENH264";
-const LIBRARY_NAMES: &[&str] = &["libopenh264.so.8", "libopenh264.so.7"];
+/// 2.6 and later, 2.3.1 to 2.5, and 2.3.0, whose API is that of 2.3.1
+const LIBRARY_NAMES: &[&str] = &["libopenh264.so.8", "libopenh264.so.7", "libopenh264.so.6"];
 /// The most that the encoder takes: the longer side and the shorter one
 pub const MAX_LONG_SIDE: usize = 3840;
 pub const MAX_SHORT_SIDE: usize = 2160;
@@ -254,8 +255,8 @@ fn fill_params(params: &mut SEncParamExt, settings: Settings) {
     params.fMaxFrameRate = fps as f32;
     params.iTargetBitrate = bitrate;
     params.iRCMode = RC_BITRATE_MODE;
-    // A skipped picture could be the last change of a screen, which would then not be seen
-    params.bEnableFrameSkip = false;
+    // The only way it holds the bitrate; the pipeline repeats a skipped picture once no newer one comes
+    params.bEnableFrameSkip = true;
     // Screen content takes neither
     params.bEnableAdaptiveQuant = false;
     params.bEnableBackgroundDetection = false;

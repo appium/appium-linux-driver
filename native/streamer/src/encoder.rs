@@ -18,9 +18,16 @@ pub trait VideoEncoder: Send {
     /// @returns What the picture makes of: a `Format` if the size changed, and the units
     fn encode(&mut self, frame: &RawFrame, ts_us: i64, key: bool) -> Result<Vec<Output>, String>;
 
-    /// Makes a keyframe of the last picture, for when no new one comes. A codec whose units stand alone has no need.
-    fn repeat(&mut self, _ts_us: i64) -> Result<Vec<Output>, String> {
+    /// Codes the last picture again, for when no new one comes. A codec whose units stand alone has no need.
+    ///
+    /// @param key - Whether the client needs a keyframe
+    fn repeat(&mut self, _ts_us: i64, _key: bool) -> Result<Vec<Output>, String> {
         Ok(Vec::new())
+    }
+
+    /// @returns Whether the last picture was left out to hold the bitrate, and is to be repeated
+    fn is_behind(&self) -> bool {
+        false
     }
 }
 

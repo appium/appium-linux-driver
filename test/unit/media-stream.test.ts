@@ -841,6 +841,15 @@ describe('linux: startMediaStream with video', () => {
     await sleep(1100);
     assert.equal(streamer.keyFrameRequests, 2);
   });
+
+  it('asks for no keyframe when Appium has recovered, as the one that it waited for is on its way', async () => {
+    const {driver, streamer} = setupStreamer();
+    const {streamId} = await startVideo(driver);
+    const chain = `${streamId}:video`;
+    driver.eventEmitter.emit('bidiBackpressure', {method: `${MODULE}.units`, state: 'recovered', dropped: 1, chain});
+    await sleep(1100);
+    assert.equal(streamer.keyFrameRequests, 0);
+  });
 });
 
 describe('linux: getMediaStreamCapabilities', () => {

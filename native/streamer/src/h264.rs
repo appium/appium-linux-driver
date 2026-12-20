@@ -1,5 +1,5 @@
-//! The H.264 encoder of the video track; a new screen size makes a new encoder. It keeps the last picture, to make a
-//! keyframe of it when one is needed and the screen does not change.
+//! The H.264 encoder of the video track; a new screen size makes a new encoder. It keeps the last picture, to code it
+//! again when the screen does not change: as a keyframe for a client, or because it was skipped to hold the bitrate.
 
 use std::sync::Arc;
 
@@ -17,6 +17,7 @@ pub struct H264Encoder {
     scale: u8,
     encoder: Option<Encoder>,
     picture: I420,
+    behind: bool,
 }
 
 impl H264Encoder {
@@ -34,6 +35,7 @@ impl H264Encoder {
                 u: Vec::new(),
                 v: Vec::new(),
             },
+            behind: false,
         }
     }
 
@@ -51,7 +53,9 @@ impl H264Encoder {
             )?);
         }
         let encoder = self.encoder.as_mut().expect("made above");
-        let Some(encoded) = encoder.encode(&self.picture, ts_us / 1000, key)? else {
+        let encoded = encoder.encode(&self.picture, ts_us / 1000, key)?;
+        self.behind = encoded.is_none();
+        let Some(encoded) = encoded else {
             return Ok(Vec::new());
         };
         Ok(vec![
@@ -79,11 +83,15 @@ impl VideoEncoder for H264Encoder {
         self.encode_picture(ts_us, key)
     }
 
-    fn repeat(&mut self, ts_us: i64) -> Result<Vec<Output>, String> {
+    fn repeat(&mut self, ts_us: i64, key: bool) -> Result<Vec<Output>, String> {
         if self.encoder.is_none() {
             return Ok(Vec::new());
         }
-        self.encode_picture(ts_us, true)
+        self.encode_picture(ts_us, key)
+    }
+
+    fn is_behind(&self) -> bool {
+        self.behind
     }
 }
 
@@ -117,7 +125,7 @@ mod tests {
     use super::*;
     use crate::frame::PixelFormat;
 
-    fn frame(width: u32, height: u32, value: u8) -> RawFrame {
+    fn make_frame(width: u32, height: u32, value: u8) -> RawFrame {
         RawFrame {
             width,
             height,
@@ -178,7 +186,7 @@ mod tests {
         let Some(mut encoder) = make_encoder(100) else {
             return;
         };
-        let first = encoder.encode(&frame(64, 48, 10), 0, false).unwrap();
+        let first = encoder.encode(&make_frame(64, 48, 10), 0, false).unwrap();
         assert!(matches!(
             first[0],
             Output::Format {
@@ -194,7 +202,7 @@ mod tests {
             "{types:?}"
         );
         // A small change: a whole new screen may make a keyframe of its own
-        let mut changed = frame(64, 48, 10);
+        let mut changed = make_frame(64, 48, 10);
         changed.data[..64].fill(200);
         let second = encoder.encode(&changed, 33_000, false).unwrap();
         assert!(!find_unit(&second).key);
@@ -206,11 +214,16 @@ mod tests {
         let Some(mut encoder) = make_encoder(100) else {
             return;
         };
-        assert!(encoder.repeat(0).unwrap().is_empty(), "there is no picture");
-        encoder.encode(&frame(64, 48, 10), 0, false).unwrap();
-        let forced = encoder.encode(&frame(64, 48, 90), 33_000, true).unwrap();
+        assert!(
+            encoder.repeat(0, true).unwrap().is_empty(),
+            "there is no picture"
+        );
+        encoder.encode(&make_frame(64, 48, 10), 0, false).unwrap();
+        let forced = encoder
+            .encode(&make_frame(64, 48, 90), 33_000, true)
+            .unwrap();
         assert!(find_unit(&forced).key);
-        let again = encoder.repeat(66_000).unwrap();
+        let again = encoder.repeat(66_000, true).unwrap();
         assert!(find_unit(&again).key);
         assert!(read_nal_types(&find_unit(&again).data).contains(&SPS));
         assert_eq!(find_unit(&again).ts_us, 66_000);
@@ -221,8 +234,10 @@ mod tests {
         let Some(mut encoder) = make_encoder(100) else {
             return;
         };
-        encoder.encode(&frame(64, 48, 10), 0, false).unwrap();
-        let resized = encoder.encode(&frame(96, 64, 10), 33_000, false).unwrap();
+        encoder.encode(&make_frame(64, 48, 10), 0, false).unwrap();
+        let resized = encoder
+            .encode(&make_frame(96, 64, 10), 33_000, false)
+            .unwrap();
         assert!(matches!(
             resized[0],
             Output::Format {
@@ -232,5 +247,37 @@ mod tests {
             }
         ));
         assert!(find_unit(&resized).key);
+    }
+
+    /// @returns A picture of noise, which takes many bits, and differs with the seed
+    fn make_noise(seed: u32) -> RawFrame {
+        let mut frame = make_frame(320, 240, 0);
+        let mut state = seed;
+        for byte in &mut frame.data {
+            state = state.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+            *byte = (state >> 16) as u8;
+        }
+        frame
+    }
+
+    #[test]
+    fn skips_pictures_to_hold_the_bitrate_and_codes_the_last_one_when_repeated() {
+        let Some(mut encoder) = make_encoder(100) else {
+            return;
+        };
+        encoder.encode(&make_noise(1), 0, false).unwrap();
+        let skipped = (2..30).any(|n| {
+            let outputs = encoder
+                .encode(&make_noise(n), i64::from(n) * 33_000, false)
+                .unwrap();
+            outputs.is_empty() && encoder.is_behind()
+        });
+        assert!(skipped, "noise is more than 1 Mbit/s takes");
+        let repeated = (30..600)
+            .map(|n| encoder.repeat(n * 33_000, false).unwrap())
+            .find(|outputs| !outputs.is_empty())
+            .expect("the picture gets through");
+        assert!(!find_unit(&repeated).data.is_empty());
+        assert!(!encoder.is_behind());
     }
 }

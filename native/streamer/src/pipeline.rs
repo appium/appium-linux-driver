@@ -30,6 +30,10 @@ struct SlotState {
     next_index: u64,
     /// Whether the client needs a keyframe
     key_wanted: bool,
+    /// Whether the encoder left out the last picture, which is then to be coded again
+    behind: bool,
+    /// Whether the picture that was given out last was one given again
+    repeating: bool,
     /// When a picture was last given out, and its time, to tell the time of one that is given out again
     last: Option<(Instant, i64)>,
     /// The time of the first picture, which the clock of the units starts at
@@ -69,10 +73,11 @@ pub struct Numbered {
 /// What an encoder thread waits for
 pub enum Taken {
     Frame(Numbered),
-    /// The client needs a keyframe and no new picture has come: the last one is to be coded again
+    /// No new picture has come, and the last one is to be coded again: the client needs a keyframe, or it was left out
     Again {
         index: u64,
         ts_us: i64,
+        key: bool,
     },
     Closed(String),
 }
@@ -87,6 +92,8 @@ impl Slot {
                 spare: Vec::new(),
                 next_index: 0,
                 key_wanted: false,
+                behind: false,
+                repeating: false,
                 last: None,
                 base_pts: None,
                 next_allowed: Instant::now(),
@@ -137,6 +144,11 @@ impl Slot {
         self.changed.notify_all();
     }
 
+    /// Tells whether the encoder left out the picture that it took last
+    pub fn set_behind(&self, behind: bool) {
+        self.state.lock().unwrap().behind = behind;
+    }
+
     /// Waits for a picture and for its time, then gives out the newest. A picture that came before the end is still given.
     pub fn take(&self) -> Taken {
         let mut state = self.state.lock().unwrap();
@@ -155,6 +167,20 @@ impl Slot {
             if let Some(reason) = &state.closed {
                 return Taken::Closed(reason.clone());
             }
+            if state.behind {
+                // The first time an interval more than a new picture would need, so that one that is on its way goes first
+                let grace = if state.repeating {
+                    Duration::ZERO
+                } else {
+                    self.interval
+                };
+                let wait = (state.next_allowed + grace).saturating_duration_since(Instant::now());
+                if wait.is_zero() {
+                    return self.give_out(&mut state);
+                }
+                state = self.changed.wait_timeout(state, wait).unwrap().0;
+                continue;
+            }
             state = self.changed.wait(state).unwrap();
         }
     }
@@ -166,7 +192,9 @@ impl Slot {
         let index = state.next_index;
         state.next_index += 1;
         let key = std::mem::take(&mut state.key_wanted);
+        state.behind = false;
         let frame = state.frame.take();
+        state.repeating = frame.is_none();
         let captured = frame
             .as_ref()
             .map(|f| (f.pts_us - *state.base_pts.get_or_insert(f.pts_us)).max(0));
@@ -185,7 +213,7 @@ impl Slot {
                 frame,
                 key,
             }),
-            None => Taken::Again { index, ts_us },
+            None => Taken::Again { index, ts_us, key },
         }
     }
 }
@@ -268,9 +296,10 @@ pub fn run_encoders(
                         slot.recycle(numbered.frame.data);
                         (numbered.index, result)
                     }
-                    Taken::Again { index, ts_us } => (index, encoder.repeat(ts_us)),
+                    Taken::Again { index, ts_us, key } => (index, encoder.repeat(ts_us, key)),
                     Taken::Closed(_) => return,
                 };
+                slot.set_behind(encoder.is_behind());
                 if let Err(message) = &result {
                     eprintln!("cannot encode a picture: {message}");
                 }
@@ -459,15 +488,31 @@ mod tests {
         assert!(matches!(slot.take(), Taken::Frame(n) if n.key && n.ts_us == 0));
         thread::sleep(Duration::from_millis(5));
         slot.request_key();
-        let Taken::Again { index, ts_us } = slot.take() else {
+        let Taken::Again { index, ts_us, key } = slot.take() else {
             panic!("the last picture again")
         };
-        assert_eq!(index, 1);
+        assert_eq!((index, key), (1, true));
         assert!(ts_us >= 5_000, "{ts_us}");
         // A picture that was captured before the repeat still comes after it in time
         slot.put(frame(1_001));
         assert!(matches!(slot.take(), Taken::Frame(n) if !n.key && n.ts_us > ts_us));
         slot.request_key();
+        slot.close("ended");
+        assert!(matches!(slot.take(), Taken::Closed(_)));
+    }
+
+    #[test]
+    fn gives_a_skipped_picture_again_only_if_no_newer_one_comes() {
+        let slot = Slot::new(Duration::from_millis(40));
+        slot.put(frame(1_000));
+        assert!(matches!(slot.take(), Taken::Frame(_)));
+        slot.set_behind(true);
+        slot.put(frame(2_000));
+        assert!(matches!(slot.take(), Taken::Frame(n) if n.frame.pts_us == 2_000));
+        slot.set_behind(true);
+        let begun = Instant::now();
+        assert!(matches!(slot.take(), Taken::Again { key: false, .. }));
+        assert!(begun.elapsed() >= Duration::from_millis(60));
         slot.close("ended");
         assert!(matches!(slot.take(), Taken::Closed(_)));
     }
