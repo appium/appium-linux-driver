@@ -92,13 +92,14 @@ fn shrink_lines(
     let width = columns.len();
     let narrowest = raster.width / width;
     let stride = raster.width * 3;
-    let mut sums = vec![0u32; width * 3];
+    let mut sums = vec![[0u32; 3]; width];
     for (y, line) in (top..).zip(part.chunks_exact_mut(width * 3)) {
         let (y0, y1) = span(y, height, raster.height);
-        sums.fill(0);
+        sums.fill([0; 3]);
         for row in raster.rgb[y0 * stride..y1 * stride].chunks_exact(stride) {
-            for (sum, &(x0, x1)) in sums.chunks_exact_mut(3).zip(columns) {
-                for pixel in row[x0 * 3..x1 * 3].chunks_exact(3) {
+            let pixels = row.as_chunks::<3>().0;
+            for (sum, &(x0, x1)) in sums.iter_mut().zip(columns) {
+                for pixel in &pixels[x0..x1] {
                     sum[0] += u32::from(pixel[0]);
                     sum[1] += u32::from(pixel[1]);
                     sum[2] += u32::from(pixel[2]);
@@ -109,8 +110,10 @@ fn shrink_lines(
         let counts = [narrowest, narrowest + 1].map(|n| ((y1 - y0) * n) as u64);
         let reciprocals = counts.map(|count| (1u64 << 40).div_ceil(count));
         for ((pixel, sum), &(x0, x1)) in line
-            .chunks_exact_mut(3)
-            .zip(sums.chunks_exact(3))
+            .as_chunks_mut::<3>()
+            .0
+            .iter_mut()
+            .zip(&sums)
             .zip(columns)
         {
             let wider = x1 - x0 - narrowest;
