@@ -220,6 +220,8 @@ describe('linux: startMediaStream', () => {
 
   it('does not keep the pictures that it has taken', async () => {
     const {driver, helper} = setup();
+    // The recorder keeps what is sent, which would be what this looks for
+    driver.eventEmitter.removeAllListeners('bidiEvent');
     let n = 0;
     helper.takeJpeg = () => Buffer.concat([createFakeJpeg(640, 480, n++), Buffer.alloc(512 * 1024)]);
     const collect = () => {

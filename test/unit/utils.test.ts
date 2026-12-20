@@ -197,7 +197,8 @@ describe('utils', () => {
         'python3',
         [
           '-c',
-          'import subprocess, time; print(subprocess.Popen(["true"], start_new_session=True).pid, flush=True); time.sleep(30)',
+          // The Popen is kept: one that is dropped reaps its process if that has exited already, which leaves no zombie
+          'import subprocess, time; p = subprocess.Popen(["true"], start_new_session=True); print(p.pid, flush=True); time.sleep(30)',
         ],
         {stdio: ['ignore', 'pipe', 'ignore']},
       );
