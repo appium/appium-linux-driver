@@ -139,15 +139,19 @@ export class OptionalScreenVideoSoundCheck extends OptionalSessionCheck {
       return doctor.okOptional('Skipped: there is no streamer, which audio needs (see the screen stream check)');
     }
     try {
-      const {audio, audioUnavailable} = await started.process.request<{
+      const {video, audio, audioUnavailable} = await started.process.request<{
+        video?: {h264?: object | null};
         audio?: object | false | null;
         audioUnavailable?: string | null;
       }>('capabilities');
-      return audio
+      if (!audio) {
+        return doctor.nokOptional(
+          `No audio in video streams: ${audioUnavailable ?? 'this streamer cannot encode it; update or rebuild it'}`,
+        );
+      }
+      return video?.h264
         ? doctor.okOptional('The streamer can add AAC audio to video, with FDK AAC')
-        : doctor.nokOptional(
-            `No audio in video streams: ${audioUnavailable ?? 'this streamer cannot encode it; update or rebuild it'}`,
-          );
+        : doctor.okOptional('Skipped: audio comes with H.264 video, which is missing (see the screen video check)');
     } catch {
       return doctor.okOptional('Skipped: the streamer does not run (see the screen stream check)');
     } finally {

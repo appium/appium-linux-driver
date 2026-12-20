@@ -15,14 +15,6 @@ use crate::audio::{Recorder, CHANNELS, SAMPLE_RATE};
 use crate::pipeline::Slot;
 use crate::pw::pod_bytes;
 
-struct State {
-    recorder: Recorder,
-    slot: Arc<Slot>,
-    mainloop: pw::main_loop::MainLoopRc,
-    /// Told when the first sound comes
-    heard: Option<Sender<()>>,
-}
-
 /// A stream that records as long as it is kept
 pub struct Capture {
     // Declared first, so dropped first: it unhooks itself from the stream, which must still be there
@@ -99,6 +91,14 @@ pub fn connect(
         stream,
         _listener: listener,
     })
+}
+
+struct State {
+    recorder: Recorder,
+    slot: Arc<Slot>,
+    mainloop: pw::main_loop::MainLoopRc,
+    /// Told when the first sound comes
+    heard: Option<Sender<()>>,
 }
 
 /// Hands the sound of all the buffers that the stream has for us to the recorder, as one run that ends now

@@ -60,14 +60,17 @@ for its own binary, not for a build of a distribution.
 ## Audio
 
 With `audio: true`, a `video` stream has a second track, `audio`, of what the default audio output of the session plays,
-never of a microphone (with WirePlumber before 0.5, a mixer tool on the host can still move the recording to one). As
-with the Android drivers, its units are AAC-LC frames in ADTS, 44.1 kHz, mono, at 64 kbit/s, and `audio` in the result
-is `{sampleRate, channels}`. The `ts` of both tracks is on one clock. Join the `data` of the track to get a file that
-players read, for example `ffmpeg -f aac -i sound.aac -c copy sound.m4a`.
+never of a microphone (with WirePlumber before 0.5, a mixer tool on the host can still move the recording to one, and
+that choice then applies to later streams too). As with the Android drivers, its units are AAC-LC frames in ADTS, 44.1
+kHz, mono, at 64 kbit/s, and `audio` in the result is `{sampleRate, channels}`. The `ts` of both tracks is on one clock.
+Join the `data` of the track to get a file that players read, for example `ffmpeg -f aac -i sound.aac -c copy
+sound.m4a`.
 
 The frames go on also when the output is silent, and while the screen does not change. Appium skips none of them for a
-slow client; one that does not keep up is disconnected in the end. The stream does not start without an audio output. If
-the only one goes away during the stream, the audio stops and goes on with the next one, and `ts` shows the gap.
+slow client; one that does not keep up is disconnected in the end. Sound is left out only if Appium itself does not read
+the streamer for some 6 s; then `ts` shows the gap, and `seq` does not. The stream does not start without an audio
+output. If the only one goes away during the stream, the audio stops and goes on with the next one, and `ts` shows the
+gap.
 
 It needs [FDK AAC](https://github.com/mstorsjo/fdk-aac) on the host; `linux: getMediaStreamCapabilities` tells whether
 `audio` works, and if not, why:

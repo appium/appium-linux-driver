@@ -84,7 +84,7 @@ impl Recorder {
             .track
             .push(&samples, origin.elapsed().as_micros() as i64)?
         {
-            // A unit that finds the queue full is left out, which its `seq` shows
+            // A unit that finds the queue full is left out; only `ts` shows it, as the driver numbers units anew
             let line = Output::Unit(unit).to_notification(&self.stream);
             if let Err(TrySendError::Disconnected(_)) = lines.try_send(line) {
                 return Err("the driver is gone".into());
@@ -104,7 +104,8 @@ impl Drop for Recorder {
     }
 }
 
-/// Sound that is this far from where the count of samples puts it follows a gap: a pause, or another device
+/// Sound that is this far from where the count of samples puts it follows a gap: a pause, or another device.
+/// Less than that behind is tolerated, as late delivery looks the same as lost sound.
 const MAX_DRIFT_US: i64 = 100_000;
 /// Units that may wait for the driver to read them: some 6 s of sound
 const QUEUE_UNITS: usize = 256;

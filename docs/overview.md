@@ -37,9 +37,9 @@ on **KDE (KWin)** and on **GNOME (Mutter)** with the [driver's extension](guides
 | Mouse and wheel actions | no | [Pointer input](guides/pointer-input.md) |
 | Screenshots of the screen, an element, a window or a display | no | [Screenshots](guides/screenshots.md) |
 | Clipboard text | no | [Clipboard](guides/clipboard.md) |
-| Live screen stream (JPEG or H.264) over BiDi | no | [Screen stream](guides/screencast.md) |
+| Live screen stream (JPEG or H.264, with audio) over BiDi | no | [Screen stream](guides/screencast.md) |
 | Web views of Chromium-based apps, with BiDi | yes | [Hybrid applications](guides/hybrid.md) |
-| Screen recording to a file, audio streams, attaching to a live session through portals | planned | |
+| Screen recording to a file, attaching to a live session through portals | planned | |
 
 ## Limitations
 

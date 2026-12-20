@@ -35,6 +35,13 @@ pub enum Command {
     Active(bool),
 }
 
+/// What the audio track needs of the loop
+pub struct Audio {
+    pub recorder: Recorder,
+    /// Told when the first sound comes
+    pub heard: Sender<()>,
+}
+
 /// The buffers that the stream asks for: enough for the compositor to fill one while we read another
 const BUFFERS: i32 = 4;
 
@@ -44,13 +51,6 @@ struct State {
     slot: Arc<Slot>,
     started: Instant,
     mainloop: pw::main_loop::MainLoopRc,
-}
-
-/// What the audio track needs of the loop
-pub struct Audio {
-    pub recorder: Recorder,
-    /// Told when the first sound comes
-    pub heard: Sender<()>,
 }
 
 /// Receives the pictures of a node, and the sound of the output if asked for, until `control` says `Stop`, or the stream ends.

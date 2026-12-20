@@ -134,9 +134,15 @@ describe('OptionalScreenVideoSoundCheck', () => {
   };
 
   it('is fine when the streamer can encode the audio', async () => {
-    const result = await diagnose({audio: {codecs: ['aac']}});
+    const result = await diagnose({video: {h264: {encoder: 'OpenH264'}}, audio: {codecs: ['aac']}});
     assert.equal(result.ok, true);
     assert.match(result.message, /AAC audio/);
+  });
+
+  it('does not say that audio can be added without H.264 video', async () => {
+    const result = await diagnose({video: {h264: null}, audio: {codecs: ['aac']}});
+    assert.equal(result.ok, true);
+    assert.match(result.message, /^Skipped.*H\.264/);
   });
 
   it('fails, and says what to install, without FDK AAC', async () => {
