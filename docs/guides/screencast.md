@@ -44,8 +44,8 @@ stream in the session. It costs more: each picture is a new render of the screen
   `npm run build:streamer`. `APPIUM_LINUX_STREAMER` names a streamer of your own.
 * **PipeWire running in the session,** with a session manager (WirePlumber) that links its streams. A desktop session
   has both. A [headless session](headless-sessions.md) has to start them.
-* **On KDE, a permission.** KWin offers its screen cast interface only to a program whose desktop file lists it, as it
-  does for input and screenshots. `appium driver run linux configure-kde-session` writes the file of the streamer next to
+* **On KDE, a permission.** Up to KWin 6.7, KWin offers its screen cast interface only to a program whose desktop file
+  lists it, as it does for input and screenshots. `appium driver run linux configure-kde-session` writes the file of the streamer next to
   that of the helper (and `-- --restore` removes both); without it, or without a permission, the stream falls back to
   screenshots. KWin has to render to an image, which needs an OpenGL context: a session without a GPU or a software
   renderer cannot be streamed.
@@ -76,7 +76,9 @@ The units are droppable: a client that reads too slowly skips pictures, and lear
 effort: Appium reports the skipped units while it handles a later one, so the count can come with a later unit, or never
 if the skipped ones were the last. The `seq` of the units shows every gap. While Appium skips the units, the driver
 offers a picture every four intervals, and an unchanged picture once per second, as the last one may be one that was
-skipped and Appium finds out that the client reads again only from a unit that it is offered.
+skipped and Appium finds out that the client reads again only from a unit that it is offered. The streamer of the
+compositor is paused meanwhile, and runs for a quarter of a second each second to make the pictures for these probes, so
+that a slow client does not make it encode and send what is thrown away.
 
 The units have no context, so they reach the clients that subscribed for all contexts, which is what a subscription
 without `contexts` is; a subscription for one context gets none, and does not make the driver stream.

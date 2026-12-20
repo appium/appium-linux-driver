@@ -17,7 +17,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::io::{self, BufRead, Read, Write};
 use std::panic::{catch_unwind, AssertUnwindSafe};
-use std::sync::mpsc::{self, SyncSender, TrySendError};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::mpsc::{self, Sender};
+use std::sync::Arc;
 use std::thread;
 
 use capture::{Capture, CaptureError};
@@ -221,20 +223,54 @@ fn emit(line: &str) -> bool {
     writeln!(out, "{line}").and_then(|()| out.flush()).is_ok()
 }
 
-/// How many requests wait for the capture thread besides the one that it works on. A picture takes up to a second on a
-/// large screen, so a queue without a limit would hold the requests of a client that has given up, and make the others
-/// wait behind them; a request that finds the queue full is answered at once.
-const CAPTURE_QUEUE: usize = 2;
+/// How many pictures for a stream wait for the capture thread besides the one that it works on. A picture takes up to a
+/// second on a large screen, so a queue of them without a limit would hold the pictures of a client that has given up,
+/// and make the others wait behind them; one that finds the queue full is answered at once. Other captures always wait.
+const FRAME_QUEUE: usize = 2;
 
-/// Starts a thread that answers the requests that are sent to it, one after the other, with a state that it makes
+/// Takes a place in `Frames` back when it goes out of scope
+struct Leave<'a>(&'a Frames);
+
+impl Drop for Leave<'_> {
+    fn drop(&mut self) {
+        self.0.leave();
+    }
+}
+
+/// Counts the pictures for a stream that the capture thread has not answered yet
+#[derive(Clone, Default)]
+struct Frames(Arc<AtomicUsize>);
+
+impl Frames {
+    /// @returns Whether the request is a picture for a stream
+    fn is_frame(req: &Request) -> bool {
+        req.method == "capture.screenshot"
+            && req.params.get("format").and_then(Value::as_str) == Some("jpeg")
+    }
+
+    /// @returns Whether the picture may wait; if so, `leave` has to follow
+    fn enter(&self) -> bool {
+        if self.0.fetch_add(1, Ordering::SeqCst) > FRAME_QUEUE {
+            self.0.fetch_sub(1, Ordering::SeqCst);
+            return false;
+        }
+        true
+    }
+
+    fn leave(&self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+/// Starts a thread that answers the requests that are sent to it, one after the other, in the order of arrival, with a state that it makes
 /// itself (the backends are not `Send`). A request that panics is answered with an error, and the state is made again.
 fn spawn_worker<S: 'static>(
     name: &str,
     make: impl Fn() -> S + Send + 'static,
     run: impl Fn(&mut S, &Request) -> String + Send + 'static,
     emit: impl Fn(&str) -> bool + Send + 'static,
-) -> SyncSender<Request> {
-    let (tx, rx) = mpsc::sync_channel::<Request>(CAPTURE_QUEUE);
+) -> Sender<Request> {
+    let (tx, rx) = mpsc::channel::<Request>();
     thread::Builder::new()
         .name(name.into())
         .spawn(move || {
@@ -327,7 +363,18 @@ fn too_long_response(id: u64) -> String {
 
 fn main() {
     let mut stdin = io::stdin().lock();
-    let captures = spawn_worker("capture", Capture::new, run_capture, emit);
+    let frames = Frames::default();
+    let answered = frames.clone();
+    let captures = spawn_worker(
+        "capture",
+        Capture::new,
+        move |capture, req| {
+            // Leaves the count when the answer is made, or when the request panics
+            let _leave = Frames::is_frame(req).then(|| Leave(&answered));
+            run_capture(capture, req)
+        },
+        emit,
+    );
     let mut domains = Domains::new();
     let mut buf = Vec::new();
     loop {
@@ -337,22 +384,31 @@ fn main() {
                 Parsed::Invalid(reply) => Some(reply),
                 Parsed::Request(req) if capture::handles(&req.method) => {
                     // The thread answers when the picture is taken
-                    match captures.try_send(req) {
-                        Ok(()) => None,
-                        Err(TrySendError::Full(req)) => Some(respond(
+                    if Frames::is_frame(&req) && !frames.enter() {
+                        Some(respond(
                             req.id,
                             Err(rpc_error(
                                 ERROR_INTERNAL,
                                 "the helper is taking pictures already; try again".into(),
                             )),
-                        )),
-                        Err(TrySendError::Disconnected(req)) => Some(respond(
-                            req.id,
-                            Err(rpc_error(
-                                ERROR_INTERNAL,
-                                "the capture thread has stopped".into(),
-                            )),
-                        )),
+                        ))
+                    } else {
+                        let (id, frame) = (req.id, Frames::is_frame(&req));
+                        match captures.send(req) {
+                            Ok(()) => None,
+                            Err(_) => {
+                                if frame {
+                                    frames.leave();
+                                }
+                                Some(respond(
+                                    id,
+                                    Err(rpc_error(
+                                        ERROR_INTERNAL,
+                                        "the capture thread has stopped".into(),
+                                    )),
+                                ))
+                            }
+                        }
                     }
                 }
                 Parsed::Request(req) => Some(run_request(&mut domains, &req)),
@@ -563,26 +619,20 @@ mod tests {
     }
 
     #[test]
-    fn a_worker_takes_only_so_many_requests_at_a_time() {
-        let (lines, emit) = collector();
-        let tx = spawn_worker(
-            "test",
-            || (),
-            |_, req| {
-                thread::sleep(Duration::from_millis(200));
-                respond(req.id, Ok(json!(req.id)))
-            },
-            emit,
-        );
-        let accepted = (1..=10)
-            .filter(|id| tx.try_send(request(*id)).is_ok())
-            .count();
-        // One that the thread works on, and the ones that wait
-        assert!(
-            (CAPTURE_QUEUE..=CAPTURE_QUEUE + 1).contains(&accepted),
-            "{accepted}"
-        );
-        wait_for(&lines, accepted);
+    fn only_so_many_pictures_for_a_stream_wait_while_other_captures_always_do() {
+        let frames = Frames::default();
+        let entered = (0..10).filter(|_| frames.enter()).count();
+        assert_eq!(entered, FRAME_QUEUE + 1);
+        frames.leave();
+        assert!(frames.enter(), "a place is free again");
+        let frame = |params: Value| Request {
+            id: 1,
+            method: "capture.screenshot".into(),
+            params,
+        };
+        assert!(Frames::is_frame(&frame(json!({"format": "jpeg"}))));
+        assert!(!Frames::is_frame(&frame(json!({}))));
+        assert!(!Frames::is_frame(&frame(json!({"format": "png"}))));
     }
 
     #[test]

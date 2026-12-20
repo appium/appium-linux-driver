@@ -51,7 +51,7 @@ export interface MediaStreamDeps {
  * @param unit - The unit
  * @param streamId - The stream, which names the chain of the video units
  */
-export function deliveryFor(unit: Pick<MediaUnit, 'track' | 'key'>, streamId: string): BiDiEventDelivery {
+export function getDelivery(unit: Pick<MediaUnit, 'track' | 'key'>, streamId: string): BiDiEventDelivery {
   switch (unit.track) {
     case 'audio':
       return {policy: 'reliable'};
@@ -74,6 +74,7 @@ export class MediaStream {
   private readonly seqs = new Map<MediaTrack, number>();
   /** The newest picture, sent or not, which a client that comes later or the heartbeat gets */
   private last: MediaUnit | null = null;
+  private lastAt = 0;
   private lastSentData: Buffer | null = null;
   private lastSentAt = 0;
   private size: {width: number; height: number} | null = null;
@@ -87,7 +88,6 @@ export class MediaStream {
   private announced = false;
   private stopped = false;
   private reported = false;
-  private startedAt = 0;
   private timer: NodeJS.Timeout | null = null;
   private settling: Promise<void> | null = null;
   /** What the feed delivers while the stream starts, until `started` has been announced */
@@ -130,7 +130,6 @@ export class MediaStream {
     if (this.stopped) {
       throw new Error('The stream was stopped before it started');
     }
-    this.startedAt = Date.now();
     this.startQueue = [];
     let size: {width: number; height: number};
     try {
@@ -140,6 +139,7 @@ export class MediaStream {
       throw e;
     }
     if (this.stopped) {
+      this.startQueue = null;
       throw new Error('The stream was stopped while it was starting');
     }
     this.size = size.width > 0 && size.height > 0 ? size : null;
@@ -155,7 +155,9 @@ export class MediaStream {
     for (const deliver of queued) {
       deliver();
     }
-    this.timer = setInterval(() => this.tick(), TICK_MS);
+    if (!this.stopped) {
+      this.timer = setInterval(() => this.tick(), TICK_MS);
+    }
     if (!this.stopped && !this.deps.hasSubscribers()) {
       void this.feed.setActive?.(false);
     } else {
@@ -207,6 +209,7 @@ export class MediaStream {
     }
     const {joined} = this.refreshSubscription();
     this.last = unit;
+    this.lastAt = Date.now();
     if (!this.subscribed) {
       return;
     }
@@ -255,7 +258,8 @@ export class MediaStream {
     const {idleHeartbeatMs} = this.options;
     const idle = (idleHeartbeatMs > 0 && quiet >= idleHeartbeatMs) || (this.congested && quiet >= CONGESTED_PROBE_MS);
     if (joined || idle) {
-      this.send({...this.last, ts: (now - this.startedAt) * 1000}, now);
+      // Same clock as the feed: the time of the unit, and what passed since it came
+      this.send({...this.last, ts: this.last.ts + (now - this.lastAt) * 1000}, now);
     }
   }
 
@@ -287,7 +291,7 @@ export class MediaStream {
     this.deps.emit({
       method: MEDIA_UNITS_EVENT,
       params: {streamId: this.streamId, units: [wire], dropped},
-      delivery: deliveryFor(unit, this.streamId),
+      delivery: getDelivery(unit, this.streamId),
     });
   }
 

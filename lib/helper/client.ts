@@ -17,17 +17,6 @@ const REQUEST_TIMEOUT_MS = 30_000;
 const MAX_LOGGED_LINE = 200;
 
 /**
- * Where the prebuilt executable of a platform lives inside this package.
- *
- * @param binary - The file name of the executable
- * @param platform - Node.js platform name, the running one by default
- * @param arch - Node.js CPU architecture, the running one by default
- */
-function getPrebuiltPath(binary: string, platform: string, arch: string): string {
-  return path.join(getModuleRoot(), 'prebuilds', `${platform}-${arch}`, binary);
-}
-
-/**
  * Where the prebuilt helper of a platform lives inside this package.
  *
  * @param platform - Node.js platform name, the running one by default
@@ -36,28 +25,6 @@ function getPrebuiltPath(binary: string, platform: string, arch: string): string
  */
 export function getPrebuiltHelperPath(platform: string = process.platform, arch: string = process.arch): string {
   return getPrebuiltPath(HELPER_BINARY, platform, arch);
-}
-
-/**
- * Looks an executable of this package up: the environment variable, the release build of this package, then the
- * prebuilt binary of this platform.
- *
- * @param binary - The file name of the executable
- * @param variable - The environment variable that names it
- * @returns The first existing candidate, or null if it is not installed
- */
-function resolveExecutable(binary: string, variable: string): string | null {
-  const candidates = [
-    process.env[variable],
-    path.join(getModuleRoot(), 'native', 'target', 'release', binary),
-    getPrebuiltPath(binary, process.platform, process.arch),
-  ];
-  const found = candidates.find((c): c is string => !!c && existsSync(c));
-  // Only files of this package are repaired: a user-supplied path is never ours to chmod
-  if (found && found.startsWith(path.join(getModuleRoot(), path.sep))) {
-    ensureExecutable(found);
-  }
-  return found ?? null;
 }
 
 /**
@@ -267,6 +234,39 @@ export class HelperClient {
       }
     }
   }
+}
+
+/**
+ * Where the prebuilt executable of a platform lives inside this package.
+ *
+ * @param binary - The file name of the executable
+ * @param platform - Node.js platform name, the running one by default
+ * @param arch - Node.js CPU architecture, the running one by default
+ */
+function getPrebuiltPath(binary: string, platform: string, arch: string): string {
+  return path.join(getModuleRoot(), 'prebuilds', `${platform}-${arch}`, binary);
+}
+
+/**
+ * Looks an executable of this package up: the environment variable, the release build of this package, then the
+ * prebuilt binary of this platform.
+ *
+ * @param binary - The file name of the executable
+ * @param variable - The environment variable that names it
+ * @returns The first existing candidate, or null if it is not installed
+ */
+function resolveExecutable(binary: string, variable: string): string | null {
+  const candidates = [
+    process.env[variable],
+    path.join(getModuleRoot(), 'native', 'target', 'release', binary),
+    getPrebuiltPath(binary, process.platform, process.arch),
+  ];
+  const found = candidates.find((c): c is string => !!c && existsSync(c));
+  // Only files of this package are repaired: a user-supplied path is never ours to chmod
+  if (found && found.startsWith(path.join(getModuleRoot(), path.sep))) {
+    ensureExecutable(found);
+  }
+  return found ?? null;
 }
 
 // Package managers and artifact stores may drop the executable bit of the files they ship; repair it

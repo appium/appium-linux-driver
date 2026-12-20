@@ -3,9 +3,10 @@
 //! logical pixels; the node comes with the `PipeWireStreamAdded` signal after the session starts.
 
 use std::collections::HashMap;
-use std::sync::mpsc::channel;
-use std::thread;
 
+use async_io::{block_on, Timer};
+use futures_lite::future::or;
+use futures_lite::StreamExt;
 use zbus::blocking::{Connection, Proxy};
 use zbus::zvariant::{OwnedObjectPath, Value};
 
@@ -17,18 +18,42 @@ const PATH: &str = "/org/gnome/Mutter/ScreenCast";
 const CURSOR_HIDDEN: u32 = 0;
 
 pub fn open(area: Area) -> Result<ScreenStream, String> {
-    let failed = |what: &str| {
-        let what = what.to_string();
-        move |e: zbus::Error| format!("Mutter cannot {what}: {e}")
-    };
     let bus =
         Connection::session().map_err(|e| format!("cannot connect to the session bus: {e}"))?;
-    let screencast = Proxy::new(&bus, SERVICE, PATH, SERVICE).map_err(failed("be asked"))?;
+    let (session, stream) = create_stream(&bus, area)?;
+
+    // The signal comes when the session starts, so it is listened to first
+    let added = block_on(stream.inner().receive_signal("PipeWireStreamAdded"))
+        .map_err(failed("tell the node"))?;
+    session
+        .call::<_, _, ()>("Start", &())
+        .map_err(failed("start the session"))?;
+
+    let keep = Keep { session };
+    let node = await_node(added)?;
+    Ok(ScreenStream {
+        node,
+        source: "mutter",
+        _session: Box::new(KeepWithBus {
+            _keep: keep,
+            _bus: bus,
+        }),
+    })
+}
+
+fn failed(what: &str) -> impl Fn(zbus::Error) -> String {
+    let what = what.to_string();
+    move |e| format!("Mutter cannot {what}: {e}")
+}
+
+/// Makes the session and the stream of the area in it, which do not run until the session starts
+fn create_stream(bus: &Connection, area: Area) -> Result<(Proxy<'static>, Proxy<'static>), String> {
+    let screencast = Proxy::new(bus, SERVICE, PATH, SERVICE).map_err(failed("be asked"))?;
     let session_path: OwnedObjectPath = screencast
         .call("CreateSession", &(HashMap::<&str, Value>::new(),))
         .map_err(failed("make a screen cast session"))?;
     let session = Proxy::new(
-        &bus,
+        bus,
         SERVICE,
         session_path.into_inner(),
         "org.gnome.Mutter.ScreenCast.Session",
@@ -49,43 +74,33 @@ pub fn open(area: Area) -> Result<ScreenStream, String> {
         )
         .map_err(failed("stream the area"))?;
     let stream = Proxy::new(
-        &bus,
+        bus,
         SERVICE,
         stream_path.into_inner(),
         "org.gnome.Mutter.ScreenCast.Stream",
     )
     .map_err(failed("be asked"))?;
+    Ok((session, stream))
+}
 
-    // The signal comes when the session starts, so it is listened to first
-    let mut added = stream
-        .receive_signal("PipeWireStreamAdded")
-        .map_err(failed("tell the node"))?;
-    let (tx, rx) = channel();
-    thread::Builder::new()
-        .name("mutter-signal".into())
-        .spawn(move || {
-            let node = added
+/// Waits for the signal that tells the node of the stream, no longer than `ANSWER_TIMEOUT`
+fn await_node(mut added: zbus::proxy::SignalStream<'_>) -> Result<u32, String> {
+    let timeout = async {
+        Timer::after(ANSWER_TIMEOUT).await;
+        None
+    };
+    let signal = async {
+        Some(
+            added
                 .next()
-                .and_then(|message| message.body().deserialize::<u32>().ok());
-            let _ = tx.send(node);
-        })
-        .map_err(|e| format!("cannot start a thread: {e}"))?;
-    session
-        .call::<_, _, ()>("Start", &())
-        .map_err(failed("start the session"))?;
-
-    let keep = Keep { session };
-    match rx.recv_timeout(ANSWER_TIMEOUT) {
-        Ok(Some(node)) => Ok(ScreenStream {
-            node,
-            source: "mutter",
-            _session: Box::new(KeepWithBus {
-                _keep: keep,
-                _bus: bus,
-            }),
-        }),
-        Ok(None) => Err("Mutter sent no node for the stream".into()),
-        Err(_) => Err("Mutter did not tell the node of the stream in time".into()),
+                .await
+                .and_then(|message| message.body().deserialize::<u32>().ok()),
+        )
+    };
+    match block_on(or(signal, timeout)) {
+        Some(Some(node)) => Ok(node),
+        Some(None) => Err("Mutter sent no node for the stream".into()),
+        None => Err("Mutter did not tell the node of the stream in time".into()),
     }
 }
 

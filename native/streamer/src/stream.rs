@@ -79,7 +79,7 @@ fn start_info(width: usize, height: usize, source: &str, params: &StartParams) -
 
 #[cfg(target_os = "linux")]
 mod linux {
-    use std::sync::mpsc::{channel, RecvTimeoutError};
+    use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
     use std::thread::{self, JoinHandle};
     use std::time::Duration;
 
@@ -105,6 +105,11 @@ mod linux {
         }
 
         pub fn stop(mut self) {
+            self.stop_in_place();
+        }
+
+        /// Ends the threads of a stream that has not been handed over yet
+        pub fn stop_in_place(&mut self) {
             self.slot.close(STOPPED);
             let _ = self.control.send(pw::Command::Stop);
             for thread in self.threads.drain(..) {
@@ -127,70 +132,94 @@ mod linux {
         let done = Arc::new(AtomicBool::new(false));
         let (first_tx, first_rx) = channel();
 
-        let encoding = {
-            let (slot, done, emit, id) = (
-                slot.clone(),
-                done.clone(),
-                emit.clone(),
-                params.stream.clone(),
-            );
-            thread::Builder::new()
-                .name("encoder".into())
-                .spawn(move || {
-                    let reason = run_encoders(&slot, encoders, &id, &emit, &first_tx);
-                    done.store(true, Ordering::Relaxed);
-                    if reason != STOPPED {
-                        emit(&notification(
-                            "ended",
-                            json!({"stream": id, "reason": reason}),
-                        ));
-                    }
-                })
-                .map_err(|e| StartError::Failed(format!("cannot start a thread: {e}")))?
+        let encoding = spawn_encoding(params, encoders, &slot, &done, emit, first_tx)?;
+        let (control, receiver) = pipewire::channel::channel::<pw::Command>();
+        let receiving = match spawn_receiving(&slot, screen.node, params.video.fps, receiver) {
+            Ok(thread) => thread,
+            Err(e) => {
+                // The encoder waits for pictures that will not come
+                slot.close(STOPPED);
+                let _ = encoding.join();
+                return Err(e);
+            }
         };
-        let (control, pw_receiver) = pipewire::channel::channel::<pw::Command>();
-        let receiving = {
-            let (slot, node, fps) = (slot.clone(), screen.node, params.video.fps);
-            thread::Builder::new()
-                .name("pipewire".into())
-                .spawn(move || match pw::run(node, fps, &slot, pw_receiver) {
-                    Ok(()) => slot.close("ended"),
-                    Err(reason) => slot.close(format!("error: {reason}")),
-                })
-                .map_err(|e| StartError::Failed(format!("cannot start a thread: {e}")))?
-        };
-        let running = Running {
+        let mut running = Running {
             slot,
             control,
             threads: vec![encoding, receiving],
             _screen: screen,
         };
+        let (width, height) = await_first_picture(&mut running, &first_rx)?;
+        let info = start_info(width, height, running._screen.source, params);
+        Ok((running, done, info))
+    }
 
-        match first_rx.recv_timeout(FIRST_PICTURE_TIMEOUT) {
-            Ok(Ok((width, height))) => {
-                let info = start_info(width, height, running._screen.source, params);
-                Ok((running, done, info))
-            }
+    /// Starts the thread that encodes the pictures of the slot and sends the units; it announces the end of the stream
+    fn spawn_encoding(
+        params: &StartParams,
+        encoders: Vec<Box<dyn crate::encoder::VideoEncoder>>,
+        slot: &Arc<Slot>,
+        done: &Arc<AtomicBool>,
+        emit: Emit,
+        first: Sender<Result<(usize, usize), String>>,
+    ) -> Result<JoinHandle<()>, StartError> {
+        let (slot, done, id) = (slot.clone(), done.clone(), params.stream.clone());
+        thread::Builder::new()
+            .name("encoder".into())
+            .spawn(move || {
+                let reason = run_encoders(&slot, encoders, &id, &emit, &first);
+                done.store(true, Ordering::Relaxed);
+                if reason != STOPPED {
+                    emit(&notification(
+                        "ended",
+                        json!({"stream": id, "reason": reason}),
+                    ));
+                }
+            })
+            .map_err(|e| StartError::Failed(format!("cannot start a thread: {e}")))
+    }
+
+    /// Starts the thread that receives the pictures from the PipeWire node; its end closes the slot
+    fn spawn_receiving(
+        slot: &Arc<Slot>,
+        node: u32,
+        fps: u32,
+        receiver: pipewire::channel::Receiver<pw::Command>,
+    ) -> Result<JoinHandle<()>, StartError> {
+        let slot = slot.clone();
+        thread::Builder::new()
+            .name("pipewire".into())
+            .spawn(move || match pw::run(node, fps, &slot, receiver) {
+                Ok(()) => slot.close("ended"),
+                Err(reason) => slot.close(format!("error: {reason}")),
+            })
+            .map_err(|e| StartError::Failed(format!("cannot start a thread: {e}")))
+    }
+
+    /// Waits for the size of the first picture; stops the stream if it does not come
+    fn await_first_picture(
+        running: &mut Running,
+        first: &Receiver<Result<(usize, usize), String>>,
+    ) -> Result<(usize, usize), StartError> {
+        let failure = match first.recv_timeout(FIRST_PICTURE_TIMEOUT) {
+            Ok(Ok(size)) => return Ok(size),
             Ok(Err(message)) => {
-                running.stop();
-                Err(StartError::Failed(format!(
-                    "cannot encode the first picture: {message}"
-                )))
+                StartError::Failed(format!("cannot encode the first picture: {message}"))
             }
-            Err(RecvTimeoutError::Timeout) => {
-                running.stop();
-                Err(StartError::Unavailable(format!(
-                    "the compositor sent no picture within {} s",
-                    FIRST_PICTURE_TIMEOUT.as_secs()
-                )))
-            }
-            // The encoder ended before a picture: the slot was closed, and it says why in the log
-            Err(RecvTimeoutError::Disconnected) => {
-                running.stop();
-                Err(StartError::Unavailable(
-                    "the stream ended before the first picture".into(),
-                ))
-            }
-        }
+            Err(RecvTimeoutError::Timeout) => StartError::Unavailable(format!(
+                "the compositor sent no picture within {} s",
+                FIRST_PICTURE_TIMEOUT.as_secs()
+            )),
+            // The slot was closed before a picture: the PipeWire thread tells why
+            Err(RecvTimeoutError::Disconnected) => StartError::Unavailable(
+                running
+                    .slot
+                    .reason()
+                    .map(|reason| format!("the stream ended before the first picture: {reason}"))
+                    .unwrap_or_else(|| "the stream ended before the first picture".into()),
+            ),
+        };
+        running.stop_in_place();
+        Err(failure)
     }
 }

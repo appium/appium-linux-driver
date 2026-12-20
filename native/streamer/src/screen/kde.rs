@@ -30,7 +30,7 @@ const POLL: Duration = Duration::from_millis(200);
 const NOT_OFFERED: &str =
     "KWin does not offer zkde_screencast_unstable_v1 to this program: list it in the desktop \
      file of the streamer (`appium driver run linux configure-kde-session` writes it), or set \
-     KWIN_WAYLAND_NO_PERMISSION_CHECKS=1 for KWin";
+     KWIN_WAYLAND_NO_PERMISSION_CHECKS=1 for KWin (up to 6.7)";
 
 enum Message {
     Created(u32),

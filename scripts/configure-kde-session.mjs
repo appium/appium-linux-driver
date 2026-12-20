@@ -3,7 +3,7 @@
 // Up to KWin 6.7, KWin offers screenshots and fake input only to a program whose desktop file asks for them. The script
 // writes that file for the helper; KWin finds it on the next request, so the session need not restart. `--restore`
 // removes the file. The streamer, which streams the screen through PipeWire, gets a file of its own, for KWin's
-// `zkde_screencast_unstable_v1` that it offers to a program of that list only (there is none if no streamer is installed).
+// `zkde_screencast_unstable_v1`, which KWin up to 6.7 offers to a program of that list only (no file if no streamer is installed).
 // Paths of the options count from the directory of the shell. Run it again when the helper or the streamer moves, for
 // instance after an upgrade of the driver.
 import {mkdir, readFile, realpath, rename, rm, writeFile} from 'node:fs/promises';

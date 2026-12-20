@@ -1,7 +1,7 @@
 import {errors} from 'appium/driver.js';
 
 import type {LinuxDriver} from '../driver.js';
-import {selectDisplays} from '../helper/index.js';
+import {getScreenArea, selectDisplays} from '../helper/index.js';
 import {PollingFeed, StreamerFeed} from '../streams/index.js';
 import type {MediaFeedFactory, MediaStreamInfo} from '../streams/index.js';
 
@@ -51,7 +51,7 @@ export async function linuxStartMediaStream(
   const [display] = displayId === undefined ? [] : await selectDisplays(this.helper, displayId);
   const target = display ? {area: display.rect} : {};
   // The stream of the compositor needs the area in logical pixels: the display, or all of them
-  const area = display?.rect ?? (await findScreenArea(this));
+  const area = display?.rect ?? (await getScreenArea(this.helper));
   const feeds: MediaFeedFactory[] = [];
   if (area) {
     feeds.push((options) => new StreamerFeed(this.streamer, area, options));
@@ -70,23 +70,4 @@ export async function linuxStartMediaStream(
  */
 export async function linuxStopMediaStream(this: LinuxDriver, streamId: string): Promise<void> {
   await this.streams.stop(streamId);
-}
-
-/** @returns The area that all displays cover, in logical pixels; null if the session cannot tell them */
-async function findScreenArea(
-  driver: LinuxDriver,
-): Promise<{x: number; y: number; width: number; height: number} | null> {
-  try {
-    const displays = await selectDisplays(driver.helper);
-    if (displays.length === 0) {
-      return null;
-    }
-    const left = Math.min(...displays.map((d) => d.rect.x));
-    const top = Math.min(...displays.map((d) => d.rect.y));
-    const right = Math.max(...displays.map((d) => d.rect.x + d.rect.width));
-    const bottom = Math.max(...displays.map((d) => d.rect.y + d.rect.height));
-    return {x: left, y: top, width: right - left, height: bottom - top};
-  } catch {
-    return null;
-  }
 }

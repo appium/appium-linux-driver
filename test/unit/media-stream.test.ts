@@ -10,7 +10,7 @@ import type {LinuxDriver} from '../../lib/driver.js';
 import {ScreenStreamer, StreamUnavailableError} from '../../lib/helper/index.js';
 import type {ScreenStreamHandle, ScreenStreamHandlers, ScreenStreamRequest} from '../../lib/helper/index.js';
 import {JPEG_PROTOCOL} from '../../lib/helper/protocol.js';
-import {deliveryFor} from '../../lib/streams/stream.js';
+import {getDelivery} from '../../lib/streams/stream.js';
 import {createFakeJpeg} from '../helpers/fake-helper.js';
 import type {FakeHelper} from '../helpers/fake-helper.js';
 import {createDriver, createHelper} from '../helpers/mouse-session.js';
@@ -454,9 +454,12 @@ class FakeStreamer {
   active: boolean[] = [];
   stops = 0;
   failWith: Error | null = null;
+  /** When set, `open` waits for it */
+  gate: Promise<void> | null = null;
 
   async open(request: ScreenStreamRequest, handlers: ScreenStreamHandlers): Promise<ScreenStreamHandle> {
     this.opened.push(request);
+    await this.gate;
     if (this.failWith) {
       throw this.failWith;
     }
@@ -588,6 +591,41 @@ describe('linux: startMediaStream with the stream of the compositor', () => {
     assert.equal(filterEvents('units').length, 1);
   });
 
+  it('sends the last picture again with a time that goes on from the picture, on the clock of the compositor', async () => {
+    const {driver, streamer, filterEvents} = setupStreamer();
+    await driver.linuxStartMediaStream('jpeg', undefined, undefined, undefined, undefined, 100);
+    streamer.unit(1, 5_000_000);
+    await waitFor(() => filterEvents('units').length === 2, 'the heartbeat');
+    const [first, again] = filterEvents('units').map((e) => e.params?.units[0].ts as number);
+    assert.equal(first, 5_000_000);
+    assert.ok(again >= first + 90_000 && again < first + 2_000_000, `${again}`);
+  });
+
+  it('pauses the streamer while Appium skips the units, runs it now and then to probe, and goes on when it recovers', async () => {
+    const {driver, streamer} = setupStreamer();
+    await driver.linuxStartMediaStream();
+    driver.eventEmitter.emit('bidiBackpressure', {method: `${MODULE}.units`, state: 'dropping', dropped: 1});
+    await waitFor(() => streamer.active.includes(false), 'the streamer to be paused', 1500);
+    await waitFor(() => streamer.active.at(-1) === true, 'the probe', 1500);
+    driver.eventEmitter.emit('bidiBackpressure', {method: `${MODULE}.units`, state: 'flowing', dropped: 0});
+    await waitFor(() => streamer.active.at(-1) === true, 'the streamer to run again', 1500);
+    const count = streamer.active.length;
+    await pause(300);
+    assert.equal(streamer.active.length, count, 'it runs, so nothing changes');
+  });
+
+  it('stops the stream that the streamer has opened after the session ended while it opened', async () => {
+    const {driver, streamer} = setupStreamer();
+    let open!: () => void;
+    streamer.gate = new Promise((resolve) => (open = resolve));
+    const starting = driver.linuxStartMediaStream();
+    await waitFor(() => streamer.opened.length === 1, 'the streamer to be asked');
+    await driver.streams.stopAll();
+    open();
+    await assert.rejects(starting);
+    assert.equal(streamer.stops, 1, 'the stream that opened late is stopped');
+  });
+
   it('ends the stream when the compositor ends it, and allows another', async () => {
     const {driver, streamer, filterEvents} = setupStreamer();
     const {streamId} = await driver.linuxStartMediaStream();
@@ -644,17 +682,17 @@ describe('linux: startMediaStream with the stream of the compositor', () => {
 
 describe('the delivery of the units of each track', () => {
   it('lets a slow client skip a picture, and any unit of a video only up to its keyframes, but never a unit of audio', () => {
-    assert.deepEqual(deliveryFor({track: 'jpeg', key: true}, 's'), {policy: 'droppable'});
-    assert.deepEqual(deliveryFor({track: 'video', key: false}, 's'), {
+    assert.deepEqual(getDelivery({track: 'jpeg', key: true}, 's'), {policy: 'droppable'});
+    assert.deepEqual(getDelivery({track: 'video', key: false}, 's'), {
       policy: 'droppable',
       chain: 's:video',
       syncPoint: false,
     });
-    assert.deepEqual(deliveryFor({track: 'video', key: true}, 's'), {
+    assert.deepEqual(getDelivery({track: 'video', key: true}, 's'), {
       policy: 'droppable',
       chain: 's:video',
       syncPoint: true,
     });
-    assert.deepEqual(deliveryFor({track: 'audio', key: true}, 's'), {policy: 'reliable'});
+    assert.deepEqual(getDelivery({track: 'audio', key: true}, 's'), {policy: 'reliable'});
   });
 });

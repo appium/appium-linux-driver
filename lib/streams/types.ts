@@ -43,6 +43,37 @@ export interface MediaFormat {
   height: number;
 }
 
+/** What to stream from a streamer of the screen; the tracks are named, so that video and audio can be asked for as well */
+export interface UnitStreamRequest {
+  /** The part of the screen, in logical pixels */
+  area: {x: number; y: number; width: number; height: number};
+  video: {codec: 'jpeg'; fps: number; quality?: number; scale?: number};
+}
+
+/** What a streamer calls while a stream runs */
+export interface UnitStreamHandlers {
+  onUnit(unit: MediaUnit): void;
+  onFormat(format: MediaFormat): void;
+  /** The stream ended by itself: the compositor closed it, the capture failed, or the streamer exited */
+  onEnded(reason: string): void;
+}
+
+/** A stream that a streamer makes */
+export interface UnitStreamHandle {
+  /** The size of the first picture, and the compositor that it comes from */
+  readonly info: {width: number; height: number; source: string};
+  /** Stops the stream and the streamer; does nothing if it has ended */
+  stop(): Promise<void>;
+  /** Pauses the stream while nobody receives its units, or lets it go on; the compositor makes no pictures meanwhile */
+  setActive(active: boolean): Promise<void>;
+}
+
+/** What a streamer of the screen does for the stream feed: the helper domain implements it, so that both agree on the units */
+export interface UnitStreamer {
+  /** @throws {Error} If the stream cannot start; a `StreamUnavailableError` of the helper if the streamer has no way here */
+  open(request: UnitStreamRequest, handlers: UnitStreamHandlers): Promise<UnitStreamHandle>;
+}
+
 /** Where a feed puts what it makes */
 export interface MediaSink {
   onUnit(unit: MediaUnit): void;

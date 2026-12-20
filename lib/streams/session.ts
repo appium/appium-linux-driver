@@ -56,7 +56,7 @@ export class MediaStreamSession {
     for (const [index, makeFeed] of feeds.entries()) {
       this.assertCanStart();
       // No await between the check above and the registration below, or two starts could both pass
-      const stream = new MediaStream(resolved, makeFeed(resolved), this.depsOf());
+      const stream = new MediaStream(resolved, makeFeed(resolved), this.buildDeps());
       this.streams.set(stream.streamId, stream);
       try {
         return await stream.start();
@@ -107,7 +107,7 @@ export class MediaStreamSession {
     }
   }
 
-  private depsOf(): MediaStreamDeps {
+  private buildDeps(): MediaStreamDeps {
     return {
       emit: (event) => this.emit(event),
       emitter: this.host.eventEmitter,

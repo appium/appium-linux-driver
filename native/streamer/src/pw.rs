@@ -39,6 +39,8 @@ struct State {
     pixel: Option<PixelFormat>,
     slot: Arc<Slot>,
     started: Instant,
+    /// The memory of a picture that was not used, for the next one
+    spare: Vec<u8>,
     mainloop: pw::main_loop::MainLoopRc,
 }
 
@@ -78,6 +80,7 @@ pub fn run(
         pixel: None,
         slot: slot.clone(),
         started: Instant::now(),
+        spare: Vec::new(),
         mainloop: mainloop.clone(),
     };
     let _listener = stream
@@ -98,63 +101,30 @@ pub fn run(
                 return;
             }
             let Some(param) = param else { return };
-            match format_utils::parse_format(param) {
-                Ok((MediaType::Video, MediaSubtype::Raw)) => {}
-                _ => return,
-            }
-            if state.format.parse(param).is_err() {
-                return end(state, "cannot read the format that the compositor chose".into());
-            }
-            state.pixel = pixel_format(state.format.format());
-            if state.pixel.is_none() {
-                return end(
-                    state,
-                    format!(
-                        "the compositor chose the pixel format {:?}, which the streamer cannot read",
-                        state.format.format()
-                    ),
-                );
-            }
-            // Now that the format is known, say how the buffers are: in memory that we can map, and with a header
-            let buffers = pod_bytes(buffers_param());
-            let meta = pod_bytes(header_meta_param());
-            if let (Some(buffers), Some(meta)) = (Pod::from_bytes(&buffers), Pod::from_bytes(&meta)) {
-                let _ = stream.update_params(&mut [buffers, meta]);
+            match read_format(param, state) {
+                Ok(true) => request_buffers(stream),
+                Ok(false) => {}
+                Err(reason) => end(state, reason),
             }
         })
         .process(|stream, state| {
-            let Some(mut buffer) = stream.dequeue_buffer() else { return };
-            let pts_ns = buffer.find_meta::<MetaHeader>().map(MetaHeader::pts);
-            let Some(pixel) = state.pixel else { return };
-            let size = state.format.size();
-            let Some(data) = buffer.datas_mut().first_mut() else { return };
-            let (offset, length, stride) = {
-                let chunk = data.chunk();
-                (chunk.offset() as usize, chunk.size() as usize, chunk.stride())
-            };
-            // A buffer without a size holds no new picture (the compositor sends one to return a buffer, or a corrupt one)
-            if length == 0 || size.width == 0 || size.height == 0 {
-                return;
+            if let Some(frame) = take_frame(stream, state) {
+                if let Some(memory) = state.slot.put(frame) {
+                    state.spare = memory;
+                }
             }
-            let Some(bytes) = data.data() else { return };
-            let Some(bytes) = offset.checked_add(length).and_then(|end| bytes.get(offset..end)) else {
-                return;
-            };
-            let pts_us = pts_ns
-                .filter(|pts| *pts > 0)
-                .map_or_else(|| state.started.elapsed().as_micros() as i64, |pts| pts / 1000);
-            state.slot.put(RawFrame {
-                width: size.width,
-                height: size.height,
-                stride: if stride > 0 { stride as usize } else { size.width as usize * 4 },
-                format: pixel,
-                data: bytes.to_vec(),
-                pts_us,
-            });
         })
         .register()
         .map_err(|e| format!("PipeWire: {e}"))?;
 
+    connect_stream(&stream, node, fps)?;
+    let _control = attach_control(control, &mainloop, &stream);
+    mainloop.run();
+    Ok(())
+}
+
+/// Asks the node for raw pictures of the rate that the compositor needs to give `fps`
+fn connect_stream(stream: &pw::stream::StreamRc, node: u32, fps: u32) -> Result<(), String> {
     let format = pod_bytes(format_param(compositor_rate(fps)));
     let mut params = [Pod::from_bytes(&format).ok_or("cannot build the format")?];
     stream
@@ -164,18 +134,96 @@ pub fn run(
             pw::stream::StreamFlags::AUTOCONNECT | pw::stream::StreamFlags::MAP_BUFFERS,
             &mut params,
         )
-        .map_err(|e| format!("cannot connect to the screen node {node}: {e}"))?;
+        .map_err(|e| format!("cannot connect to the screen node {node}: {e}"))
+}
 
+/// Lets the commands of the driver act on the stream and the loop
+fn attach_control<'a>(
+    control: pw::channel::Receiver<Command>,
+    mainloop: &'a pw::main_loop::MainLoopRc,
+    stream: &pw::stream::StreamRc,
+) -> pw::channel::AttachedReceiver<'a, Command> {
     let quit = mainloop.clone();
     let controlled = stream.clone();
-    let _control = control.attach(mainloop.loop_(), move |command| match command {
+    control.attach(mainloop.loop_(), move |command| match command {
         Command::Stop => quit.quit(),
         Command::Active(active) => {
             let _ = controlled.set_active(active);
         }
-    });
-    mainloop.run();
-    Ok(())
+    })
+}
+
+/// Reads the format that the compositor chose into the state.
+///
+/// @returns Whether it is a raw video format that was read; a format of another kind is not for us
+/// @throws {String} If the format cannot be read, or its pixels cannot be
+fn read_format(param: &Pod, state: &mut State) -> Result<bool, String> {
+    match format_utils::parse_format(param) {
+        Ok((MediaType::Video, MediaSubtype::Raw)) => {}
+        _ => return Ok(false),
+    }
+    if state.format.parse(param).is_err() {
+        return Err("cannot read the format that the compositor chose".into());
+    }
+    state.pixel = pixel_format(state.format.format());
+    if state.pixel.is_none() {
+        return Err(format!(
+            "the compositor chose the pixel format {:?}, which the streamer cannot read",
+            state.format.format()
+        ));
+    }
+    Ok(true)
+}
+
+/// Says how the buffers are, now that the format is known: in memory that we can map, and with a header
+fn request_buffers(stream: &pw::stream::Stream) {
+    let buffers = pod_bytes(buffers_param());
+    let meta = pod_bytes(header_meta_param());
+    if let (Some(buffers), Some(meta)) = (Pod::from_bytes(&buffers), Pod::from_bytes(&meta)) {
+        let _ = stream.update_params(&mut [buffers, meta]);
+    }
+}
+
+/// @returns The picture of the buffer that the stream has for us, copied out so that the buffer goes back at once
+fn take_frame(stream: &pw::stream::Stream, state: &mut State) -> Option<RawFrame> {
+    let mut buffer = stream.dequeue_buffer()?;
+    let pts_ns = buffer.find_meta::<MetaHeader>().map(MetaHeader::pts);
+    let pixel = state.pixel?;
+    let size = state.format.size();
+    let data = buffer.datas_mut().first_mut()?;
+    let (offset, length, stride) = {
+        let chunk = data.chunk();
+        (
+            chunk.offset() as usize,
+            chunk.size() as usize,
+            chunk.stride(),
+        )
+    };
+    // A buffer without a size holds no new picture (the compositor sends one to return a buffer, or a corrupt one)
+    if length == 0 || size.width == 0 || size.height == 0 {
+        return None;
+    }
+    let bytes = data.data()?;
+    let bytes = bytes.get(offset..offset.checked_add(length)?)?;
+    let pts_us = pts_ns.filter(|pts| *pts > 0).map_or_else(
+        || state.started.elapsed().as_micros() as i64,
+        |pts| pts / 1000,
+    );
+    let mut copy = std::mem::take(&mut state.spare);
+    copy.clear();
+    copy.extend_from_slice(bytes);
+    Some(RawFrame {
+        width: size.width,
+        height: size.height,
+        stride: if stride > 0 {
+            stride as usize
+        } else {
+            size.width as usize * 4
+        },
+        format: pixel,
+        data: copy,
+        pts_us,
+    })
 }
 
 /// Closes the slot with the reason and leaves the loop

@@ -72,7 +72,7 @@ export class PollingFeed implements MediaFeed {
           const frame = await this.takePicture();
           if (frame) {
             const next = readJpegSize(frame);
-            this.deliver(sink, frame, next && !sameSize(next, size) ? next : null);
+            this.deliver(sink, frame, next && !isSameSize(next, size) ? next : null);
             size = next ?? size;
           }
           failures = 0;
@@ -137,7 +137,7 @@ export class PollingFeed implements MediaFeed {
   }
 }
 
-function sameSize(a: {width: number; height: number}, b: {width: number; height: number} | null): boolean {
+function isSameSize(a: {width: number; height: number}, b: {width: number; height: number} | null): boolean {
   return b !== null && a.width === b.width && a.height === b.height;
 }
 

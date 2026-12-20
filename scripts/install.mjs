@@ -86,7 +86,7 @@ function installStreamer() {
   }
   // A prebuilt streamer that does not start has no libpipewire to load: building it needs the development files of it
   const canBuild =
-    hasCargo() && spawnSync('pkg-config', ['--exists', 'libpipewire-0.3'], {stdio: 'ignore'}).status === 0;
+    hasCargo() && spawnSync('pkg-config', ['--atleast-version=1.0', 'libpipewire-0.3'], {stdio: 'ignore'}).status === 0;
   if (!canBuild) {
     log(
       'the streamer does not run on this host (it needs glibc 2.39 and libpipewire); the screen is streamed as screenshots instead.',

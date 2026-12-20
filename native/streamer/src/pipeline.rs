@@ -69,13 +69,18 @@ impl Slot {
         }
     }
 
-    /// Puts a picture in the slot, in place of the one that nobody took
-    pub fn put(&self, frame: RawFrame) {
+    /// Puts a picture in the slot, in place of the one that nobody took.
+    ///
+    /// @returns The memory of the picture that was replaced, or of this one if the stream has ended, to be used again
+    pub fn put(&self, frame: RawFrame) -> Option<Vec<u8>> {
         let mut state = self.state.lock().unwrap();
-        if state.closed.is_none() {
-            state.frame = Some(frame);
-            self.changed.notify_all();
+        if state.closed.is_some() {
+            return Some(frame.data);
         }
+        let replaced = state.frame.replace(frame);
+        self.changed.notify_all();
+        drop(state);
+        replaced.map(|old| old.data)
     }
 
     /// Ends the stream; the first reason is kept
@@ -83,6 +88,11 @@ impl Slot {
         let mut state = self.state.lock().unwrap();
         state.closed.get_or_insert_with(|| reason.into());
         self.changed.notify_all();
+    }
+
+    /// @returns Why the stream ended, if it did
+    pub fn reason(&self) -> Option<String> {
+        self.state.lock().unwrap().closed.clone()
     }
 
     /// Waits for a picture and for its time, then gives out the newest. A picture that came before the end is still given.
@@ -250,6 +260,16 @@ mod tests {
             data: vec![50; 32],
             pts_us,
         }
+    }
+
+    #[test]
+    fn a_picture_that_is_replaced_or_comes_after_the_end_gives_its_memory_back() {
+        let slot = Slot::new(Duration::ZERO);
+        assert!(slot.put(frame(1)).is_none(), "nothing was replaced");
+        assert_eq!(slot.put(frame(2)).map(|memory| memory.len()), Some(32));
+        slot.close("ended");
+        assert_eq!(slot.put(frame(3)).map(|memory| memory.len()), Some(32));
+        assert_eq!(slot.reason().as_deref(), Some("ended"));
     }
 
     /// Makes a unit per picture whose data is the pts of the picture, after a pause that makes the pictures finish out of order

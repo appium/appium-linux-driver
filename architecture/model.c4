@@ -68,6 +68,7 @@ model {
   linux.registry -> linux.atspi
   linux.atspi -> linux.locators
   linux.atspi -> linux.utils
+  linux.helper -> linux.streams
   linux.helper -> linux.utils
   linux.webviews -> linux.utils
   linux.doctor -> linux.atspi

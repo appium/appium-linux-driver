@@ -69,3 +69,25 @@ export async function selectDisplays(
   }
   return selected;
 }
+
+/**
+ * @param helper - Lists the monitors
+ * @returns The area that all displays cover, in logical pixels; null if the session cannot tell them
+ */
+export async function getScreenArea(helper: {
+  listDisplays(): Promise<DisplayInfo[]>;
+}): Promise<{x: number; y: number; width: number; height: number} | null> {
+  try {
+    const displays = await selectDisplays(helper);
+    if (displays.length === 0) {
+      return null;
+    }
+    const left = Math.min(...displays.map((d) => d.rect.x));
+    const top = Math.min(...displays.map((d) => d.rect.y));
+    const right = Math.max(...displays.map((d) => d.rect.x + d.rect.width));
+    const bottom = Math.max(...displays.map((d) => d.rect.y + d.rect.height));
+    return {x: left, y: top, width: right - left, height: bottom - top};
+  } catch {
+    return null;
+  }
+}

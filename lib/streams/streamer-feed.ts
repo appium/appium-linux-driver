@@ -1,33 +1,26 @@
+import {CONGESTED_PROBE_MS} from './constants.js';
 import {FeedUnavailableError} from './types.js';
-import type {MediaControls, MediaFeed, MediaSink, MediaStreamOptions, MediaFormat, MediaUnit} from './types.js';
+import type {MediaControls, MediaFeed, MediaSink, MediaStreamOptions, UnitStreamer, UnitStreamHandle} from './types.js';
 
-/** What the feed asks of a streamer: the same as `ScreenStreamer` of the helper domain, which is not imported here */
-export interface UnitStreamer {
-  open(
-    request: {
-      area: {x: number; y: number; width: number; height: number};
-      video: {codec: 'jpeg'; fps: number; quality?: number; scale?: number};
-    },
-    handlers: {
-      onUnit(unit: MediaUnit): void;
-      onFormat(format: MediaFormat): void;
-      onEnded(reason: string): void;
-    },
-  ): Promise<{
-    info: {width: number; height: number; source: string};
-    stop(): Promise<void>;
-    setActive?(active: boolean): Promise<void>;
-  }>;
-}
+/** How often the feed looks whether the clients keep up, and for how long the streamer runs to probe them */
+const CONGESTION_CHECK_MS = 100;
+const PROBE_WINDOW_MS = 250;
 
 /**
  * The stream of the compositor, through PipeWire: the units come when the screen changes, at most `fps` in a second,
- * and nothing is taken while the screen stays as it is. Every failure to start it is a reason to try another feed.
+ * and nothing is taken while the screen stays as it is. Every failure to start it is a reason to try another feed. While
+ * the clients do not keep up, the streamer is paused, and runs for a moment each second to see whether they do again.
  */
 export class StreamerFeed implements MediaFeed {
   readonly capture = 'pipewire';
 
-  private handle: Awaited<ReturnType<UnitStreamer['open']>> | null = null;
+  private handle: UnitStreamHandle | null = null;
+  private stopped = false;
+  /** Whether somebody receives the units, and whether the streamer runs, which is not the same while clients lag */
+  private wanted = true;
+  private running = true;
+  private controls: MediaControls | null = null;
+  private watcher: NodeJS.Timeout | null = null;
 
   /**
    * @param streamer - Streams the screen
@@ -40,9 +33,10 @@ export class StreamerFeed implements MediaFeed {
     private readonly options: MediaStreamOptions,
   ) {}
 
-  async start(sink: MediaSink, _controls: MediaControls): Promise<{width: number; height: number}> {
+  async start(sink: MediaSink, controls: MediaControls): Promise<{width: number; height: number}> {
+    let handle: UnitStreamHandle;
     try {
-      this.handle = await this.streamer.open(
+      handle = await this.streamer.open(
         {
           area: this.area,
           video: {codec: 'jpeg', fps: this.options.fps, quality: this.options.quality, scale: this.options.scale},
@@ -56,17 +50,41 @@ export class StreamerFeed implements MediaFeed {
     } catch (e) {
       throw new FeedUnavailableError((e as Error).message);
     }
-    const {width, height} = this.handle.info;
+    if (this.stopped) {
+      // stop() came while the streamer was opening and found nothing to stop
+      await handle.stop().catch(() => {});
+      throw new Error('The stream was stopped while it was starting');
+    }
+    this.handle = handle;
+    this.controls = controls;
+    this.watcher = setInterval(() => void this.apply(), CONGESTION_CHECK_MS);
+    const {width, height} = handle.info;
     return {width, height};
   }
 
   async stop(): Promise<void> {
+    this.stopped = true;
+    if (this.watcher) {
+      clearInterval(this.watcher);
+      this.watcher = null;
+    }
     const handle = this.handle;
     this.handle = null;
     await handle?.stop().catch(() => {});
   }
 
   async setActive(active: boolean): Promise<void> {
-    await this.handle?.setActive?.(active).catch(() => {});
+    this.wanted = active;
+    await this.apply();
+  }
+
+  /** Runs the streamer if somebody receives it and keeps up, or if it is time to see whether a slow client does */
+  private async apply(): Promise<void> {
+    const probing = Date.now() % CONGESTED_PROBE_MS < PROBE_WINDOW_MS;
+    const run = this.wanted && (!this.controls?.isCongested() || probing);
+    if (run !== this.running && this.handle) {
+      this.running = run;
+      await this.handle.setActive?.(run).catch(() => {});
+    }
   }
 }

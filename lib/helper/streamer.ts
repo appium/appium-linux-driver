@@ -2,54 +2,30 @@ import {randomUUID} from 'node:crypto';
 
 import type {AppiumLogger} from '@appium/types';
 
+import type {
+  MediaFormat,
+  MediaTrack,
+  MediaUnit,
+  UnitStreamer,
+  UnitStreamHandle,
+  UnitStreamHandlers,
+  UnitStreamRequest,
+} from '../streams/index.js';
 import {HelperClient, HelperRequestError, resolveStreamerPath} from './client.js';
 import type {HelperNotification} from './protocol.js';
 
 /** The protocol of the streamer that this driver speaks; a streamer with a lower one is not used */
 export const STREAMER_PROTOCOL = 1;
 /** A track of a stream. `jpeg` is what the streamer makes now; `video` and `audio` are for the encoders that are to come */
-export type StreamTrack = 'jpeg' | 'video' | 'audio';
-
-/** What to stream. The tracks are named, so that a video track with a codec and an audio track can be asked for as well */
-export interface ScreenStreamRequest {
-  /** The part of the screen, in logical pixels */
-  area: {x: number; y: number; width: number; height: number};
-  video: {codec: 'jpeg'; fps: number; quality?: number; scale?: number};
-}
-
+export type StreamTrack = MediaTrack;
+/** What to stream; the stream domain owns the shape, so that the feed and the client cannot drift apart */
+export type ScreenStreamRequest = UnitStreamRequest;
 /** A piece of a track, with the fields of the units of `appium:mediaStream` */
-export interface StreamedUnit {
-  track: StreamTrack;
-  seq: number;
-  /** Microseconds since the stream started, on one clock for all tracks */
-  ts: number;
-  /** Whether the unit can be decoded without the ones before it */
-  key: boolean;
-  data: Buffer;
-}
-
+export type StreamedUnit = MediaUnit;
 /** The size of what a track shows; told with the first picture, and again when it changes */
-export interface StreamedFormat {
-  track: StreamTrack;
-  width: number;
-  height: number;
-}
-
-export interface ScreenStreamHandlers {
-  onUnit(unit: StreamedUnit): void;
-  onFormat(format: StreamedFormat): void;
-  /** The stream ended by itself: the compositor closed it, the capture failed, or the streamer exited */
-  onEnded(reason: string): void;
-}
-
-export interface ScreenStreamHandle {
-  /** The size of the first picture, and the compositor that it comes from */
-  readonly info: {width: number; height: number; source: string};
-  /** Stops the stream and the streamer; does nothing if it has ended */
-  stop(): Promise<void>;
-  /** Pauses the stream while nobody receives its units, or lets it go on; the compositor makes no pictures meanwhile */
-  setActive(active: boolean): Promise<void>;
-}
+export type StreamedFormat = MediaFormat;
+export type ScreenStreamHandlers = UnitStreamHandlers;
+export type ScreenStreamHandle = UnitStreamHandle;
 
 /** The streamer cannot stream here: it is not installed, or the session or the compositor has no way */
 export class StreamUnavailableError extends Error {
@@ -83,7 +59,7 @@ export function createStreamerLauncher(log: () => AppiumLogger): StreamerLaunche
 }
 
 /** Streams the screen through the streamer: one process per stream, which ends with it */
-export class ScreenStreamer {
+export class ScreenStreamer implements UnitStreamer {
   constructor(private readonly launch: StreamerLauncher) {}
 
   /**

@@ -182,7 +182,7 @@ themselves, still have the state `4` once they have the focus (for instance afte
 ## linux: startMediaStream
 
 Streams the screen as JPEG pictures in the `appium:mediaStream.*` BiDi events, see [Screen stream](../guides/screencast.md).
-Subscribe to `appium:mediaStream` before the call. Needs the native helper of protocol 10 and a way to take screenshots, or the streamer.
+Subscribe to `appium:mediaStream` before the call. Needs the native helper of protocol 10, which lists the displays and takes the screenshots; with the streamer installed the stream is made through PipeWire instead of screenshots.
 
 | Parameter | Meaning |
 | -- | -- |

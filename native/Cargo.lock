@@ -57,7 +57,9 @@ dependencies = [
 name = "appium-linux-streamer"
 version = "0.0.0"
 dependencies = [
+ "async-io",
  "base64",
+ "futures-lite",
  "jpeg-encoder",
  "pipewire",
  "rustix",
