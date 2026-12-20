@@ -1,9 +1,9 @@
 name: Release
 
-# Disabled until the first release: the package is private (see package.json).
-# To enable, restore the `push` trigger and remove `if: false` from the `prebuild` and `build` jobs.
 on:
   workflow_dispatch:
+  push:
+    branches: [ main ]
 
 permissions:
   contents: write
@@ -14,14 +14,12 @@ permissions:
 jobs:
   # The helper binaries are built before the release, so that the published package always contains them
   prebuild:
-    if: false
     uses: ./.github/workflows/helper-prebuild.yml
     with:
       upload-artifacts: true
 
   build:
     needs: prebuild
-    if: false
     runs-on: ubuntu-latest
     steps:
     - uses: actions/checkout@v7
@@ -47,18 +45,22 @@ jobs:
       name: Install dependencies
     - run: npm run test
       name: Run NPM Test
-    - run: echo "PREV_VERSION=$(node -p "require('./package.json').version")" >> "$GITHUB_ENV"
-      name: Record current version
+    # A release is detected by its new tag, not by a changed package.json version: the first release is 1.0.0,
+    # which package.json already has
+    - run: |
+        git fetch --tags --quiet
+        echo "PREV_TAGS=$(git tag --list | wc -l)" >> "$GITHUB_ENV"
+      name: Record the existing releases
     - run: npx semantic-release
       env:
         GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       name: Release
-    - run: echo "NEW_VERSION=$(node -p "require('./package.json').version")" >> "$GITHUB_ENV"
-      name: Record released version
+    - run: echo "NEW_TAGS=$(git tag --list | wc -l)" >> "$GITHUB_ENV"
+      name: Record the releases after the run
     # semantic-release only bumps package.json (npmPublish: false in release.config.mjs);
     # the actual publish happens below from a staged, bundled copy of the package so that
     # published node_modules never include devDependencies. Skipped when there was no release.
     - uses: appium/appium-workflows/.github/actions/publish-npm-bundle@main
-      if: env.PREV_VERSION != env.NEW_VERSION
+      if: env.PREV_TAGS != env.NEW_TAGS
       with:
         native-platforms: linux-x64 linux-arm64
