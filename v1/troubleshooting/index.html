@@ -1568,6 +1568,43 @@
 
 <!-- Table of contents item -->
 <li class="md-nav__item">
+  <a href="#the-screen-cannot-be-streamed-for-kind-video" class="md-nav__link">
+    <span class="md-ellipsis">
+      "The screen cannot be streamed" for kind: video
+    </span>
+  </a>
+
+  <!-- Table of contents list -->
+  
+</li>
+      
+        <!--
+  Copyright (c) 2016-2024 Martin Donath <martin.donath@squidfunk.com>
+
+  Permission is hereby granted, free of charge, to any person obtaining a copy
+  of this software and associated documentation files (the "Software"), to
+  deal in the Software without restriction, including without limitation the
+  rights to use, copy, modify, merge, publish, distribute, sublicense, and/or
+  sell copies of the Software, and to permit persons to whom the Software is
+  furnished to do so, subject to the following conditions:
+
+  The above copyright notice and this permission notice shall be included in
+  all copies or substantial portions of the Software.
+
+  THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+  IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+  FITNESS FOR A PARTICULAR PURPOSE AND NON-INFRINGEMENT. IN NO EVENT SHALL THE
+  AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+  LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+  FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS
+  IN THE SOFTWARE.
+-->
+
+<!-- modified from https://raw.githubusercontent.com/squidfunk/mkdocs-material/master/src/templates/partials/toc-item.html
+     for the purpose of not showing all heading objects in the TOC -->
+
+<!-- Table of contents item -->
+<li class="md-nav__item">
   <a href="#did-not-appear-on-the-at-spi-bus" class="md-nav__link">
     <span class="md-ellipsis">
       "did not appear on the AT-SPI bus"
@@ -2017,6 +2054,43 @@
 
 <!-- Table of contents item -->
 <li class="md-nav__item">
+  <a href="#the-screen-cannot-be-streamed-for-kind-video" class="md-nav__link">
+    <span class="md-ellipsis">
+      "The screen cannot be streamed" for kind: video
+    </span>
+  </a>
+
+  <!-- Table of contents list -->
+  
+</li>
+      
+        <!--
+  Copyright (c) 2016-2024 Martin Donath <martin.donath@squidfunk.com>
+
+  Permission is hereby granted, free of charge, to any person obtaining a copy
+  of this software and associated documentation files (the "Software"), to
+  deal in the Software without restriction, including without limitation the
+  rights to use, copy, modify, merge, publish, distribute, sublicense, and/or
+  sell copies of the Software, and to permit persons to whom the Software is
+  furnished to do so, subject to the following conditions:
+
+  The above copyright notice and this permission notice shall be included in
+  all copies or substantial portions of the Software.
+
+  THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+  IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+  FITNESS FOR A PARTICULAR PURPOSE AND NON-INFRINGEMENT. IN NO EVENT SHALL THE
+  AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+  LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+  FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS
+  IN THE SOFTWARE.
+-->
+
+<!-- modified from https://raw.githubusercontent.com/squidfunk/mkdocs-material/master/src/templates/partials/toc-item.html
+     for the purpose of not showing all heading objects in the TOC -->
+
+<!-- Table of contents item -->
+<li class="md-nav__item">
   <a href="#did-not-appear-on-the-at-spi-bus" class="md-nav__link">
     <span class="md-ellipsis">
       "did not appear on the AT-SPI bus"
@@ -2253,6 +2327,10 @@ and asks the compositor. If the helper check fails, the doctor offers to build t
 <td>The streamer runs, and which compositor it can stream, or why it cannot</td>
 </tr>
 <tr>
+<td>Screen video</td>
+<td>The streamer finds <a href="../guides/screencast/#openh264">OpenH264</a>, which H.264 video needs, or what to install</td>
+</tr>
+<tr>
 <td>Session channels</td>
 <td>Asks the compositor for input, windows, a one-pixel screenshot and the clipboard, and shows the backend of each or why it is not available. The clipboard text is not shown. Each request may take up to 25 s</td>
 </tr>
@@ -2264,6 +2342,15 @@ and asks the compositor. If the helper check fails, the doctor offers to build t
 <p>Up to KWin 6.7, KWin gives screenshots and input only to a program whose desktop file asks for them. Run
 <code>appium driver run linux configure-kde-session</code> in the session, and again after the helper moved. See
 <a href="../guides/compositor-setup/#kde-desktop-file">Compositor Setup</a>.</p>
+<h2 id="the-screen-cannot-be-streamed-for-kind-video">"The screen cannot be streamed" for <code>kind: video</code><a class="headerlink" href="#the-screen-cannot-be-streamed-for-kind-video" title="Permanent link">&para;</a></h2>
+<p><a href="../guides/screencast/#video">Video</a> has no fallback to screenshots. The rest of the message, and
+<code>videoUnavailable</code> of <code>linux: getMediaStreamCapabilities</code>, say why:</p>
+<ul>
+<li><strong>"OpenH264 is not installed"</strong> or <strong>"cannot make an encoder"</strong>: install <a href="../guides/screencast/#openh264">OpenH264</a>;
+  the second comes from <code>noopenh264</code>, a stand-in without a codec.</li>
+<li><strong>"The streamer is not installed"</strong>, or a reason of the compositor: see
+  <a href="../guides/screencast/#how-the-pictures-are-made">how the pictures are made</a>.</li>
+</ul>
 <h2 id="did-not-appear-on-the-at-spi-bus">"did not appear on the AT-SPI bus"<a class="headerlink" href="#did-not-appear-on-the-at-spi-bus" title="Permanent link">&para;</a></h2>
 <p>The app crashed, is slow, or does not expose accessibility. Use <code>linux: listApplications</code> to see what is
 registered. Qt apps need <code>QT_ACCESSIBILITY=1</code> (set for launched apps). Electron apps need
@@ -2299,7 +2386,7 @@ reached, the least recently used ones are forgotten. Find the element again inst
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 20, 2026 13:22:09 UTC"><span class="timeago" datetime="2026-12-20T13:22:09+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 20, 2026 13:22:09 UTC">2026-12-20</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 20, 2026 17:40:50 UTC"><span class="timeago" datetime="2026-12-20T17:40:50+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 20, 2026 17:40:50 UTC">2026-12-20</span>
   </span>
 
     

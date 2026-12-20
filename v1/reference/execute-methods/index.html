@@ -1393,6 +1393,43 @@
 
 <!-- Table of contents item -->
 <li class="md-nav__item">
+  <a href="#linux-getmediastreamcapabilities" class="md-nav__link">
+    <span class="md-ellipsis">
+      linux: getMediaStreamCapabilities
+    </span>
+  </a>
+
+  <!-- Table of contents list -->
+  
+</li>
+        
+          <!--
+  Copyright (c) 2016-2024 Martin Donath <martin.donath@squidfunk.com>
+
+  Permission is hereby granted, free of charge, to any person obtaining a copy
+  of this software and associated documentation files (the "Software"), to
+  deal in the Software without restriction, including without limitation the
+  rights to use, copy, modify, merge, publish, distribute, sublicense, and/or
+  sell copies of the Software, and to permit persons to whom the Software is
+  furnished to do so, subject to the following conditions:
+
+  The above copyright notice and this permission notice shall be included in
+  all copies or substantial portions of the Software.
+
+  THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+  IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+  FITNESS FOR A PARTICULAR PURPOSE AND NON-INFRINGEMENT. IN NO EVENT SHALL THE
+  AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+  LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+  FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS
+  IN THE SOFTWARE.
+-->
+
+<!-- modified from https://raw.githubusercontent.com/squidfunk/mkdocs-material/master/src/templates/partials/toc-item.html
+     for the purpose of not showing all heading objects in the TOC -->
+
+<!-- Table of contents item -->
+<li class="md-nav__item">
   <a href="#linux-stopmediastream" class="md-nav__link">
     <span class="md-ellipsis">
       linux: stopMediaStream
@@ -2883,6 +2920,43 @@
 
 <!-- Table of contents item -->
 <li class="md-nav__item">
+  <a href="#linux-getmediastreamcapabilities" class="md-nav__link">
+    <span class="md-ellipsis">
+      linux: getMediaStreamCapabilities
+    </span>
+  </a>
+
+  <!-- Table of contents list -->
+  
+</li>
+        
+          <!--
+  Copyright (c) 2016-2024 Martin Donath <martin.donath@squidfunk.com>
+
+  Permission is hereby granted, free of charge, to any person obtaining a copy
+  of this software and associated documentation files (the "Software"), to
+  deal in the Software without restriction, including without limitation the
+  rights to use, copy, modify, merge, publish, distribute, sublicense, and/or
+  sell copies of the Software, and to permit persons to whom the Software is
+  furnished to do so, subject to the following conditions:
+
+  The above copyright notice and this permission notice shall be included in
+  all copies or substantial portions of the Software.
+
+  THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+  IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+  FITNESS FOR A PARTICULAR PURPOSE AND NON-INFRINGEMENT. IN NO EVENT SHALL THE
+  AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+  LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+  FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS
+  IN THE SOFTWARE.
+-->
+
+<!-- modified from https://raw.githubusercontent.com/squidfunk/mkdocs-material/master/src/templates/partials/toc-item.html
+     for the purpose of not showing all heading objects in the TOC -->
+
+<!-- Table of contents item -->
+<li class="md-nav__item">
   <a href="#linux-stopmediastream" class="md-nav__link">
     <span class="md-ellipsis">
       linux: stopMediaStream
@@ -3337,15 +3411,11 @@ a window that the driver can tell from the others of the application, as the win
 <tbody>
 <tr>
 <td><code>kind</code></td>
-<td><code>jpeg</code>, which is the default and the only one</td>
+<td><code>jpeg</code>, which is the default, or <code>video</code> (<a href="../../guides/screencast/#video">H.264</a>)</td>
 </tr>
 <tr>
 <td><code>fps</code></td>
-<td>The most pictures per second, <code>1</code> or more; more than <code>60</code> is lowered to <code>60</code>. <code>15</code> by default</td>
-</tr>
-<tr>
-<td><code>quality</code></td>
-<td>The JPEG quality, 1 to 100. <code>80</code> by default</td>
+<td>The most pictures per second, <code>1</code> or more; more than <code>60</code> is lowered to <code>60</code>. <code>15</code> by default, <code>30</code> for video</td>
 </tr>
 <tr>
 <td><code>scale</code></td>
@@ -3356,12 +3426,34 @@ a window that the driver can tell from the others of the application, as the win
 <td>The display to stream, as in <code>linux: listDisplays</code>. The whole screen by default</td>
 </tr>
 <tr>
+<td><code>quality</code></td>
+<td><code>jpeg</code> only: the quality, 1 to 100. <code>80</code> by default</td>
+</tr>
+<tr>
 <td><code>idleHeartbeatMs</code></td>
-<td>Send the last picture again after this much time without a change: <code>0</code> (never), or 100 to 60000. <code>1000</code> by default</td>
+<td><code>jpeg</code> only: send the last picture again after this much time without a change: <code>0</code> (never), or 100 to 60000. <code>1000</code> by default</td>
+</tr>
+<tr>
+<td><code>codec</code></td>
+<td><code>video</code> only: <code>h264</code>, which is the default and the only one</td>
+</tr>
+<tr>
+<td><code>bitrate</code></td>
+<td><code>video</code> only: the target in bits per second, moved into 100000 to 50000000. By default it goes by the size and <code>fps</code> of the video, see the <a href="../../guides/screencast/#what-is-sent">guide</a></td>
+</tr>
+<tr>
+<td><code>batchMs</code></td>
+<td><code>video</code> only: the units that come within this time are sent in one event, <code>0</code> (each at once) to <code>1000</code>. <code>40</code> by default</td>
 </tr>
 </tbody>
 </table>
 <p>Returns <code>{streamId, kind, tracks, codec, event, capture, width, height}</code>. Only one stream runs per session.</p>
+<h3 id="linux-getmediastreamcapabilities">linux: getMediaStreamCapabilities<a class="headerlink" href="#linux-getmediastreamcapabilities" title="Permanent link">&para;</a></h3>
+<p>Tells what <code>linux: startMediaStream</code> can stream. Takes no parameters.</p>
+<p>Returns <code>{supported, kinds, audio, codecs: {h264, hevc}, videoUnavailable}</code>. <code>kinds</code> always has <code>jpeg</code>, and has <code>video</code>
+if the <a href="../../guides/screencast/#video">video stream</a> works; <code>videoUnavailable</code> says why it does not. <code>codecs.h264</code>
+lists the encoder as <code>{name, codec, softwareOnly, maxWidth, maxHeight}</code>. <code>audio</code> is <code>false</code> and <code>hevc</code> empty, as there
+is neither yet.</p>
 <h3 id="linux-stopmediastream">linux: stopMediaStream<a class="headerlink" href="#linux-stopmediastream" title="Permanent link">&para;</a></h3>
 <p>Stops a stream and returns once its loop has ended, after the <code>ended</code> event is sent. Stopping a stream that has ended
 does nothing.</p>
@@ -3418,7 +3510,7 @@ view that the app does not expose is not listed.</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 20, 2026 13:22:09 UTC"><span class="timeago" datetime="2026-12-20T13:22:09+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 20, 2026 13:22:09 UTC">2026-12-20</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 20, 2026 17:40:50 UTC"><span class="timeago" datetime="2026-12-20T17:40:50+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 20, 2026 17:40:50 UTC">2026-12-20</span>
   </span>
 
     
