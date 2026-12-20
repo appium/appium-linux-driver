@@ -59,7 +59,7 @@ export async function active(this: LinuxDriver): Promise<Element> {
  * Runs the click-like AT-SPI action of the element, then waits `clickSettleDelay` ms.
  *
  * @param elementId - The element to click
- * @throws {errors.NotImplementedError} If the element exposes no action (needs the native input helper)
+ * @throws {errors.NotImplementedError} If the element exposes no action; click it with a pointer action instead
  */
 export async function click(this: LinuxDriver, elementId: string): Promise<void> {
   const {atspi} = this.requireApp();
@@ -71,7 +71,7 @@ export async function click(this: LinuxDriver, elementId: string): Promise<void>
   }
   if (done === null) {
     throw new errors.NotImplementedError(
-      `The element exposes no AT-SPI action. Pointer clicks need the native input helper, which is not available yet.`,
+      `The element exposes no AT-SPI action. Click it with a W3C pointer action instead, which needs the native helper.`,
     );
   }
 }
