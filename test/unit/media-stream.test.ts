@@ -255,11 +255,18 @@ describe('linux: startMediaStream', () => {
       return process.memoryUsage().arrayBuffers;
     };
     const before = collect();
-    await driver.linuxStartMediaStream('jpeg', 60);
+    const {streamId} = await driver.linuxStartMediaStream('jpeg', 60);
     await waitFor(() => helper.screenshots.length >= 60, 'sixty pictures', 10_000);
-    const held = collect() - before;
-    // Sixty pictures of half a megabyte are 30 MB, which a stream that keeps them until it ends would hold
-    assert.ok(held < 10 * 1024 * 1024, `${Math.round(held / 1024 / 1024)} MB of pictures are still held`);
+    await driver.linuxStopMediaStream(streamId);
+    // Sixty pictures of half a megabyte are 30 MB, which a stream that keeps them until it ends would hold.
+    // The backing stores are freed after the collection, so collect until the memory settles.
+    const limit = 10 * 1024 * 1024;
+    let held = collect() - before;
+    for (let i = 0; i < 20 && held >= limit; i++) {
+      await pause(100);
+      held = collect() - before;
+    }
+    assert.ok(held < limit, `${Math.round(held / 1024 / 1024)} MB of pictures are still held`);
   });
 
   it('reports the units that were skipped once, however often Appium repeats the count of the episode', async () => {
