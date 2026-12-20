@@ -1,4 +1,5 @@
-//! KWin: its screenshot service writes the raw image, and the helper encodes it as PNG. KWin that has
+//! KWin: its screenshot service writes the raw image, and the helper encodes it as PNG, or turns it into pixels for a
+//! JPEG without the PNG that would be decoded at once. KWin that has
 //! `org.kde.KWin.ScreenShot3` (unreleased: the development line after 6.8) hands the image over in a memfd; every
 //! released KWin has `ScreenShot2`, which writes it into a pipe that the caller gives. KWin 6.7 and older let a client
 //! use ScreenShot2 only through a desktop file that lists `org.kde.KWin.ScreenShot2` in
@@ -21,6 +22,7 @@ use rustix::fs::{fcntl_getfl, fcntl_setfl, OFlags};
 use zbus::blocking::{Connection, Proxy as BusProxy};
 use zbus::zvariant::{Dict, Fd, OwnedValue, Structure, StructureBuilder, Value};
 
+use super::jpeg::Raster;
 use super::{Backend, CaptureError, Target, BUS_TIMEOUT, MAX_IMAGE_BYTES};
 use crate::compositor::{classify, connect_to_kwin, Fault, Rect};
 
@@ -56,18 +58,33 @@ impl Backend for Kwin {
     }
 
     fn screenshot(&mut self, target: &Target, deadline: Instant) -> Result<Vec<u8>, CaptureError> {
-        let (meta, data) = if self.memfd {
-            self.capture_to_memfd(target)?
-        } else {
-            self.capture_to_pipe(target, deadline)?
-        };
-        encode(&Image::from_reply(&meta)?, &data)
+        let (image, data) = self.take(target, deadline)?;
+        encode(&image, &data)
+    }
+
+    fn screenshot_raster(
+        &mut self,
+        target: &Target,
+        deadline: Instant,
+    ) -> Result<Raster, CaptureError> {
+        let (image, data) = self.take(target, deadline)?;
+        rasterize(&image, &data)
     }
 }
 
 type Reply = (HashMap<String, OwnedValue>, Vec<u8>);
 
 impl Kwin {
+    /// @returns The raw image of the target, and what KWin says of it
+    fn take(&self, target: &Target, deadline: Instant) -> Result<(Image, Vec<u8>), CaptureError> {
+        let (meta, data) = if self.memfd {
+            self.capture_to_memfd(target)?
+        } else {
+            self.capture_to_pipe(target, deadline)?
+        };
+        Ok((Image::from_reply(&meta)?, data))
+    }
+
     /// ScreenShot3: the answer carries the memfd that holds the image
     fn capture_to_memfd(&self, target: &Target) -> Result<Reply, CaptureError> {
         let proxy = self.proxy(PATH_3, INTERFACE_3)?;
@@ -311,6 +328,21 @@ fn encode(image: &Image, data: &[u8]) -> Result<Vec<u8>, CaptureError> {
     write_png(image, data, &layout, convert, opaque)
 }
 
+/// Turns the raw image into RGB pixels without padding; the transparency is dropped, as a screen has none
+fn rasterize(image: &Image, data: &[u8]) -> Result<Raster, CaptureError> {
+    let layout = check_layout(image, data)?;
+    let (convert, _) = pick_converter(image.format)?;
+    let (width, height) = (image.width as usize, image.height as usize);
+    let mut rgb = Vec::with_capacity(width * height * 3);
+    for line in data[..layout.size].chunks_exact(image.stride as usize) {
+        for pixel in line[..layout.row].as_chunks::<4>().0 {
+            let [r, g, b, _] = convert(*pixel);
+            rgb.extend_from_slice(&[r, g, b]);
+        }
+    }
+    Ok(Raster { width, height, rgb })
+}
+
 /// @returns Where the rows are, if the data holds an image of the size that KWin said
 fn check_layout(image: &Image, data: &[u8]) -> Result<Layout, CaptureError> {
     let (width, height, stride) = (
@@ -546,6 +578,39 @@ mod tests {
         let deadline = Instant::now() + Duration::from_secs(60);
         let error = read_pipe(reader, deadline, &AtomicBool::new(true)).unwrap_err();
         assert_eq!(error.kind(), ErrorKind::TimedOut);
+    }
+
+    #[test]
+    fn turns_the_raw_image_into_rgb_without_the_padding_and_the_transparency() {
+        let data = [
+            1, 2, 3, 255, 4, 5, 6, 255, 0, 0, 0, 0, //
+            7, 8, 9, 255, 10, 11, 12, 255, 0, 0, 0, 0,
+        ];
+        let raster = rasterize(&image(2, 2, 12, FORMAT_RGB32), &data).unwrap();
+        assert_eq!((raster.width, raster.height), (2, 2));
+        assert_eq!(raster.rgb, [3, 2, 1, 6, 5, 4, 9, 8, 7, 12, 11, 10]);
+    }
+
+    #[test]
+    fn reads_the_raw_image_of_each_format_as_the_png_does() {
+        for (format, pixel) in [
+            (FORMAT_ARGB32, [30, 20, 10, 128]),
+            (FORMAT_ARGB32_PREMULTIPLIED, [15, 10, 5, 128]),
+            (FORMAT_RGBX8888, [10, 20, 30, 0]),
+            (FORMAT_RGBA8888, [10, 20, 30, 128]),
+            (FORMAT_RGBA8888_PREMULTIPLIED, [5, 10, 15, 128]),
+        ] {
+            let (convert, _) = pick_converter(format).unwrap();
+            let [r, g, b, _] = convert(pixel);
+            let raster = rasterize(&image(1, 1, 4, format), &pixel).unwrap();
+            assert_eq!(raster.rgb, [r, g, b], "format {format}");
+        }
+    }
+
+    #[test]
+    fn refuses_a_raw_image_that_is_too_short_or_in_a_format_that_it_cannot_read() {
+        assert!(rasterize(&image(2, 2, 8, FORMAT_RGBA8888), &[0; 8]).is_err());
+        assert!(rasterize(&image(1, 1, 4, 99), &[0; 4]).is_err());
     }
 
     #[test]

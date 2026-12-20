@@ -76,17 +76,19 @@ impl Capture {
                     }
                 };
                 self.run(|backend| {
-                    let png = backend.screenshot(&target, deadline)?;
                     let base64 = base64::engine::general_purpose::STANDARD;
                     Ok(match encoding {
                         Encoding::Png => json!({
                             "backend": backend.name(),
-                            "png": base64.encode(png),
+                            "png": base64.encode(backend.screenshot(&target, deadline)?),
                         }),
-                        Encoding::Jpeg { quality, scale } => json!({
-                            "backend": backend.name(),
-                            "jpeg": base64.encode(jpeg::convert_png_to_jpeg(&png, quality, scale)?),
-                        }),
+                        Encoding::Jpeg { quality, scale } => {
+                            let raster = backend.screenshot_raster(&target, deadline)?;
+                            json!({
+                                "backend": backend.name(),
+                                "jpeg": base64.encode(jpeg::encode_jpeg(raster, quality, scale)?),
+                            })
+                        }
                     })
                 })
             }
@@ -143,6 +145,16 @@ trait Backend {
     /// @param deadline - When the request has to be answered
     /// @returns The target as a PNG image
     fn screenshot(&mut self, target: &Target, deadline: Instant) -> Result<Vec<u8>, CaptureError>;
+    /// @returns The target as pixels, for an encoder that is not PNG. A backend that has the raw image gives it as it
+    /// is; the default decodes the PNG that the backend gives, which is a deflate and an inflate that the pixels need
+    /// not go through.
+    fn screenshot_raster(
+        &mut self,
+        target: &Target,
+        deadline: Instant,
+    ) -> Result<jpeg::Raster, CaptureError> {
+        jpeg::decode_png(&self.screenshot(target, deadline)?)
+    }
 }
 
 type Connector = Box<dyn Fn() -> Result<Box<dyn Backend>, String>>;
@@ -377,6 +389,52 @@ mod tests {
             .decode(result["jpeg"].as_str().unwrap())
             .unwrap();
         assert_eq!(jpeg[..2], [0xff, 0xd8]);
+    }
+
+    /// A backend that has the raw image: asked for a JPEG, it is not asked for a PNG
+    struct Raw;
+
+    impl Backend for Raw {
+        fn name(&self) -> &'static str {
+            "raw"
+        }
+        fn screenshot(
+            &mut self,
+            _target: &Target,
+            _deadline: Instant,
+        ) -> Result<Vec<u8>, CaptureError> {
+            Ok(vec![0x89, b'P', b'N', b'G'])
+        }
+        fn screenshot_raster(
+            &mut self,
+            _target: &Target,
+            _deadline: Instant,
+        ) -> Result<jpeg::Raster, CaptureError> {
+            Ok(jpeg::Raster {
+                width: 2,
+                height: 2,
+                rgb: vec![90; 12],
+            })
+        }
+    }
+
+    #[test]
+    fn takes_a_jpeg_from_the_raw_image_of_a_backend_that_has_it_and_a_png_from_its_png() {
+        let mut capture = Capture::with_connector(
+            Box::new(|| Ok(Box::new(Raw) as Box<dyn Backend>)),
+            Duration::ZERO,
+        );
+        let jpeg = capture
+            .call("capture.screenshot", &json!({"format": "jpeg"}))
+            .ok()
+            .unwrap();
+        assert_eq!(jpeg["backend"], "raw");
+        assert!(jpeg["jpeg"].is_string());
+        let png = capture
+            .call("capture.screenshot", &Value::Null)
+            .ok()
+            .unwrap();
+        assert_eq!(png["png"], "iVBORw==");
     }
 
     #[test]
