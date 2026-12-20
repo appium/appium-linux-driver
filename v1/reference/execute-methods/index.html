@@ -3445,15 +3445,20 @@ a window that the driver can tell from the others of the application, as the win
 <td><code>batchMs</code></td>
 <td><code>video</code> only: the units that come within this time are sent in one event, <code>0</code> (each at once) to <code>1000</code>. <code>40</code> by default</td>
 </tr>
+<tr>
+<td><code>audio</code></td>
+<td><code>video</code> only: <code>true</code> adds an <a href="../../guides/screencast/#audio">audio track</a> of what the default audio output plays. <code>false</code> by default</td>
+</tr>
 </tbody>
 </table>
-<p>Returns <code>{streamId, kind, tracks, codec, event, capture, width, height}</code>. Only one stream runs per session.</p>
+<p>Returns <code>{streamId, kind, tracks, codec, event, capture, width, height}</code>, and <code>audio</code> (<code>{sampleRate, channels}</code>) with an
+audio track. Only one stream runs per session.</p>
 <h3 id="linux-getmediastreamcapabilities">linux: getMediaStreamCapabilities<a class="headerlink" href="#linux-getmediastreamcapabilities" title="Permanent link">&para;</a></h3>
 <p>Tells what <code>linux: startMediaStream</code> can stream. Takes no parameters.</p>
-<p>Returns <code>{supported, kinds, audio, codecs: {h264, hevc}, videoUnavailable}</code>. <code>kinds</code> always has <code>jpeg</code>, and has <code>video</code>
-if the <a href="../../guides/screencast/#video">video stream</a> works; <code>videoUnavailable</code> says why it does not. <code>codecs.h264</code>
-lists the encoder as <code>{name, codec, softwareOnly, maxWidth, maxHeight}</code>. <code>audio</code> is <code>false</code> and <code>hevc</code> empty, as there
-is neither yet.</p>
+<p>Returns <code>{supported, kinds, audio, codecs: {h264, hevc}, videoUnavailable, audioUnavailable}</code>. <code>kinds</code> always has <code>jpeg</code>,
+and has <code>video</code> if the <a href="../../guides/screencast/#video">video stream</a> works; <code>videoUnavailable</code> says why it does not.
+<code>audio</code> is whether video can have an <a href="../../guides/screencast/#audio">audio track</a>, and <code>audioUnavailable</code> says why it
+cannot. <code>codecs.h264</code> lists the encoder as <code>{name, codec, softwareOnly, maxWidth, maxHeight}</code>; <code>hevc</code> is empty.</p>
 <h3 id="linux-stopmediastream">linux: stopMediaStream<a class="headerlink" href="#linux-stopmediastream" title="Permanent link">&para;</a></h3>
 <p>Stops a stream and returns once its loop has ended, after the <code>ended</code> event is sent. Stopping a stream that has ended
 does nothing.</p>
@@ -3510,7 +3515,7 @@ view that the app does not expose is not listed.</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 20, 2026 17:40:50 UTC"><span class="timeago" datetime="2026-12-20T17:40:50+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 20, 2026 17:40:50 UTC">2026-12-20</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 20, 2026 18:30:44 UTC"><span class="timeago" datetime="2026-12-20T18:30:44+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 20, 2026 18:30:44 UTC">2026-12-20</span>
   </span>
 
     

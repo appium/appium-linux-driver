@@ -1451,6 +1451,43 @@
 
 <!-- Table of contents item -->
 <li class="md-nav__item">
+  <a href="#audio" class="md-nav__link">
+    <span class="md-ellipsis">
+      Audio
+    </span>
+  </a>
+
+  <!-- Table of contents list -->
+  
+</li>
+      
+        <!--
+  Copyright (c) 2016-2024 Martin Donath <martin.donath@squidfunk.com>
+
+  Permission is hereby granted, free of charge, to any person obtaining a copy
+  of this software and associated documentation files (the "Software"), to
+  deal in the Software without restriction, including without limitation the
+  rights to use, copy, modify, merge, publish, distribute, sublicense, and/or
+  sell copies of the Software, and to permit persons to whom the Software is
+  furnished to do so, subject to the following conditions:
+
+  The above copyright notice and this permission notice shall be included in
+  all copies or substantial portions of the Software.
+
+  THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+  IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+  FITNESS FOR A PARTICULAR PURPOSE AND NON-INFRINGEMENT. IN NO EVENT SHALL THE
+  AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+  LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+  FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS
+  IN THE SOFTWARE.
+-->
+
+<!-- modified from https://raw.githubusercontent.com/squidfunk/mkdocs-material/master/src/templates/partials/toc-item.html
+     for the purpose of not showing all heading objects in the TOC -->
+
+<!-- Table of contents item -->
+<li class="md-nav__item">
   <a href="#how-the-pictures-are-made" class="md-nav__link">
     <span class="md-ellipsis">
       How the pictures are made
@@ -1886,6 +1923,43 @@
 
 <!-- Table of contents item -->
 <li class="md-nav__item">
+  <a href="#audio" class="md-nav__link">
+    <span class="md-ellipsis">
+      Audio
+    </span>
+  </a>
+
+  <!-- Table of contents list -->
+  
+</li>
+      
+        <!--
+  Copyright (c) 2016-2024 Martin Donath <martin.donath@squidfunk.com>
+
+  Permission is hereby granted, free of charge, to any person obtaining a copy
+  of this software and associated documentation files (the "Software"), to
+  deal in the Software without restriction, including without limitation the
+  rights to use, copy, modify, merge, publish, distribute, sublicense, and/or
+  sell copies of the Software, and to permit persons to whom the Software is
+  furnished to do so, subject to the following conditions:
+
+  The above copyright notice and this permission notice shall be included in
+  all copies or substantial portions of the Software.
+
+  THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+  IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+  FITNESS FOR A PARTICULAR PURPOSE AND NON-INFRINGEMENT. IN NO EVENT SHALL THE
+  AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+  LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+  FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS
+  IN THE SOFTWARE.
+-->
+
+<!-- modified from https://raw.githubusercontent.com/squidfunk/mkdocs-material/master/src/templates/partials/toc-item.html
+     for the purpose of not showing all heading objects in the TOC -->
+
+<!-- Table of contents item -->
+<li class="md-nav__item">
   <a href="#how-the-pictures-are-made" class="md-nav__link">
     <span class="md-ellipsis">
       How the pictures are made
@@ -2046,14 +2120,15 @@
   <h1>Screen stream</h1>
 
 <p><a href="../../reference/execute-methods/#linux-startmediastream"><code>linux: startMediaStream</code></a> streams the screen live to the client
-as JPEG pictures or H.264 video in <a href="https://w3c.github.io/webdriver-bidi/">BiDi</a> events. The events are those of the
-<code>appium:mediaStream</code> module of the Android drivers, so a client that reads one reads the other. There is no audio yet.</p>
+as JPEG pictures or H.264 video, with <a href="#audio">audio</a> if wanted, in <a href="https://w3c.github.io/webdriver-bidi/">BiDi</a> events.
+The events are those of the <code>appium:mediaStream</code> module of the Android drivers, so a client that reads one reads the
+other.</p>
 <p>The session needs the <code>webSocketUrl: true</code> capability. To receive the stream:</p>
 <ol>
 <li>Open the BiDi connection that <code>webSocketUrl</code> of the session capabilities gives.</li>
 <li>Send <code>session.subscribe</code> for <code>appium:mediaStream</code>, with no <code>contexts</code>: the units have no context, so a subscription
    for one context gets none.</li>
-<li>Call <code>linux: startMediaStream</code>, with <code>kind: 'video'</code> for H.264. Stop with <code>linux: stopMediaStream</code>, or with the end
+<li>Call <code>linux: startMediaStream</code>, with <code>kind: 'video'</code> for H.264, and <code>audio: true</code> for sound along with it. Stop with <code>linux: stopMediaStream</code>, or with the end
    of the session.</li>
 </ol>
 <table>
@@ -2066,11 +2141,11 @@ as JPEG pictures or H.264 video in <a href="https://w3c.github.io/webdriver-bidi
 <tbody>
 <tr>
 <td><code>appium:mediaStream.started</code></td>
-<td>The result of <code>linux: startMediaStream</code>: <code>streamId</code>, <code>kind</code>, <code>tracks</code>, <code>codec</code>, <code>event</code>, <code>capture</code>, <code>width</code>, <code>height</code></td>
+<td>The result of <code>linux: startMediaStream</code>: <code>streamId</code>, <code>kind</code>, <code>tracks</code>, <code>codec</code>, <code>event</code>, <code>capture</code>, <code>width</code>, <code>height</code>, <code>audio</code></td>
 </tr>
 <tr>
 <td><code>appium:mediaStream.units</code></td>
-<td><code>streamId</code>, <code>units</code> (each <code>{track, seq, ts, key, data}</code>; <code>track</code> is <code>jpeg</code> or <code>video</code>, <code>data</code> the base64 of the JPEG or the H.264, <code>ts</code> the microseconds since the start) and <code>dropped</code></td>
+<td><code>streamId</code>, <code>units</code> (each <code>{track, seq, ts, key, data}</code>; <code>track</code> is <code>jpeg</code>, <code>video</code> or <code>audio</code>, <code>data</code> the base64 of the JPEG, H.264 or AAC, <code>ts</code> the microseconds since the start) and <code>dropped</code>. An event holds the units of one track</td>
 </tr>
 <tr>
 <td><code>appium:mediaStream.formatChanged</code></td>
@@ -2128,6 +2203,44 @@ larger than 3840x2160 is scaled down to fit, and <code>scale</code> shrinks it f
 <code>APPIUM_LINUX_OPENH264</code> to its path for the Appium server. H.264 is covered by patents, and Cisco pays the royalties only
 for its own binary, not for a build of a distribution.</p>
 <p><code>appium driver doctor linux</code> tells whether the streamer finds the library.</p>
+<h2 id="audio">Audio<a class="headerlink" href="#audio" title="Permanent link">&para;</a></h2>
+<p>With <code>audio: true</code>, a <code>video</code> stream has a second track, <code>audio</code>, of what the default audio output of the session plays,
+never of a microphone (with WirePlumber before 0.5, a mixer tool on the host can still move the recording to one, and
+that choice then applies to later streams too). As with the Android drivers, its units are AAC-LC frames in ADTS, 44.1
+kHz, mono, at 64 kbit/s, and <code>audio</code> in the result is <code>{sampleRate, channels}</code>. The <code>ts</code> of both tracks is on one clock.
+Join the <code>data</code> of the track to get a file that players read, for example <code>ffmpeg -f aac -i sound.aac -c copy
+sound.m4a</code>.</p>
+<p>The frames go on also when the output is silent, and while the screen does not change. Appium skips none of them for a
+slow client; one that does not keep up is disconnected in the end. Sound is left out only if Appium itself does not read
+the streamer for some 6 s; then <code>ts</code> shows the gap, and <code>seq</code> does not. The stream does not start without an audio
+output. If the only one goes away during the stream, the audio stops and goes on with the next one, and <code>ts</code> shows the
+gap.</p>
+<p>It needs <a href="https://github.com/mstorsjo/fdk-aac">FDK AAC</a> on the host; <code>linux: getMediaStreamCapabilities</code> tells whether
+<code>audio</code> works, and if not, why:</p>
+<table>
+<thead>
+<tr>
+<th>Distribution</th>
+<th>Command</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Ubuntu</td>
+<td><code>sudo apt install libfdk-aac2</code> (in <code>universe</code>)</td>
+</tr>
+<tr>
+<td>Debian</td>
+<td><code>sudo apt install libfdk-aac2</code> (in <code>non-free</code>)</td>
+</tr>
+<tr>
+<td>Fedora, RHEL family</td>
+<td><code>sudo dnf install fdk-aac-free</code></td>
+</tr>
+</tbody>
+</table>
+<p>To use another library, set <code>APPIUM_LINUX_FDK_AAC</code> to its path for the Appium server. <code>appium driver doctor linux</code> tells
+whether the streamer finds it.</p>
 <h2 id="how-the-pictures-are-made">How the pictures are made<a class="headerlink" href="#how-the-pictures-are-made" title="Permanent link">&para;</a></h2>
 <p>The driver takes the first way that works in the session; <code>capture</code> in the result tells which. Video needs the first.</p>
 <ul>
@@ -2154,7 +2267,7 @@ for its own binary, not for a build of a distribution.</p>
 video.</p>
 <h2 id="options">Options<a class="headerlink" href="#options" title="Permanent link">&para;</a></h2>
 <p><code>fps</code> is 15 by default for <code>jpeg</code> and 30 for <code>video</code>, and at most 60. <code>quality</code> sets the JPEG quality, <code>bitrate</code> that of
-the video (see below), and <code>scale</code> shrinks the pictures, which saves bandwidth but not the work of the compositor. <code>displayId</code> streams one display instead of the whole screen. See
+the video (see below), <code>audio</code> adds <a href="#audio">the audio track</a>, and <code>scale</code> shrinks the pictures, which saves bandwidth but not the work of the compositor. <code>displayId</code> streams one display instead of the whole screen. See
 <a href="../../reference/execute-methods/#linux-startmediastream"><code>linux: startMediaStream</code></a>.</p>
 <h2 id="what-is-sent">What is sent<a class="headerlink" href="#what-is-sent" title="Permanent link">&para;</a></h2>
 <ul>
@@ -2167,7 +2280,7 @@ the video (see below), and <code>scale</code> shrinks the pictures, which saves 
   CPU.</li>
 <li>A picture of <code>jpeg</code> that equals the last one is not sent again, except once per <code>idleHeartbeatMs</code> and to the first client that
   subscribes, so a screen that does not change costs no bandwidth.</li>
-<li>The units are droppable: a client that reads too slowly skips pictures, or video up to the next keyframe. <code>dropped</code>
+<li>The pictures and the video are droppable: a client that reads too slowly skips pictures, or video up to the next keyframe. <code>dropped</code>
   counts the skipped <code>units</code> events (for video one holds the units of up to <code>batchMs</code>) on a best-effort basis, and can come
   with a later unit or never, so use the gaps of <code>seq</code> to find the missing units.</li>
 <li>The stream ends with the session, when the compositor closes it, or, for <code>screenshots</code>, after five failed pictures in a row. Only one
@@ -2193,7 +2306,7 @@ the video (see below), and <code>scale</code> shrinks the pictures, which saves 
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 20, 2026 17:40:50 UTC"><span class="timeago" datetime="2026-12-20T17:40:50+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 20, 2026 17:40:50 UTC">2026-12-20</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 20, 2026 18:30:44 UTC"><span class="timeago" datetime="2026-12-20T18:30:44+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 20, 2026 18:30:44 UTC">2026-12-20</span>
   </span>
 
     
