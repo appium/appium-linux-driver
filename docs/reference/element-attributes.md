@@ -11,12 +11,13 @@ are returned by `getAttribute`.
 | `role` | role name derived from the role id |
 | `description` | accessible description |
 | `accessibility-id` | `AccessibleId` (empty if the toolkit has none); also `id` in `getAttribute` |
-| `enabled`, `showing`, `visible`, `focused`, `selected`, `checked`, `editable` | `true`/`false` from the AT-SPI state set |
+| `enabled`, `showing`, `visible`, `focused`, `selected`, `checked`, `editable` | `true`/`false` from the AT-SPI state set; `enabled` is true for the `enabled` or the `sensitive` state |
 | `states` | space-separated names of all states, e.g. `enabled sensitive showing visible` |
 | `interfaces` | space-separated AT-SPI interfaces, e.g. `Accessible Action Component` |
 
 `getAttribute` additionally supports `text` (objects with the `Text` interface) and `value` (objects with
-the `Value` interface), and returns `'true'` for any state name that is set.
+the `Value` interface), and returns `'true'` for any state name that is set. A state that is not set reads `'false'` for
+the attributes above and `null` for other names (such as `checkable`).
 
 To test a state that is not exposed as an attribute, match it in `states`:
 
@@ -31,8 +32,9 @@ coordinates under Wayland.
 
 ## Active element
 
-`getActiveElement` returns the element with the `focused` state in the current window, or in the whole application
-when `appium:searchAllWindows` is set. When a container and its descendant are both focused, the descendant is returned;
+`getActiveElement` returns the element with the `focused` state in the [scope of lookups](../guides/windows.md#scope-of-lookups):
+the whole application until `switchToWindow`, then the current window (or the whole application with
+`appium:searchAllWindows`). When a container and its descendant are both focused, the descendant is returned;
 a table cell counts only when its table is focused too, since Qt marks the current cell of a view as focused even when
 the focus is elsewhere. If several elements remain, the first one in the active window is returned. It fails with
 `no such element` if nothing is focused.

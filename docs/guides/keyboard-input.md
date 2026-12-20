@@ -21,7 +21,8 @@ or the end of the text. A special key that does not exist is refused before anyt
 
 `performActions` runs `key`, `pointer`, `wheel` and `none` input sources; the [pointer input](pointer-input.md) guide
 covers the mouse and the wheel. The actions of one tick of all sources run together, and a tick lasts as long as its
-longest pause or timed move. Held keys and buttons stay pressed until `releaseActions` or the end of the session. If a
+longest pause or timed move. Held keys and buttons stay pressed until `releaseActions` or the end of the session; `releaseActions` also forgets where
+the pointer was. If a
 run fails, it ends at once and releases what it pressed; keys of earlier calls stay held.
 
 A call has at most 10,000 actions in at most 32 input sources. A pause lasts at most 5 minutes, and the pauses and moves
@@ -39,11 +40,13 @@ layout with key codes, and any other character by its keysym if the compositor a
 | GNOME (Mutter) 45 to 49, KWin 6.5 | only those on the keyboard layout of the session, e.g. `é` on a French layout |
 | KWin before 6.5 | none; the session needs the US layout |
 
-A character that cannot be typed makes the whole text fail before anything is typed.
+A character that cannot be typed fails the run of text it is in, and the runs before it (the text between special keys,
+and each 2,000 characters) have been typed by then. `setValue` presses Ctrl+End before it types.
 
 A keysym cannot follow a held key (`invalid argument`), because the compositor drops the modifier or does not keep
 the order. Characters of the US layout are typed by key codes and can follow a held Ctrl or Shift. On a session with
-another layout, Clear and a Ctrl chord with a letter fail for that reason, except on KWin 6.5 and 6.6.6 or newer.
+another layout, Clear and a Ctrl chord with a letter fail for that reason on GNOME and on KWin 6.6.0 to 6.6.5; KWin 6.5
+and 6.6.6 or newer keep the modifier for a letter that has a key on the layout.
 
 Keys go to the window that has the keyboard focus, which is not necessarily the window of the application.
 

@@ -14,7 +14,8 @@ or GNOME with the [window extension](compositor-setup.md#gnome-shell-extension).
 ## Mouse
 
 A `pointer` source acts as a mouse (`pointerType` `mouse`, the default; `pen` and `touch` are `unsupported operation`).
-`pointerDown` and `pointerUp` take `button` 0 to 4 (left, middle, right, back, forward). `pointerMove` takes `x` and `y`,
+`pointerDown` and `pointerUp` take `button` 0 to 4 (left, middle, right, back, forward; a higher number is
+`unsupported operation`). `pointerMove` takes `x` and `y`,
 an optional `duration` in milliseconds and an `origin`:
 
 | `origin` | The move counts from |
@@ -26,7 +27,10 @@ an optional `duration` in milliseconds and an `origin`:
 A position that is on no monitor, including the gap beside a smaller monitor, fails with `move target out of bounds`.
 A monitor at 125% scale counts as its logical size, and the monitors share one coordinate space.
 
-A move over time goes in steps of about 16 ms, positioned by the elapsed time, and the last step is the exact target.
+A move over time goes in steps of about 16 ms, positioned by the elapsed time, and the last step is the exact target. On
+KWin a press or scroll waits up to 150 ms after a move, since Qt clients miss a click that follows a move closer than
+that. The origin of the window is read once per `performActions` call, so a call that moves the window itself counts
+from its old position.
 
 Limitations:
 

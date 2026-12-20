@@ -12,6 +12,9 @@ current window and the transient top-level objects of the application (menus, po
 items of a dropdown stay findable. Set `appium:searchAllWindows` to search every window regardless. Looking up
 from an element only searches below that element.
 
+If the selected window closes, lookups, the page source and `getWindowHandle` fail with `no such window` until you
+`switchToWindow` again.
+
 `getWindowHandle` reports the selected window, or the active (else the first) one if you have not selected any. That
 does not narrow the lookups: only `switchToWindow` does.
 
@@ -27,16 +30,19 @@ and, on GNOME, the [driver's extension](compositor-setup.md#gnome-shell-extensio
 |--|--|--|
 | `getWindowRect` | The window at its position on the screen (with decorations on KDE) | The size that the toolkit reports; the position only on X11, else `0, 0` |
 | `setWindowRect` | Moves and resizes | `unsupported operation` |
-| `maximizeWindow`, `minimizeWindow`, `fullscreenWindow` | Done | `unsupported operation` |
+| `maximizeWindow`, `minimizeWindow`, `fullScreenWindow` | Done | `unsupported operation` |
 
-`setWindowRect` takes `x`, `y`, `width` and `height` each on its own; one that is `null` stays as it is. As the W3C spec
+`setWindowRect` takes whole numbers `x`, `y`, `width` and `height` (at least 1) each on its own; one that is `null` stays
+as it is. As the W3C spec
 asks, it first brings the window out of the maximized, full screen or minimized state. The result is the rect after the
 application followed, so a size below the application's minimum comes back larger. `maximizeWindow` after
 `minimizeWindow` brings the window back.
 
 The driver tells the window of the compositor from the others of the application by its title, and by its size when
-several windows share one. If it cannot, or if the compositor channel fails (logged once as a warning), `setWindowRect`
-and the state commands fail with `unsupported operation` and `getWindowRect` falls back to the toolkit, so the rect
-lacks the decorations and the position.
+several windows share one (a single window of the application is used whatever its title). If it cannot, `setWindowRect`
+and the state commands fail with `unsupported operation`, and so do the pointer moves, scrolls and element screenshots,
+which need the window's position. If the compositor channel fails (logged once as a warning), the first command fails
+with the error, the following ones with `unsupported operation` for a few seconds, and `getWindowRect` falls back to the
+toolkit, so the rect lacks the decorations and the position.
 
 Element rects stay relative to the window that contains them.

@@ -6,7 +6,9 @@ An app is only visible to the driver if its toolkit publishes an accessibility t
 the environment of apps it launches; apps that it only attaches to must have been started with the same
 settings.
 
-The driver sets the bus-level flag `org.a11y.Status.IsEnabled` at session start, and for launched apps:
+The driver sets the bus-level flag `org.a11y.Status.IsEnabled` at session start if it is off, and does not reset it
+afterwards: it stays on in the settings of the user. For launched apps it sets these variables, which
+`appium:environment` can override:
 
 | Variable | Toolkit |
 |--|--|

@@ -28,6 +28,9 @@ pixels; a monitor smaller than its neighbour leaves an empty gap.
   with `unable to capture screen`.
 - An element that is not entirely on the screen: GNOME fails with the compositor's error, while KWin renders any area, so
   the part outside the screen is empty.
+- An area is limited to 100,000 pixels on a side and 64 million pixels (`invalid argument`); a larger screen fails with
+  `unable to capture screen`. When KWin cancels a screenshot (no OpenGL context, an area beyond the texture size, a
+  window that is excluded from screenshots), the command fails with `unsupported operation`.
 - A minimized window cannot be taken. KWin takes the window itself, so a window that covers it is not in the picture and
   a part off the screen is. GNOME takes the part of the screen that the window covers, so what is above it shows and a
   part off the screen is left out.

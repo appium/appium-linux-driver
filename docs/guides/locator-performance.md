@@ -10,7 +10,7 @@ The ranking is relative: absolute times depend on the application, the toolkit a
 
 |Name|Speed Ranking|Why|
 |---|---|---|
-|`id`, `accessibility id`|⭐⭐⭐⭐⭐|Reads one property of each element, and stops at the first match|
+|`id`, `accessibility id`|⭐⭐⭐⭐⭐|Reads the name and id of each element (one D-Bus call), and `findElement` stops at the first match|
 |`name`|⭐⭐⭐⭐⭐|Same|
 |`class name`|⭐⭐⭐⭐⭐|Reads only the role of each element|
 |`-linux predicate string`|⭐⭐⭐⭐⭐|Same as `name`; the cost is that of the properties it looks at|
@@ -20,12 +20,14 @@ The ranking is relative: absolute times depend on the application, the toolkit a
 
 ## What decides the time
 
-- **The position of the match.** Strategies other than `xpath` read the tree in document order and stop at the first
-  match, so the cost grows with the number of elements before it. An element that does not exist reads the whole tree.
+- **The position of the match.** Strategies other than `xpath` read the tree in document order, and `findElement` stops
+  at the first match, so the cost grows with the number of elements before it. `findElements`, an element that does not
+  exist, and a class chain that ends in a position other than 1, a backward axis (`^`, `<`) or `..` read the whole tree.
 - **The size of the tree.** Every element read costs D-Bus round trips. `xpath` reads every element, whatever the
   position of the match, and then evaluates the expression. In small trees none of this matters.
 - **The first match is cheap.** Looking up the first element of a role, or an element near the start of the tree,
-  reads only a small part of the tree. `xpath` reads all of it for the same lookup.
+  reads only a small part of the tree. `xpath` reads all of it for the same lookup. `xpath` builds only the attributes that the expression names, so `//button`
+  reads just the roles, while `@*` reads everything.
 
 ## Guidance
 

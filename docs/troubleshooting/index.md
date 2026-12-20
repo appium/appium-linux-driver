@@ -9,17 +9,18 @@ appium driver doctor linux
 ```
 
 The required checks are Linux and the AT-SPI bus. The optional ones tell what the session offers, and a failure only
-means that a feature is not available. The checks only read, except that the doctor builds the helper from source (needs
-Rust) when the helper check fails, and that the session channels check starts the helper and asks the compositor.
+means that a feature is not available. The checks only read, except that the session channels check starts the helper
+and asks the compositor. If the helper check fails, the doctor offers to build the helper from source (needs Rust).
 
 | Check | What it shows |
 |--|--|
 | Native helper | The helper runs and speaks the protocol that the driver needs |
 | Display session, Session environment | The session type, display, `XDG_RUNTIME_DIR` and the session bus |
-| Compositor | The version of GNOME Shell or KWin, and which features it allows (GNOME 45 for input, KWin 6 for windows, 6.6 to type any character). These are the installed versions; the running ones are older until you log in again after an upgrade |
+| Compositor | The version of GNOME Shell or KWin, and which features it allows (KWin 6 or newer, 6.5 for keysyms, 6.6 to type any character; GNOME 45 for input and the Shell versions that the extension lists for the rest). These are the installed versions; the running ones are older until you log in again after an upgrade |
 | AT-SPI package | `at-spi2-core` is installed |
 | GNOME extension, GNOME session | The [extension](../guides/compositor-setup.md#gnome-shell-extension) is installed, listed for this shell version and enabled; hot corners and animations are off |
 | KDE authorization, KDE decoration | The [desktop file](../guides/compositor-setup.md#kde-desktop-file) is in place (it says to run `configure-kde-session` if not), and KWin has a decoration theme |
+| Screen stream | The streamer runs, and which compositor it can stream, or why it cannot |
 | Session channels | Asks the compositor for input, windows, a one-pixel screenshot and the clipboard, and shows the backend of each or why it is not available. The clipboard text is not shown. Each request may take up to 25 s |
 
 ## "DBUS_SESSION_BUS_ADDRESS is not set"

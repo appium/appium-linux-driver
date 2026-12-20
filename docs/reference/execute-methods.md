@@ -24,7 +24,8 @@ instead, and `arguments` and `environment` do not apply. The app that was under 
 | `arguments` | An array of command line arguments. Like [`appium:arguments`](capabilities.md#application) |
 | `environment` | An object of environment variables. Like [`appium:environment`](capabilities.md#application) |
 
-Fails if the app does not show up on the accessibility bus within `appium:launchTimeout`. Returns `{windows}`, the
+Fails if the app does not show up on the accessibility bus within `appium:launchTimeout`, and terminates it then. If the
+app already is the application under test, the selected window and the found elements stay. Returns `{windows}`, the
 handles of the windows of the app. A running app is activated where the compositor allows, else used as it is with a
 warning in the log. No window is selected for a newly chosen app, so lookups cover all of them until `switchToWindow`.
 
@@ -39,8 +40,8 @@ application under test: its current window if one is selected, else the active o
 | `appPath`, `processId` | The app. Without both, the application under test |
 
 Needs the helper and a compositor that gives focus: KDE, or GNOME with the [extension](../guides/compositor-setup.md#gnome-shell-extension).
-Elsewhere it fails with `unsupported operation`. A `processId` that is not on the accessibility bus fails with
-`invalid argument`. Returns `{windows}`.
+Elsewhere it fails with `unsupported operation`. A `processId` that is not on the accessibility bus, or an `appPath` that
+is no executable, fails with `invalid argument`; an app without a window fails with `no such window`. Returns `{windows}`.
 
 ### linux: terminateApp
 
@@ -53,11 +54,14 @@ application under test, there is none afterwards.
 
 The driver refuses (`invalid argument`) to terminate an app that is only a descendant of the given process, such as a
 shell that started several apps; name the app's own process. Returns `{terminated, windows}`: whether the app was
-running, and the handles of the windows that went away with it.
+running, and the handles of the windows that went away with it. The process group gets SIGTERM, and SIGKILL after 3
+seconds. Without parameters it is refused (`invalid argument`) for an app that was attached through a `processId` of an
+ancestor, unless the driver launched it.
 
 ### linux: queryAppState
 
-Tells whether the app runs and has the focus, and lists its windows. An app runs if it is on the accessibility bus. An
+Tells whether the app runs and has the focus, and lists its windows. An app runs if it is on the accessibility bus (for
+the application under test: while its process runs). An
 `appPath` that is no executable file is an app that does not run, so a test can wait for an app to be installed.
 
 | Parameter | Meaning |
@@ -73,12 +77,12 @@ running with no active window, `4` running with an active window. Each of `windo
 | `active` | Whether it is the active window |
 | `minimized` | Whether it is minimized |
 | `maximized`, `fullscreen` | Only where the compositor tells, see [Windows](../guides/windows.md#window-size-and-position) |
-| `displayId` | The `id` of the monitor that shows most of the window, as in [`linux: listDisplays`](#linux-listdisplays). Present where `maximized` is |
+| `displayId` | The `id` of the monitor that shows most of the window, as in [`linux: listDisplays`](#linux-listdisplays). Missing for a window that is on no monitor |
 
 ### linux: listApplications
 
 Lists the applications registered on the accessibility bus, which helps to see why attaching fails. Returns an array of
-`{name, pid, ref: {bus, path}}`.
+`{name, pid}`.
 
 ## Input
 
@@ -149,7 +153,7 @@ Starts the [screen stream](../guides/screencast.md). Subscribe to `appium:mediaS
 | Parameter | Meaning |
 | -- | -- |
 | `kind` | `jpeg`, which is the default and the only one |
-| `fps` | The most pictures per second, 1 to 60. `15` by default |
+| `fps` | The most pictures per second, `1` or more; more than `60` is lowered to `60`. `15` by default |
 | `quality` | The JPEG quality, 1 to 100. `80` by default |
 | `scale` | The size of the pictures in percent of the display, 1 to 100. `100` by default |
 | `displayId` | The display to stream, as in `linux: listDisplays`. The whole screen by default |
@@ -159,8 +163,8 @@ Returns `{streamId, kind, tracks, codec, event, capture, width, height}`. Only o
 
 ### linux: stopMediaStream
 
-Stops a stream and returns once its loop has ended; the `ended` event follows. Stopping a stream that has ended does
-nothing.
+Stops a stream and returns once its loop has ended, after the `ended` event is sent. Stopping a stream that has ended
+does nothing.
 
 | Parameter | Meaning |
 | -- | -- |

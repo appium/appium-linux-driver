@@ -16,9 +16,11 @@ A subset of the NSPredicate syntax of XCUITest. Properties are the attributes of
 | `states`, `interfaces` | lists; only `CONTAINS` |
 
 Text operators are `==` (or `=`), `!=`, `CONTAINS`, `BEGINSWITH`, `ENDSWITH`, `LIKE` (`*` and `?` wildcards),
-`MATCHES` (a regular expression for the whole value) and `IN {'a', 'b'}`. Each accepts the modifiers `[c]`
-(case-insensitive) and `[d]` (diacritic-insensitive), e.g. `name CONTAINS[cd] 'resume'`. Combine with `AND`, `OR`,
-`NOT` and parentheses. Quote text with `'` or `"`, and escape quotes with a backslash.
+`MATCHES` (a JavaScript regular expression for the whole value) and `IN {'a', 'b'}`. Each accepts the modifiers `[c]`
+(case-insensitive) and `[d]` (diacritic-insensitive; no effect on `MATCHES`), e.g. `name CONTAINS[cd] 'resume'`.
+Combine with `AND`, `OR`, `NOT` and parentheses. Quote text with `'` or `"`, and escape quotes with a backslash. The
+left side of a comparison is a property and the right side a literal. `role` has the role name with spaces
+(`toggle button`).
 
 ```text
 role == 'button' AND enabled == TRUE AND name MATCHES '[0-9]'
@@ -32,7 +34,8 @@ reading the other properties of every element with a different role.
 
 The syntax of the [class chain of the Mac2 driver](https://github.com/appium/appium-mac2-driver/blob/master/docs/guides/class-chain.md),
 with role names instead of element types. Steps are separated by `/`. A step is a role name or `*`, followed by
-predicates in backticks (the [predicate string](#predicate-string) syntax) and at most one position. The first step
+predicates in backticks (the [predicate string](#predicate-string) syntax) and at most one position, which comes after the
+predicates. The first step
 is looked up among the children of the search root, which cannot match itself; a `**` step before a step lets it
 match at any depth. A backtick inside a predicate is written twice (` `` `), as in Mac2.
 
@@ -63,7 +66,8 @@ An indicator in front of the role name selects other elements than the children:
 
 An indicator may follow any step except `**/`, and may start the chain, where it is relative to the element that the
 lookup started from. Positions follow the axis: they count from the nearest element for `^` and `<`, in document
-order for `>` and `~`, and from the opposite end when negative. Results are always returned in document order.
+order for `>` and `~`, and from the opposite end when negative. Results are always returned in document order. A position counts across the matches of all the context elements, so
+`>button[1]` is `following-sibling::button[1]` only when one element is the context.
 
 | Chain | XPath |
 |--|--|

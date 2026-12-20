@@ -28,10 +28,11 @@ the minimum protocol version of each group of methods). What each feature needs 
 | `clipboard.getText` | | `{backend, text}`, empty if there is no text type; an owner that does not answer in 8 s or a text over 1 MiB is -32603. Needs data-control or the extension |
 | `clipboard.setText` | `text` | `{backend}`; at most 1 MiB, no NUL character. The helper serves it until another program takes the clipboard (KWin) |
 | `display.list` | | `{displays}`: `{id, name, rect, pixelWidth, pixelHeight, scale, primary}` from `wl_output` and `xdg_output`; the primary one from `kde_output_order_v1` or Mutter's `DisplayConfig`, else the first by position |
-| `capture.screenshot` | `area` (`x`, `y`, `width`, `height`) or `window` (an id of `window.list`), or neither | `{backend, png}`: base64 PNG of the screen, the area in logical pixels, or the window with decorations. An area is limited to 256 MiB of raw pixels. The size on a scaled monitor differs by compositor, see the [screenshots guide](../docs/guides/screenshots.md#scale) |
+| `capture.screenshot` | `area` (`x`, `y`, `width`, `height`) or `window` (an id of `window.list`), or neither; `format` (`png` or `jpeg`), `quality` and `scale` for JPEG | `{backend, png}` (`jpeg` for JPEG): base64 picture of the screen, the area in logical pixels, or the window with decorations. An area is limited to 256 MiB of raw pixels. The size on a scaled monitor differs by compositor, see the [screenshots guide](../docs/guides/screenshots.md#scale) |
 
-Errors: -32001 the compositor does not offer the feature, -32002 the window is gone, -32602 invalid parameters, -32603
-a compositor failure (such as an area outside the screen on GNOME). A request line is at most 8 MiB.
+Errors: -32001 the compositor does not offer the feature, -32002 the window is gone, -32601 unknown method, -32602
+invalid parameters, -32603 a compositor failure (such as an area outside the screen on GNOME) or a capture that is
+already running, -32700 a request that does not parse. A request line is at most 8 MiB.
 
 ## Input backends
 
@@ -71,8 +72,9 @@ C dependencies that are not part of every desktop (link `libpipewire` dynamicall
 to run on every supported distribution.
 
 `scripts/install.mjs` keeps the prebuilt binary if it answers a `version` request, and otherwise runs
-`cargo build --release`. It never fails, and does nothing in a git checkout (use `npm run build:helper`), on other
-platforms, or when `APPIUM_LINUX_HELPER` or `APPIUM_LINUX_SKIP_HELPER_BUILD` is set. It runs as the `install` hook of a
+`cargo build --release`. It never fails, and does nothing in a git checkout (use `npm run build:helper`) or on other
+platforms. `APPIUM_LINUX_SKIP_HELPER_BUILD` skips it entirely, and `APPIUM_LINUX_HELPER` and `APPIUM_LINUX_STREAMER`
+skip the helper and the streamer, respectively. It runs as the `install` hook of a
 plain `npm install`; the release tooling strips `scripts` from the published package, so for installed drivers the
 autofix of the helper check in `appium driver doctor linux` runs it instead (`APPIUM_LINUX_FORCE_HELPER_BUILD=1`). Pull
 requests run it as a smoke build, and the release workflow downloads the artifacts into `prebuilds/` before publishing.

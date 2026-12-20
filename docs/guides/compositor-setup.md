@@ -7,7 +7,8 @@ Wayland clients cannot read or move windows, grab the screen or inject input on 
 
 | | KDE (KWin 6) | GNOME (Mutter 45+) |
 |--|--|--|
-| Keyboard and pointer input | [Desktop file](#kde-desktop-file), up to KWin 6.7 | Nothing |
+| Keyboard input and button presses | [Desktop file](#kde-desktop-file), up to KWin 6.7 | Nothing |
+| Pointer moves and the wheel (they need the window position) | The desktop file | The [driver's extension](#gnome-shell-extension) |
 | Window geometry and state | Nothing | The [driver's extension](#gnome-shell-extension) |
 | Screenshots | [Desktop file](#kde-desktop-file), up to KWin 6.7 | The extension |
 | Clipboard | Nothing | The extension |
@@ -18,7 +19,7 @@ Without the setup the commands fail with `unsupported operation` and the reason.
 ## GNOME Shell extension
 
 Mutter has no interface for other clients, so the driver ships a small GNOME Shell extension
-(`native/shell-extension`, for GNOME Shell 49, 50 and 51). The helper asks it for the windows, screenshots and the
+(`native/shell-extension`, for GNOME Shell 49, 50 and 51; other versions are not loaded). The helper asks it for the windows, screenshots and the
 clipboard over the session bus. Install it once:
 
 ```bash
@@ -61,9 +62,9 @@ appium driver run linux configure-kde-session        # `-- --restore` removes th
 
 It writes `~/.local/share/applications/appium-linux-helper.desktop`, and `appium-linux-streamer.desktop` next to it
 for the [screen stream](screencast.md) if the streamer is installed. KWin reads them on the next request, so the
-session need not restart. The files name the resolved path of the helper (`APPIUM_LINUX_HELPER`, a local build, or the
-prebuilt one; `--helper <path>` names another), so run the script again when the helper moves, for example after an
-upgrade of the driver.
+session need not restart. The files name the resolved path of the helper and the streamer (`APPIUM_LINUX_HELPER`, a
+local build, or the prebuilt one; `--helper <path>` and `--streamer <path>` name others), so run the script again when
+one moves, for example after an upgrade of the driver. `--dir <path>` writes the files elsewhere.
 
 Every program that runs that executable gets the same trust, so use it on a session that runs nothing untrusted. Unlike
 the GNOME script, it changes no setting of the desktop.

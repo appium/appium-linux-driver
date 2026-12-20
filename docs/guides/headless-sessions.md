@@ -25,7 +25,8 @@ APPIUM_LINUX_FOCUS_NEW_WINDOWS=1 gnome-shell --headless --wayland --no-x11 \
   --virtual-monitor 1280x800 --wayland-display wayland-0 &
 ```
 
-`.github/scripts/headless-gnome.sh` in the repository does this and waits for the extension. In a container GNOME Shell
+`.github/scripts/headless-gnome.sh` in the repository does this (with a temporary `XDG_DATA_HOME`), starts PipeWire and
+WirePlumber if they are installed, and waits for the extension. In a container GNOME Shell
 also needs a system bus with `org.freedesktop.login1`; the script starts a private one with the `logind` template of
 `python3-dbusmock`.
 

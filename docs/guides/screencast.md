@@ -58,5 +58,5 @@ bandwidth but not the work of the compositor. `displayId` streams one display in
   subscribes, so a screen that does not change costs no bandwidth.
 - The units are droppable: a client that reads too slowly skips pictures. `dropped` counts them on a best-effort basis,
   and can come with a later unit or never, so use the gaps of `seq` to find the missing pictures.
-- The stream ends with the session, when the compositor closes it, or after five failed pictures in a row. Only one
+- The stream ends with the session, when the compositor closes it, or, for `screenshots`, after five failed pictures in a row. Only one
   stream runs per session. It works in a web view context and on a [forwarded BiDi connection](hybrid.md#bidi) too.

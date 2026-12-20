@@ -20,8 +20,8 @@ The commands need the [native helper](../getting-started/index.md#native-helper)
 ## Behavior
 
 - The text stays on the clipboard until another program takes over, and any program of the session can paste it. On KDE
-  the helper serves it, so it is gone when the session ends.
-- A text is at most 1 MiB and has no NUL character. A longer text fails to read with `unknown error`.
+  the helper serves it, so it is gone when the helper stops (it runs until the session is deleted).
+- A text is at most 1 MiB and has no NUL character; base64 or UTF-8 that is invalid fails with `invalid argument`. A longer text fails to read with `unknown error`.
 - Only the types `text/plain;charset=utf-8`, `UTF8_STRING`, `text/plain` and `STRING` count as text. A clipboard that
   holds anything else (an image, HTML, a file list) reads as an empty string.
 - Reading asks the program that owns the clipboard. One that is stuck makes the command fail with `unknown error` after

@@ -4,8 +4,7 @@ title: Locator Strategies
 
 `xpath` is evaluated against the XML form of the accessibility tree (see
 [Element Attributes](./element-attributes.md)), which needs the whole tree. All other strategies are matched while the
-tree is read: they only read the properties they look at, skip the branches that cannot match, and `findElement` stops
-at the first match. Every lookup reads a fresh snapshot of the tree, and honours the implicit wait timeout.
+tree is read: they only read the properties they look at, and `findElement` can stop at the first match. Every lookup reads a fresh snapshot of the tree, and honours the implicit wait timeout.
 
 See [Locator Performance](../guides/locator-performance.md) for how the strategies compare in speed.
 
@@ -17,13 +16,14 @@ See [Locator Performance](../guides/locator-performance.md) for how the strategi
 | `class name` | role name | `button`, `text`, `frame` |
 | `xpath` | any XPath 2.0+ expression (XPath 3.1 is supported) | `//button[@name="7"][@showing="true"]` |
 | `-linux predicate string` | a [predicate](predicate-and-class-chain.md#predicate-string) over the element properties | `role == 'button' AND name BEGINSWITH 'Sub'` |
-| `-linux class chain` | a [chain](predicate-and-class-chain.md#class-chain) of role names with predicates and indexes | `**/frame/panel[`name == "Main"`][2]/button` |
+| `-linux class chain` | a [chain](predicate-and-class-chain.md#class-chain) of role names with predicates and indexes | ``**/frame/panel[`name == "Main"`][2]/button`` |
 
 !!! info "Role names"
 
     Role names are derived from the numeric AT-SPI role, so a button is `button` in GTK and Qt alike
-    (Qt sends `push button` itself). The `class name` locator also accepts the legacy `push button` spelling.
-    In XPath, roles with spaces use underscores: `//toggle_button`.
+    (Qt sends `push button` itself). The `class name` locator and class chains also accept the legacy `push button`
+    spelling. Roles with spaces are written with underscores in XPath (`//toggle_button`) and with spaces in
+    predicates (`role == 'toggle button'`).
 
 !!! warning "Accessible ids differ by toolkit"
 
@@ -36,10 +36,13 @@ See [Locator Performance](../guides/locator-performance.md) for how the strategi
 A locator that cannot be used (an unknown strategy, a malformed predicate or class chain, an XPath that fails to
 evaluate or does not select elements) fails at once with the W3C `invalid selector` error, without waiting for the
 implicit timeout. The message names the strategy and the selector and says what is wrong, with the offset of the
-offending character where it can tell. A well-formed locator that matches nothing fails with `no such element`.
+offending character where it can tell. A well-formed locator that matches nothing fails with `no such element`. After the
+selected window closed, lookups fail with `no such window` until `switchToWindow`; from an element that is gone, with
+`stale element reference`.
 
 ## Limits
 
-- A lookup reads at most 50,000 elements, like the page source; a warning in the server log says when it stopped.
+- A lookup and the page source read at most 50,000 elements; elements beyond that are not seen, and only a debug message
+  says so.
 - Regular expressions of `MATCHES` and XPath expressions run inside the Appium server and are not time-limited, so they
   are as trusted as the client that sends them.

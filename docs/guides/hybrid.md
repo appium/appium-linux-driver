@@ -7,7 +7,7 @@ a web view, and find and use the elements in it.
 
 !!! warning
 
-    Web views of other engines, such as WebKitGTK, are not supported. Their content is only available through the
+    Web views of other engines, such as WebKitGTK, and of Microsoft Edge are not supported. Their content is only available through the
     accessibility tree of the app, which the native context shows.
 
 ## Enabling web views
@@ -42,8 +42,8 @@ the W3C locator strategies (CSS and XPath over the DOM), but not driver-specific
 Exceptions: the `linux:` execute methods and the commands for contexts and timeouts are handled by the driver.
 
 The native context is back with `NATIVE_APP`, when the application under test changes, is terminated or exits, or when
-the Chromedriver exits. A switch to another web view replaces the Chromedriver once the new one runs, so a switch that
-fails leaves the current context as it was.
+the Chromedriver exits. A switch to another page of the app reuses the running Chromedriver where it can. Otherwise a new Chromedriver
+replaces it once it runs, so a switch that fails leaves the current context as it was. Extension pages are not listed.
 
 ## BiDi
 

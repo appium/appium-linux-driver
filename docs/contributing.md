@@ -30,7 +30,7 @@ The component boundaries of `lib/` are described in `architecture/*.c4` and chec
 ```bash
 npm test          # unit tests; the AT-SPI logic runs against a fake D-Bus transport, also on macOS
 npm run lint && npm run format:check
-cargo test --manifest-path native/Cargo.toml
+cargo test --workspace --manifest-path native/Cargo.toml
 ```
 
 Functional tests need a Linux session with AT-SPI and GNOME Calculator. The easiest way is a container, which also works
@@ -74,9 +74,9 @@ for AlmaLinux.
 
 ## Versions
 
-The helper carries the version of the driver. Never edit `version` in `native/Cargo.toml` or `native/Cargo.lock`: the
-release bumps `package.json`, and its `version` script (`.github/scripts/sync-helper-version.mjs`) copies the number to
-both files.
+The helper and the streamer carry the version of the driver. Never edit `version` in `native/Cargo.toml`,
+`native/streamer/Cargo.toml` or `native/Cargo.lock`: the release bumps `package.json`, and its `version` script
+(`.github/scripts/sync-helper-version.mjs`) copies the number to them.
 
 ## Regenerating the AT-SPI tables
 

@@ -29,7 +29,8 @@ return window handles, so a test can start an app, pick a window with `switchToW
 quit left behind.
 
 When the AUT changes, the elements that were found are forgotten (they fail with `no such element`) and the window that
-`switchToWindow` selected is no longer selected. The previous app keeps running.
+`switchToWindow` selected is no longer selected. The previous app keeps running. Launching or activating the app that
+already is the AUT changes nothing of that.
 
 ## Finding a running app
 
@@ -48,7 +49,7 @@ works the same way with `linux: launchApp`.
 ## When the app ends
 
 The apps that the driver launched, including those of `linux: launchApp`, are terminated with their whole process group
-when the session ends, unless [`appium:skipAppKill`](../reference/capabilities.md#application) is set. An app that was
+when the session ends (SIGTERM, then SIGKILL after 3 seconds), unless [`appium:skipAppKill`](../reference/capabilities.md#application) is set. An app that was
 attached (`processId` or `noReset`) is left running.
 
 If the AUT exits during the session, the next command that needs it fails with a message that says that the app has
