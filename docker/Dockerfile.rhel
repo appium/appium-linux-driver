@@ -1,7 +1,7 @@
 # Test environment of the RHEL family: headless GNOME Shell (Mutter) + AT-SPI + GTK4 demo app + Node.js + Rust on
 # the newest AlmaLinux, a rebuild of RHEL. It has the `gnome` target only: Plasma comes from EPEL there.
 # Build it with `docker build -f docker/Dockerfile.rhel --target gnome docker`. A container has no SELinux policy of its
-# own, so what it enforces on a host (see docs/guides/headless-sessions.md) is not tested here.
+# own, so what it enforces on a host (see docs/guides/headless-sessions.md and docs/guides/compositor-setup.md) is not tested here.
 ARG BASE_IMAGE=almalinux:latest
 FROM ${BASE_IMAGE} AS gnome
 # The e2e image runs against the sources; the install hook would only add a needless cargo build

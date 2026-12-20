@@ -38,17 +38,22 @@ nav:
           - reference/insecure-features.md
       - Element Management:
           - reference/locator-strategies.md
+          - reference/predicate-and-class-chain.md
           - reference/element-attributes.md
   - Guides:
       - guides/accessibility-setup.md
       - guides/app-under-test.md
       - guides/clipboard.md
+      - guides/compositor-setup.md
       - guides/headless-sessions.md
       - guides/hybrid.md
       - guides/keyboard-input.md
       - guides/locator-performance.md
+      - guides/pointer-input.md
       - guides/screencast.md
       - guides/screenshots.md
       - guides/windows.md
   - Troubleshooting: troubleshooting/index.md
-  - contributing.md
+  - Contributing:
+      - contributing.md
+      - development-container.md

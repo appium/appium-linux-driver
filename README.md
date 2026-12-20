@@ -3,9 +3,6 @@
 [![npm](https://img.shields.io/npm/v/appium-linux-driver.svg)](https://www.npmjs.com/package/appium-linux-driver)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 
-> **Early development.** Element lookup, page source, element state and AT-SPI actions work. Pointer and
-> keyboard input, screenshots and web contexts are not implemented yet.
-
 An [Appium](https://appium.io) driver for black-box testing of Linux desktop applications. It reads and drives
 apps through [AT-SPI2](https://www.freedesktop.org/wiki/Accessibility/AT-SPI2/), so it works with GTK, Qt and
 Electron apps on GNOME and KDE, on Wayland as well as X11.
@@ -23,21 +20,8 @@ appium driver doctor linux
 }
 ```
 
-Documentation: <https://appium.github.io/appium-linux-driver>. See `docs/overview.md` for how it works and what is
-supported.
-
-## Development
-
-```bash
-npm install && npm run build && npm test
-```
-
-Functional tests run in a headless GNOME session inside a container, which also works on macOS:
-
-```bash
-export DOCKER_HOST=unix://$HOME/.colima/default/docker.sock   # Colima
-docker/run-in-docker.sh 'npm install && dbus-run-session -- .github/scripts/headless-gnome.sh .github/scripts/run-e2e.sh'
-```
+Documentation: <https://appium.github.io/appium-linux-driver>. See the [overview](docs/overview.md) for how it works
+and what is supported, and [contributing](docs/contributing.md) to build and test it.
 
 ## License
 

@@ -1,5 +1,5 @@
 # Development image for macOS: the KDE test image (which has the GNOME one below it) plus the Rust tools and the GTK demos.
-# The repository is mounted at /workspace by docker/dev.sh, see docs/contributing.md
+# The repository is mounted at /workspace by docker/dev.sh, see docs/development-container.md
 FROM appium-linux-driver-kde
 USER root
 RUN apt-get update && apt-get install -y --no-install-recommends \

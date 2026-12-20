@@ -1,5 +1,5 @@
 //! Mutter: gnome-shell has no window API for other clients, so a GNOME Shell extension of the driver serves one on
-//! the session bus. It has to be installed before the shell starts; see docs/guides/windows.md.
+//! the session bus. It has to be installed before the shell starts; see docs/guides/compositor-setup.md.
 
 use std::thread;
 use std::time::{Duration, Instant};

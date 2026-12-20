@@ -1,5 +1,5 @@
 # Test environment: headless GNOME Shell (Mutter) + AT-SPI + GTK4/Qt demo apps + Node.js + Rust.
-# Runs the same on Apple Silicon (arm64) and CI (amd64).  See docs/guides/headless-sessions.md
+# Runs the same on Apple Silicon (arm64) and CI (amd64).  See docs/guides/headless-sessions.md and docs/guides/compositor-setup.md
 # Stages: `gnome` is the test image; `kde` adds KWin (Plasma's compositor) and KCalc, a Qt application.
 # Build one with `docker build --target gnome|kde`; without a target the last stage, `kde`, is built.
 # ubuntu:latest is the newest LTS. BASE_IMAGE is another Ubuntu, e.g. ubuntu:devel for the newest desktops; the matrix of .github/workflows/functional-test.yml picks them
