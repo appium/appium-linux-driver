@@ -148,7 +148,7 @@ export class MediaStream {
       } else {
         this.subscribedContexts = 0;
       }
-      // The helper is not kept busy all the time: it rests for at least a quarter of what a picture took
+      // The capture thread of the helper rests for at least a quarter of what a picture took
       const taken = Date.now() - begun;
       const pace = this.congested ? interval * CONGESTED_SLOWDOWN : interval;
       await this.sleep(Math.max(pace - taken, taken * MIN_REST_RATIO));
