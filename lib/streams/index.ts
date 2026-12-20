@@ -5,6 +5,7 @@ export type {
   MediaFeedFactory,
   MediaFormat,
   MediaStreamInfo,
+  MediaStreamKind,
   MediaTrack,
   MediaUnit,
   UnitStreamer,

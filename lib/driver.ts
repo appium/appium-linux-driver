@@ -49,7 +49,7 @@ import {
 } from './commands/element.js';
 import {execute} from './commands/execute.js';
 import {findElOrEls} from './commands/find.js';
-import {linuxStartMediaStream, linuxStopMediaStream} from './commands/media-stream.js';
+import {linuxGetMediaStreamCapabilities, linuxStartMediaStream, linuxStopMediaStream} from './commands/media-stream.js';
 import {
   getElementScreenshot,
   getScreenshot,
@@ -92,7 +92,7 @@ export class LinuxDriver
   /** `linux:` execute methods, see `execute-method-map.ts` */
   static executeMethodMap = executeMethodMap;
 
-  /** The BiDi events that the driver emits itself: the pictures of the screen, see `streams/` */
+  /** The BiDi events that the driver emits itself: the pictures and video of the screen, see `streams/` */
   static newBidiEvents = MEDIA_STREAM_BIDI_EVENTS;
 
   /** @internal Connection to the AT-SPI bus; set while a session is active */
@@ -380,6 +380,7 @@ Object.assign(LinuxDriver.prototype, {
   // media stream
   linuxStartMediaStream,
   linuxStopMediaStream,
+  linuxGetMediaStreamCapabilities,
   // clipboard
   linuxGetClipboard,
   linuxSetClipboard,

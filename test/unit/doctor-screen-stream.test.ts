@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {describe, it} from 'node:test';
 
-import {OptionalScreenStreamCheck} from '../../lib/doctor/index.js';
+import {OptionalScreenStreamCheck, OptionalScreenVideoCheck} from '../../lib/doctor/index.js';
 import type {CheckedStreamer} from '../../lib/doctor/stream-checks.js';
 
 const makeCheck = (process: CheckedStreamer | null) => {
@@ -52,6 +52,7 @@ describe('OptionalScreenStreamCheck', () => {
     ).diagnose();
     assert.equal(result.ok, false);
     assert.match(result.message, /zkde_screencast_unstable_v1/);
+    assert.match(await new OptionalScreenStreamCheck(() => null).fix(), /configure-kde-session/);
   });
 
   it('says that libpipewire is needed when the streamer does not run', async () => {
@@ -72,5 +73,49 @@ describe('OptionalScreenStreamCheck', () => {
     const instance = makeCheck(null);
     assert.equal(instance.isOptional(), true);
     assert.equal(instance.hasAutofix(), false);
+  });
+});
+
+describe('OptionalScreenVideoCheck', () => {
+  const diagnose = async (answer: unknown, stopped = {count: 0}) => {
+    const check = new OptionalScreenVideoCheck(() => ({
+      path: '/opt/streamer',
+      process: makeStreamer({capabilities: answer}, stopped),
+    }));
+    return await check.diagnose();
+  };
+
+  it('tells the encoder that makes the video', async () => {
+    const stopped = {count: 0};
+    const result = await diagnose({video: {h264: {encoder: 'OpenH264 2.6.0'}}}, stopped);
+    assert.equal(result.ok, true);
+    assert.match(result.message, /H\.264 video with OpenH264 2\.6\.0/);
+    assert.equal(stopped.count, 1);
+  });
+
+  it('fails, and says what to install, without OpenH264', async () => {
+    const result = await diagnose({video: {h264: null, h264Unavailable: 'OpenH264 is not installed'}});
+    assert.equal(result.ok, false);
+    assert.match(result.message, /OpenH264 is not installed/);
+    const check = new OptionalScreenVideoCheck(() => null);
+    assert.equal(check.hasAutofix(), false);
+    assert.equal(check.isOptional(), true);
+    assert.match(await check.fix(), /libopenh264-8/);
+  });
+
+  it('asks to update a streamer that knows no video', async () => {
+    const result = await diagnose({source: 'kwin'});
+    assert.equal(result.ok, false);
+    assert.match(result.message, /update or rebuild/);
+  });
+
+  it('leaves a streamer that is missing or does not run to the screen stream check', async () => {
+    for (const result of [
+      await new OptionalScreenVideoCheck(() => null).diagnose(),
+      await diagnose(new Error('exited with code 127')),
+    ]) {
+      assert.equal(result.ok, true);
+      assert.match(result.message, /^Skipped/);
+    }
   });
 });

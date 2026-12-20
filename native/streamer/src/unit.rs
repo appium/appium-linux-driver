@@ -8,11 +8,11 @@ use serde_json::json;
 
 use crate::protocol::notification;
 
-/// A track of a stream: `jpeg` is a stream of pictures that stand alone; `video` (H.264, HEVC) and `audio` are for the
-/// encoders that are to come, and give the driver the same fields
+/// A track of a stream: `jpeg` is a stream of pictures that stand alone, `video` is H.264, and `audio` is for the encoder
+/// that is to come; all give the driver the same fields
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize)]
 #[serde(rename_all = "lowercase")]
-// Video and Audio have no encoder yet: they are here so that the wire does not change when one comes
+// Audio has no encoder yet: it is here so that the wire does not change when one comes
 #[allow(dead_code)]
 pub enum Track {
     Jpeg,

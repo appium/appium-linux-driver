@@ -2,16 +2,19 @@
 //! needs no libpipewire: the driver starts this one only for a stream, and takes screenshots as before if it is missing
 //! or the session has no way to stream. See `protocol.rs` for the wire; `stream.rs` for what a stream is.
 //!
-//! What it makes is units of tracks (now `jpeg`), with the fields of the units of `appium:mediaStream`, so that a video
-//! (H.264) track and an audio track can join them with an encoder each and no change of the protocol.
+//! What it makes is units of tracks (`jpeg` or `video`, which is H.264), with the fields of the units of
+//! `appium:mediaStream`, so that an audio track can join them with an encoder of its own and no change of the protocol.
 
 mod encoder;
 mod frame;
+mod h264;
+mod openh264;
 mod params;
 mod pipeline;
 mod protocol;
 mod stream;
 mod unit;
+mod yuv;
 
 #[path = "../../common/raster.rs"]
 mod raster;
@@ -26,6 +29,7 @@ use std::sync::Arc;
 
 use serde_json::{json, Value};
 
+use openh264::Library;
 use params::{StartParams, MAX_FPS, VIDEO_CODECS};
 use pipeline::Emit;
 use protocol::{
@@ -39,7 +43,6 @@ const MAX_LINE_BYTES: u64 = 1 << 20;
 
 fn start_error(e: StartError) -> RpcError {
     match e {
-        StartError::Invalid(m) => rpc_error(ERROR_INVALID_PARAMS, m),
         StartError::Unavailable(m) => rpc_error(protocol::ERROR_UNAVAILABLE, m),
         StartError::Failed(m) => rpc_error(protocol::ERROR_INTERNAL, m),
     }
@@ -86,6 +89,13 @@ impl Session {
                 }
                 Ok(json!({}))
             }
+            "keyframe" => {
+                let id = req.params.get("stream").and_then(Value::as_str);
+                if let Some((_, stream)) = self.stream.as_ref().filter(|(s, _)| id == Some(s)) {
+                    stream.request_key();
+                }
+                Ok(json!({}))
+            }
             "stop" => {
                 let id = req.params.get("stream").and_then(Value::as_str);
                 match self.stream.take() {
@@ -114,8 +124,23 @@ fn capabilities() -> Value {
     let source = screen::probe();
     #[cfg(not(target_os = "linux"))]
     let source: Result<&str, String> = Err("streaming needs a Linux desktop session".into());
+    let h264 = Library::load();
+    let codecs: Vec<&str> = VIDEO_CODECS
+        .iter()
+        .copied()
+        .filter(|&c| c != "h264" || h264.is_ok())
+        .collect();
     json!({
-        "video": {"codecs": VIDEO_CODECS, "maxFps": MAX_FPS},
+        "video": {
+            "codecs": codecs,
+            "maxFps": MAX_FPS,
+            "h264": h264.as_ref().ok().map(|library| json!({
+                "encoder": library.describe(),
+                "maxWidth": openh264::MAX_LONG_SIDE,
+                "maxHeight": openh264::MAX_SHORT_SIDE,
+            })),
+            "h264Unavailable": h264.as_ref().err(),
+        },
         "audio": false,
         "source": source.as_ref().ok(),
         "unavailable": source.as_ref().err(),
@@ -176,7 +201,14 @@ mod tests {
     #[test]
     fn tells_what_it_can_stream() {
         let caps = capabilities();
-        assert_eq!(caps["video"]["codecs"], json!(["jpeg"]));
+        let with_h264 = caps["video"]["h264"].is_object();
+        let expected: &[&str] = if with_h264 {
+            &["jpeg", "h264"]
+        } else {
+            &["jpeg"]
+        };
+        assert_eq!(caps["video"]["codecs"], json!(expected));
+        assert_eq!(caps["video"]["h264Unavailable"].is_string(), !with_h264);
         assert_eq!(caps["audio"], json!(false));
     }
 
@@ -185,7 +217,7 @@ mod tests {
         let mut session = Session { stream: None };
         let area = json!({"x": 0, "y": 0, "width": 100, "height": 100});
         for params in [
-            json!({"stream": "s", "area": area, "video": {"codec": "h264", "fps": 30}}),
+            json!({"stream": "s", "area": area, "video": {"codec": "hevc", "fps": 30}}),
             json!({"stream": "s", "area": area, "video": {"codec": "jpeg", "fps": 30}, "audio": {}}),
             json!({"stream": "s", "area": area, "video": {"codec": "jpeg", "fps": 0}}),
             json!({"stream": "s"}),
@@ -199,6 +231,7 @@ mod tests {
     fn stops_what_does_not_run_without_an_error() {
         let mut session = Session { stream: None };
         assert!(handle(&mut session, "stop", json!({"stream": "s"})).is_ok());
+        assert!(handle(&mut session, "keyframe", json!({"stream": "s"})).is_ok());
     }
 
     #[test]

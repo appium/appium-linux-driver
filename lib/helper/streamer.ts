@@ -24,6 +24,14 @@ export type ScreenStreamHandlers = UnitStreamHandlers;
 /** What the caller of `open` gets to control the stream with */
 export type ScreenStreamHandle = UnitStreamHandle;
 
+/** What the streamer can do with video in this session */
+export interface VideoStreamSupport {
+  /** The H.264 encoder and the largest picture that it takes; null if there is none */
+  h264: {encoder: string; maxWidth: number; maxHeight: number} | null;
+  /** Why there is no video; null if there is */
+  unavailable: string | null;
+}
+
 /** The streamer cannot stream here: it is not installed, or the session or the compositor has no way */
 export class StreamUnavailableError extends Error {
   constructor(message: string) {
@@ -58,6 +66,31 @@ export function createStreamerLauncher(log: () => AppiumLogger): StreamerLaunche
 /** Streams the screen through the streamer: one process per stream, which ends with it */
 export class ScreenStreamer implements UnitStreamer {
   constructor(private readonly launch: StreamerLauncher) {}
+
+  /** @returns What the streamer says it can do with video; never rejects, as a failure is why there is none */
+  async getVideoSupport(): Promise<VideoStreamSupport> {
+    const process = this.launch();
+    if (!process) {
+      return {h264: null, unavailable: 'The streamer is not installed'};
+    }
+    try {
+      const {video, unavailable} = await process.request<{
+        video?: {h264?: VideoStreamSupport['h264']; h264Unavailable?: string | null};
+        unavailable?: string | null;
+      }>('capabilities');
+      // The compositor first: without it an encoder is of no use
+      if (unavailable) {
+        return {h264: null, unavailable};
+      }
+      return video?.h264
+        ? {h264: video.h264, unavailable: null}
+        : {h264: null, unavailable: video?.h264Unavailable ?? 'The streamer has no H.264 encoder'};
+    } catch (e) {
+      return {h264: null, unavailable: `The streamer failed: ${(e as Error).message}`};
+    } finally {
+      await process.stop().catch(() => {});
+    }
+  }
 
   /**
    * Starts a stream and waits for its first picture.
@@ -157,6 +190,11 @@ function createHandle(
     setActive: async (active) => {
       if (!state.ended) {
         await process.request('pause', {stream, paused: !active}).catch(() => {});
+      }
+    },
+    requestKeyFrame: async () => {
+      if (!state.ended) {
+        await process.request('keyframe', {stream}).catch(() => {});
       }
     },
     stop: async () => {

@@ -38,7 +38,7 @@ model {
       metadata { paths 'lib/webviews/**' }
     }
     streams = component 'streams' {
-      description 'Streams of the screen as BiDi events (appium:mediaStream): the units (pictures now; video and audio later) that a feed makes, what is sent of them and to whom, and the one stream of a session; the feeds (screenshots taken one after the other, or the stream of the compositor) know the sidecars only through what they are given'
+      description 'Streams of the screen as BiDi events (appium:mediaStream): the units (pictures or video now; audio later) that a feed makes, what is sent of them and to whom, and the one stream of a session; the feeds (screenshots taken one after the other, or the stream of the compositor) know the sidecars only through what they are given'
       metadata { paths 'lib/streams/**' }
     }
     doctor = component 'doctor' {

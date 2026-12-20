@@ -85,4 +85,40 @@ describe('LinuxDriver - screen stream over BiDi', {timeout: TEST_TIMEOUT}, () =>
       await bidi.waitForEvent('appium:mediaStream.ended');
     },
   );
+
+  it(
+    'streams H.264 video of the screen, from a keyframe with its parameter sets',
+    {skip: !process.env.APPIUM_LINUX_STREAMER},
+    async (t) => {
+      const capabilities = (await driver.executeScript('linux: getMediaStreamCapabilities', [])) as {
+        kinds: string[];
+        videoUnavailable?: string;
+      };
+      if (!capabilities.kinds.includes('video')) {
+        t.skip(capabilities.videoUnavailable);
+        return;
+      }
+      bidi = await BidiClient.connect(String(driver.capabilities.webSocketUrl));
+      await bidi.send('session.subscribe', {events: ['appium:mediaStream']});
+
+      const info = (await driver.executeScript('linux: startMediaStream', [{kind: 'video', fps: 10}])) as {
+        streamId: string;
+        codec: string;
+        width: number;
+        height: number;
+      };
+      assert.equal(info.codec, 'h264');
+      assert.ok(info.width > 0 && info.height > 0, JSON.stringify(info));
+
+      const first = await bidi.waitForEvent('appium:mediaStream.units');
+      const [unit] = first.units;
+      assert.deepEqual([unit.track, unit.key, unit.seq], ['video', true, 0]);
+      // A start code, and the sequence parameter set
+      const data = Buffer.from(unit.data, 'base64');
+      assert.deepEqual([...data.subarray(0, 4), data[4] & 0x1f], [0, 0, 0, 1, 7]);
+
+      await driver.executeScript('linux: stopMediaStream', [{streamId: info.streamId}]);
+      await bidi.waitForEvent('appium:mediaStream.ended');
+    },
+  );
 });

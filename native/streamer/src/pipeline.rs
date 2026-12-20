@@ -28,6 +28,10 @@ struct SlotState {
     spare: Vec<Vec<u8>>,
     /// The number of the next picture that is given out
     next_index: u64,
+    /// Whether the client needs a keyframe
+    key_wanted: bool,
+    /// When a picture was last given out, and its time, to tell the time of one that is given out again
+    last: Option<(Instant, i64)>,
     /// The time of the first picture, which the clock of the units starts at
     base_pts: Option<i64>,
     /// Not before this is the next picture given out
@@ -58,11 +62,18 @@ pub struct Numbered {
     /// Microseconds since the first picture
     pub ts_us: i64,
     pub frame: RawFrame,
+    /// Whether to make a keyframe of it
+    pub key: bool,
 }
 
 /// What an encoder thread waits for
 pub enum Taken {
     Frame(Numbered),
+    /// The client needs a keyframe and no new picture has come: the last one is to be coded again
+    Again {
+        index: u64,
+        ts_us: i64,
+    },
     Closed(String),
 }
 
@@ -75,6 +86,8 @@ impl Slot {
                 closed: None,
                 spare: Vec::new(),
                 next_index: 0,
+                key_wanted: false,
+                last: None,
                 base_pts: None,
                 next_allowed: Instant::now(),
             }),
@@ -118,24 +131,22 @@ impl Slot {
         self.state.lock().unwrap().closed.clone()
     }
 
+    /// Asks for a keyframe: the next picture, or the last one again if none comes
+    pub fn request_key(&self) {
+        self.state.lock().unwrap().key_wanted = true;
+        self.changed.notify_all();
+    }
+
     /// Waits for a picture and for its time, then gives out the newest. A picture that came before the end is still given.
     pub fn take(&self) -> Taken {
         let mut state = self.state.lock().unwrap();
         loop {
-            if state.frame.is_some() {
+            let again = state.key_wanted && state.closed.is_none() && state.last.is_some();
+            if state.frame.is_some() || again {
                 let wait = state.next_allowed.saturating_duration_since(Instant::now());
                 // A picture that is ready is given out when its time has come, or at once when the stream has ended
                 if wait.is_zero() || state.closed.is_some() {
-                    let frame = state.frame.take().expect("checked above");
-                    state.next_allowed = Instant::now() + self.interval;
-                    let base = *state.base_pts.get_or_insert(frame.pts_us);
-                    let index = state.next_index;
-                    state.next_index += 1;
-                    return Taken::Frame(Numbered {
-                        index,
-                        ts_us: (frame.pts_us - base).max(0),
-                        frame,
-                    });
+                    return self.give_out(&mut state);
                 }
                 // A newer picture that comes meanwhile is the one that is given out
                 state = self.changed.wait_timeout(state, wait).unwrap().0;
@@ -145,6 +156,36 @@ impl Slot {
                 return Taken::Closed(reason.clone());
             }
             state = self.changed.wait(state).unwrap();
+        }
+    }
+
+    /// @returns The picture that waits, or else the order to code the last one again
+    fn give_out(&self, state: &mut SlotState) -> Taken {
+        let now = Instant::now();
+        state.next_allowed = now + self.interval;
+        let index = state.next_index;
+        state.next_index += 1;
+        let key = std::mem::take(&mut state.key_wanted);
+        let frame = state.frame.take();
+        let captured = frame
+            .as_ref()
+            .map(|f| (f.pts_us - *state.base_pts.get_or_insert(f.pts_us)).max(0));
+        let ts_us = match (captured, state.last) {
+            // Times never go back, which a picture that was coded again could make them do
+            (Some(ts), Some((_, last))) => ts.max(last + 1),
+            (Some(ts), None) => ts,
+            (None, Some((at, last))) => last + (now - at).as_micros() as i64,
+            (None, None) => 0,
+        };
+        state.last = Some((now, ts_us));
+        match frame {
+            Some(frame) => Taken::Frame(Numbered {
+                index,
+                ts_us,
+                frame,
+                key,
+            }),
+            None => Taken::Again { index, ts_us },
         }
     }
 }
@@ -221,12 +262,15 @@ pub fn run_encoders(
         for mut encoder in encoders {
             let (sequencer, reported) = (&sequencer, &reported);
             scope.spawn(move || loop {
-                let numbered = match slot.take() {
-                    Taken::Frame(numbered) => numbered,
+                let (index, result) = match slot.take() {
+                    Taken::Frame(numbered) => {
+                        let result = encoder.encode(&numbered.frame, numbered.ts_us, numbered.key);
+                        slot.recycle(numbered.frame.data);
+                        (numbered.index, result)
+                    }
+                    Taken::Again { index, ts_us } => (index, encoder.repeat(ts_us)),
                     Taken::Closed(_) => return,
                 };
-                let result = encoder.encode(&numbered.frame, numbered.ts_us);
-                slot.recycle(numbered.frame.data);
                 if let Err(message) = &result {
                     eprintln!("cannot encode a picture: {message}");
                 }
@@ -234,7 +278,7 @@ pub fn run_encoders(
                 let mut sequencer = sequencer.lock().unwrap();
                 let failures = sequencer.note(result.is_ok());
                 let failed_with = result.as_ref().err().cloned();
-                let ready = sequencer.complete(numbered.index, result.ok());
+                let ready = sequencer.complete(index, result.ok());
                 let mut reported = reported.lock().unwrap();
                 for output in &ready {
                     if !*reported {
@@ -264,7 +308,7 @@ pub fn run_encoders(
     match slot.take() {
         Taken::Closed(reason) => reason,
         // The workers have all gone: a picture that is left is of no use
-        Taken::Frame(_) => "ended".into(),
+        Taken::Frame(_) | Taken::Again { .. } => "ended".into(),
     }
 }
 
@@ -307,7 +351,7 @@ mod tests {
     }
 
     impl VideoEncoder for Slow {
-        fn encode(&mut self, frame: &RawFrame, ts_us: i64) -> Result<Vec<Output>, String> {
+        fn encode(&mut self, frame: &RawFrame, ts_us: i64, _: bool) -> Result<Vec<Output>, String> {
             thread::sleep((self.pause)(frame.pts_us));
             Ok(vec![
                 Output::Format {
@@ -329,7 +373,7 @@ mod tests {
     struct Failing;
 
     impl VideoEncoder for Failing {
-        fn encode(&mut self, _: &RawFrame, _: i64) -> Result<Vec<Output>, String> {
+        fn encode(&mut self, _: &RawFrame, _: i64, _: bool) -> Result<Vec<Output>, String> {
             Err("no way".into())
         }
     }
@@ -405,6 +449,27 @@ mod tests {
             begun.elapsed()
         );
         assert_eq!((two.index, two.ts_us, two.frame.pts_us), (1, 2_000, 3_000));
+    }
+
+    #[test]
+    fn marks_the_next_picture_as_a_keyframe_or_gives_the_last_one_again() {
+        let slot = Slot::new(Duration::ZERO);
+        slot.request_key(); // nothing to code again yet
+        slot.put(frame(1_000));
+        assert!(matches!(slot.take(), Taken::Frame(n) if n.key && n.ts_us == 0));
+        thread::sleep(Duration::from_millis(5));
+        slot.request_key();
+        let Taken::Again { index, ts_us } = slot.take() else {
+            panic!("the last picture again")
+        };
+        assert_eq!(index, 1);
+        assert!(ts_us >= 5_000, "{ts_us}");
+        // A picture that was captured before the repeat still comes after it in time
+        slot.put(frame(1_001));
+        assert!(matches!(slot.take(), Taken::Frame(n) if !n.key && n.ts_us > ts_us));
+        slot.request_key();
+        slot.close("ended");
+        assert!(matches!(slot.take(), Taken::Closed(_)));
     }
 
     #[test]

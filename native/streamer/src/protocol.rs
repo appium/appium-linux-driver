@@ -1,6 +1,6 @@
 //! The wire of the streamer: newline-delimited JSON on stdin/stdout, like the helper's (see `lib/helper/protocol.ts`).
 //! A request has an `id` and is answered with a response of that `id`. What a stream produces comes as notifications,
-//! which have no `id`: `unit` (a picture, later also a piece of video or audio), `format` (the size of the pictures
+//! which have no `id`: `unit` (a picture or a piece of video, later also of audio), `format` (the size of the pictures
 //! changed) and `ended`. Every notification names its stream, so that one connection can carry several tracks.
 
 use std::io::{self, Write};

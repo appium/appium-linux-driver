@@ -55,12 +55,16 @@ emulating until it is released.
 
 `streamer/` is a second program, `appium-linux-streamer`, which streams the screen through PipeWire. A compositor makes a
 stream of an area of the screen (KWin through `zkde_screencast_unstable_v1`, Mutter through
-`org.gnome.Mutter.ScreenCast`), and the streamer encodes the pictures and sends them as units with the fields of
-`appium:mediaStream`. It is separate so that the helper needs no libpipewire. The wire is in `streamer/src/protocol.rs`;
-`common/` has the code that both programs share (RGB pictures, scaling, JPEG).
+`org.gnome.Mutter.ScreenCast`), and the streamer encodes the pictures (JPEG, or H.264 video) and sends them as units with
+the fields of `appium:mediaStream`. It is separate so that the helper needs no libpipewire. The wire is in
+`streamer/src/protocol.rs`; `common/` has the code that both programs share (RGB pictures, scaling, JPEG).
+
+The H.264 encoder is OpenH264, which `streamer/src/openh264.rs` loads at run time: nothing of it is linked or shipped, and
+it needs no development files to build. `APPIUM_LINUX_OPENH264` names the library to load.
 
 The workspace builds the helper only by default (`cargo build`). The streamer needs `libpipewire-0.3-dev` (0.3.65 or
 newer, so not Ubuntu 22.04) and `libclang-dev`: `cargo build -p appium-linux-streamer` or `npm run build:streamer`.
+Install `libopenh264-dev` too to test it: without OpenH264 the H.264 tests pass without running.
 
 ## Prebuilt binaries
 

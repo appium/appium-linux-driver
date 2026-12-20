@@ -9,10 +9,9 @@ use serde_json::{json, Value};
 use crate::params::StartParams;
 use crate::pipeline::Emit;
 
-/// What `start` can fail with, which the protocol tells apart: the client asked for what is not there, the session has
-/// no way to stream, or the stream failed on the way
+/// What `start` can fail with, which the protocol tells apart: the session or the host has no way to stream, or the stream
+/// failed on the way
 pub enum StartError {
-    Invalid(String),
     Unavailable(String),
     Failed(String),
 }
@@ -59,6 +58,12 @@ impl Stream {
         let _ = paused;
     }
 
+    /// Makes the next picture a keyframe, or the last one again if none comes
+    pub fn request_key(&self) {
+        #[cfg(target_os = "linux")]
+        self.running.request_key();
+    }
+
     /// Ends the stream and waits for its threads
     pub fn stop(self) {
         #[cfg(target_os = "linux")]
@@ -70,7 +75,7 @@ impl Stream {
 fn start_info(width: usize, height: usize, source: &str, params: &StartParams) -> Value {
     json!({
         "stream": params.stream,
-        "tracks": [params.video.codec],
+        "tracks": [if params.video.codec == "jpeg" { "jpeg" } else { "video" }],
         "width": width,
         "height": height,
         "source": source,
@@ -104,6 +109,10 @@ mod linux {
             let _ = self.control.send(pw::Command::Active(active));
         }
 
+        pub fn request_key(&self) {
+            self.slot.request_key();
+        }
+
         pub fn stop(mut self) {
             self.stop_in_place();
         }
@@ -125,7 +134,8 @@ mod linux {
         let encoders = (0..parallelism(&params.video))
             .map(|_| make_video_encoder(&params.video))
             .collect::<Result<Vec<_>, _>>()
-            .map_err(StartError::Invalid)?;
+            // The codec has been checked: what is missing is on the host
+            .map_err(StartError::Unavailable)?;
         let screen = screen::open(params.area).map_err(StartError::Unavailable)?;
         let interval = Duration::from_micros(1_000_000 / u64::from(params.video.fps));
         let slot = Arc::new(Slot::new(interval));

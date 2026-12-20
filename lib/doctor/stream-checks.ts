@@ -1,7 +1,9 @@
-import type {AppiumLogger, DoctorCheckResult, IDoctorCheck} from '@appium/types';
+import type {AppiumLogger, DoctorCheckResult} from '@appium/types';
 import {doctor} from 'appium/support.js';
 
 import {HelperClient, STREAMER_PROTOCOL, resolveStreamerPath} from '../helper/index.js';
+import {CONFIGURE_KDE} from './constants.js';
+import {OptionalSessionCheck} from './session-check.js';
 
 /** What a streamer process does for the check */
 export interface CheckedStreamer {
@@ -9,20 +11,29 @@ export interface CheckedStreamer {
   stop(): Promise<void>;
 }
 
+/** Starts a streamer for a check; null if it is not installed. Tests replace it. */
+export type StartCheckedStreamer = (log: AppiumLogger) => {path: string; process: CheckedStreamer} | null;
+
+/** What a session needs to be streamed */
+const STREAM_SCREEN =
+  'To stream the screen instead of taking screenshots, run Appium in a desktop session with PipeWire and WirePlumber; ' +
+  `on KDE up to KWin 6.7 also run ${CONFIGURE_KDE}. The prebuilt streamer needs libpipewire 0.3 and glibc 2.39`;
+
+/** What to install for H.264 video */
+const INSTALL_OPENH264 =
+  'For H.264 video install OpenH264 2.3 to 2.7: libopenh264-8 (Ubuntu 26.04, Debian 13) or libopenh264-7 ' +
+  '(Ubuntu 24.04, Debian 12) with apt; openh264 from the fedora-cisco-openh264 repository with dnf on Fedora (swap ' +
+  'it for noopenh264, if that is installed). Or set APPIUM_LINUX_OPENH264, also for the Appium server, to the path of ' +
+  'a library';
+
 /**
  * Checks that the streamer, which streams the screen through PipeWire, runs and has a way to stream in this session.
  * It is optional: without it the screen is streamed as screenshots, which are taken one after the other.
  */
-export class OptionalScreenStreamCheck implements IDoctorCheck {
-  log!: AppiumLogger;
-
-  /** @param startStreamer - Starts the streamer; null if it is not installed. Tests replace it. */
-  constructor(
-    private readonly startStreamer: (log: AppiumLogger) => {path: string; process: CheckedStreamer} | null = (log) => {
-      const path = resolveStreamerPath();
-      return path ? {path, process: HelperClient.start(path, log, [], 'streamer')} : null;
-    },
-  ) {}
+export class OptionalScreenStreamCheck extends OptionalSessionCheck {
+  constructor(private readonly startStreamer: StartCheckedStreamer = startBundledStreamer) {
+    super();
+  }
 
   /** Runs the check */
   async diagnose(): Promise<DoctorCheckResult> {
@@ -57,21 +68,56 @@ export class OptionalScreenStreamCheck implements IDoctorCheck {
     }
   }
 
-  /** The streamer cannot be repaired from here: it needs libpipewire, or a permission of the compositor */
-  hasAutofix(): boolean {
-    return false;
-  }
-
-  /** @throws {Error} Always: there is nothing to fix automatically */
-  async fix(): Promise<string | null> {
-    throw new Error('There is nothing to fix automatically');
-  }
-
-  /** Whether a failure only degrades the driver */
-  isOptional(): boolean {
-    return true;
+  /** @returns What the user should do to make the check pass */
+  async fix(): Promise<string> {
+    return STREAM_SCREEN;
   }
 }
 
 /** Instance registered in the driver's doctor checks; its name puts it before the channels, which show the result of the rest */
 export const optionalScreenStreamCheck = new OptionalScreenStreamCheck();
+
+/**
+ * Checks that the streamer can encode H.264 video, which needs the OpenH264 library of the host. Whether the session can
+ * be streamed at all, and whether the streamer runs, is what the screen stream check tells.
+ */
+export class OptionalScreenVideoCheck extends OptionalSessionCheck {
+  constructor(private readonly startStreamer: StartCheckedStreamer = startBundledStreamer) {
+    super();
+  }
+
+  /** Runs the check */
+  async diagnose(): Promise<DoctorCheckResult> {
+    const started = this.startStreamer(this.log);
+    if (!started) {
+      return doctor.okOptional('Skipped: there is no streamer, which H.264 video needs (see the screen stream check)');
+    }
+    try {
+      const {video} = await started.process.request<{
+        video?: {h264?: {encoder: string} | null; h264Unavailable?: string | null};
+      }>('capabilities');
+      return video?.h264
+        ? doctor.okOptional(`The streamer can encode H.264 video with ${video.h264.encoder}`)
+        : doctor.nokOptional(
+            `No H.264 video stream: ${video?.h264Unavailable ?? 'this streamer cannot encode it; update or rebuild it'}`,
+          );
+    } catch {
+      return doctor.okOptional('Skipped: the streamer does not run (see the screen stream check)');
+    } finally {
+      await started.process.stop();
+    }
+  }
+
+  /** @returns What the user should do to make the check pass */
+  async fix(): Promise<string> {
+    return INSTALL_OPENH264;
+  }
+}
+
+/** Instance registered in the driver's doctor checks; its name puts it right after the screen stream check */
+export const optionalScreenVideoCheck = new OptionalScreenVideoCheck();
+
+function startBundledStreamer(log: AppiumLogger): ReturnType<StartCheckedStreamer> {
+  const path = resolveStreamerPath();
+  return path ? {path, process: HelperClient.start(path, log, [], 'streamer')} : null;
+}

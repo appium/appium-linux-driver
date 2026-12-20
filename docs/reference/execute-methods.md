@@ -152,14 +152,26 @@ Starts the [screen stream](../guides/screencast.md). Subscribe to `appium:mediaS
 
 | Parameter | Meaning |
 | -- | -- |
-| `kind` | `jpeg`, which is the default and the only one |
-| `fps` | The most pictures per second, `1` or more; more than `60` is lowered to `60`. `15` by default |
-| `quality` | The JPEG quality, 1 to 100. `80` by default |
+| `kind` | `jpeg`, which is the default, or `video` ([H.264](../guides/screencast.md#video)) |
+| `fps` | The most pictures per second, `1` or more; more than `60` is lowered to `60`. `15` by default, `30` for video |
 | `scale` | The size of the pictures in percent of the display, 1 to 100. `100` by default |
 | `displayId` | The display to stream, as in `linux: listDisplays`. The whole screen by default |
-| `idleHeartbeatMs` | Send the last picture again after this much time without a change: `0` (never), or 100 to 60000. `1000` by default |
+| `quality` | `jpeg` only: the quality, 1 to 100. `80` by default |
+| `idleHeartbeatMs` | `jpeg` only: send the last picture again after this much time without a change: `0` (never), or 100 to 60000. `1000` by default |
+| `codec` | `video` only: `h264`, which is the default and the only one |
+| `bitrate` | `video` only: bits per second, moved into 100000 to 50000000. `4000000` by default |
+| `batchMs` | `video` only: the units that come within this time are sent in one event, `0` (each at once) to `1000`. `40` by default |
 
 Returns `{streamId, kind, tracks, codec, event, capture, width, height}`. Only one stream runs per session.
+
+### linux: getMediaStreamCapabilities
+
+Tells what `linux: startMediaStream` can stream. Takes no parameters.
+
+Returns `{supported, kinds, audio, codecs: {h264, hevc}, videoUnavailable}`. `kinds` always has `jpeg`, and has `video`
+if the [video stream](../guides/screencast.md#video) works; `videoUnavailable` says why it does not. `codecs.h264`
+lists the encoder as `{name, codec, softwareOnly, maxWidth, maxHeight}`. `audio` is `false` and `hevc` empty, as there
+is neither yet.
 
 ### linux: stopMediaStream
 

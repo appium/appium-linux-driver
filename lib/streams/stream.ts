@@ -3,6 +3,7 @@ import type {EventEmitter} from 'node:events';
 
 import type {AppiumLogger, BiDiBackpressureEvent, BiDiEvent, BiDiEventDelivery} from '@appium/types';
 
+import {UnitBatcher} from './batcher.js';
 import {
   BIDI_BACKPRESSURE_EVENT_NAME,
   CONGESTED_PROBE_MS,
@@ -14,6 +15,7 @@ import {
   MEDIA_UNITS_EVENT,
   TICK_MS,
 } from './constants.js';
+import {KeyFrameRequester} from './key-frames.js';
 import type {
   MediaControls,
   MediaFeed,
@@ -63,15 +65,20 @@ export function getDelivery(unit: Pick<MediaUnit, 'track' | 'key'>, streamId: st
 }
 
 /**
- * One stream: takes the units that its feed makes and republishes them as `appium:mediaStream.*` BiDi events. It sends
- * only the pictures that differ from the last one sent (and the last one again after the idle heartbeat, and to a client
- * that has just subscribed), so a screen that does not change costs no bandwidth, and sends fewer while Appium skips
- * the units.
+ * One stream: takes the units that its feed makes and republishes them as `appium:mediaStream.*` BiDi events. Of the
+ * pictures of `jpeg` it sends only those that differ from the last one sent (and the last one again after the idle
+ * heartbeat, and to a client that has just subscribed), so a screen that does not change costs no bandwidth, and sends
+ * fewer while Appium skips the units. The units of video depend on each other: all go out from a keyframe on, and one is
+ * asked for when a client subscribes or Appium skips some.
  */
 export class MediaStream {
   readonly streamId = randomUUID();
 
   private readonly seqs = new Map<MediaTrack, number>();
+  private readonly batcher: UnitBatcher;
+  private readonly keyFrames = new KeyFrameRequester(() => void this.feed.requestKeyFrame?.());
+  /** Whether a keyframe of video has gone out to the subscribers, so that the units after it can */
+  private videoSynced = false;
   /** The newest picture, sent or not, which a client that comes later or the heartbeat gets */
   private last: MediaUnit | null = null;
   private lastAt = 0;
@@ -112,7 +119,9 @@ export class MediaStream {
     private readonly options: MediaStreamOptions,
     private readonly feed: MediaFeed,
     private readonly deps: MediaStreamDeps,
-  ) {}
+  ) {
+    this.batcher = new UnitBatcher(options.batchMs, (units) => this.emitUnits(units));
+  }
 
   /** @returns Whether the stream has been told to stop, which it may still be finishing */
   get isStopped(): boolean {
@@ -146,8 +155,9 @@ export class MediaStream {
     this.deps.emitter.on(BIDI_BACKPRESSURE_EVENT_NAME, this.handleBackpressure);
     this.announced = true;
     this.deps.emit({method: MEDIA_STARTED_EVENT, params: {...this.describe()}});
-    // The Android drivers tell the size of a JPEG stream this way, so a client that reads theirs reads this one
-    if (this.size) {
+    // The Android drivers tell the size of a JPEG stream this way, so a client that reads theirs reads this one; for
+    // video they tell it only when it changes
+    if (this.size && this.options.kind === 'jpeg') {
       this.deps.emit({method: MEDIA_FORMAT_CHANGED_EVENT, params: {streamId: this.streamId, ...this.size}});
     }
     const queued = this.startQueue;
@@ -177,11 +187,12 @@ export class MediaStream {
   }
 
   private describe(): MediaStreamInfo {
+    const isVideo = this.options.kind === 'video';
     return {
       streamId: this.streamId,
-      kind: 'jpeg',
-      tracks: ['jpeg'],
-      codec: 'jpeg',
+      kind: this.options.kind,
+      tracks: isVideo ? ['video'] : ['jpeg'],
+      codec: isVideo ? 'h264' : 'jpeg',
       event: MEDIA_STREAM_MODULE,
       capture: this.feed.capture,
       width: this.size?.width ?? 0,
@@ -202,8 +213,12 @@ export class MediaStream {
     if (this.stopped) {
       return;
     }
+    if (unit.track === 'video') {
+      this.acceptVideo(unit);
+      return;
+    }
     if (unit.track !== 'jpeg') {
-      // A track that is not pictures (video, audio) is not thinned out here: its units depend on each other
+      // Audio is not thinned out
       this.send(unit, Date.now());
       return;
     }
@@ -227,14 +242,33 @@ export class MediaStream {
     this.send(unit, now);
   }
 
+  private acceptVideo(unit: MediaUnit): void {
+    const {joined} = this.refreshSubscription();
+    if (joined && !unit.key) {
+      this.keyFrames.request();
+    }
+    if (!this.subscribed) {
+      return;
+    }
+    if (unit.key) {
+      this.videoSynced = true;
+      this.keyFrames.cancel();
+    } else if (!this.videoSynced) {
+      return;
+    }
+    this.send(unit, Date.now());
+  }
+
   private acceptFormat(format: MediaFormat): void {
-    if (this.stopped || format.track !== 'jpeg') {
+    if (this.stopped || format.track !== this.options.kind) {
       return;
     }
     if (this.size?.width === format.width && this.size?.height === format.height) {
       return;
     }
     this.size = {width: format.width, height: format.height};
+    // The units of the old size reach the clients before the new one is told
+    this.batcher.flush();
     this.deps.emit({method: MEDIA_FORMAT_CHANGED_EVENT, params: {streamId: this.streamId, ...this.size}});
   }
 
@@ -250,6 +284,10 @@ export class MediaStream {
       return;
     }
     const {joined} = this.refreshSubscription();
+    if (joined && this.options.kind === 'video') {
+      this.keyFrames.request();
+    }
+    // There is no last picture of video, so nothing is sent again
     if (!this.subscribed || !this.last) {
       return;
     }
@@ -269,6 +307,7 @@ export class MediaStream {
     const joined = subscribed && !this.subscribed;
     if (subscribed !== this.subscribed) {
       this.subscribed = subscribed;
+      this.videoSynced &&= subscribed;
       void this.feed.setActive?.(subscribed);
     }
     return {joined};
@@ -279,19 +318,23 @@ export class MediaStream {
     this.lastSentAt = now;
     const seq = this.seqs.get(unit.track) ?? 0;
     this.seqs.set(unit.track, seq + 1);
-    const wire: WireUnit = {
-      track: unit.track,
-      seq,
-      ts: unit.ts,
-      key: unit.key,
-      data: unit.data.toString('base64'),
-    };
+    this.batcher.push({...unit, seq});
+  }
+
+  private emitUnits(units: MediaUnit[]): void {
     const dropped = this.dropped;
     this.dropped = 0;
+    const wire = units.map(({track, seq, ts, key, data}): WireUnit => ({
+      track,
+      seq,
+      ts,
+      key,
+      data: data.toString('base64'),
+    }));
     this.deps.emit({
       method: MEDIA_UNITS_EVENT,
-      params: {streamId: this.streamId, units: [wire], dropped},
-      delivery: getDelivery(unit, this.streamId),
+      params: {streamId: this.streamId, units: wire, dropped},
+      delivery: getDelivery(units[0], this.streamId),
     });
   }
 
@@ -305,9 +348,11 @@ export class MediaStream {
       clearInterval(this.timer);
       this.timer = null;
     }
+    this.keyFrames.cancel();
     this.deps.emitter.off(BIDI_BACKPRESSURE_EVENT_NAME, this.handleBackpressure);
     if (this.announced) {
       try {
+        this.batcher.flush();
         this.deps.emit({method: MEDIA_ENDED_EVENT, params: {streamId: this.streamId, reason}});
       } catch (e) {
         this.deps.log.warn(`Cannot announce the end of stream ${this.streamId}: ${(e as Error).message}`);
@@ -328,7 +373,9 @@ export class MediaStream {
   }
 
   private readonly handleBackpressure = (event: BiDiBackpressureEvent): void => {
-    if (event.method !== MEDIA_UNITS_EVENT) {
+    // Appium names the chain of the video that it skips; pictures have none
+    const isVideo = this.options.kind === 'video';
+    if (event.method !== MEDIA_UNITS_EVENT || event.chain !== (isVideo ? `${this.streamId}:video` : undefined)) {
       return;
     }
     // Best effort: Appium reports while it admits or skips a unit, after this one has been read, so the count comes
@@ -339,9 +386,14 @@ export class MediaStream {
     }
     this.dropped += event.dropped - this.episodeDropped;
     this.episodeDropped = event.dropped;
-    this.congested = event.state === 'dropping';
-    if (!this.congested) {
+    if (event.state !== 'dropping') {
       this.episodeDropped = 0;
+    }
+    if (isVideo) {
+      // Appium skips the video up to a keyframe: ask for one, and do not slow the capture, as no unit can be left out
+      this.keyFrames.request();
+    } else {
+      this.congested = event.state === 'dropping';
     }
     this.deps.log.debug(`BiDi backpressure for stream ${this.streamId}: ${event.state} (dropped=${event.dropped})`);
   };

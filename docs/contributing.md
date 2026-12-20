@@ -30,8 +30,10 @@ The component boundaries of `lib/` are described in `architecture/*.c4` and chec
 ```bash
 npm test          # unit tests; the AT-SPI logic runs against a fake D-Bus transport, also on macOS
 npm run lint && npm run format:check
-cargo test --workspace --manifest-path native/Cargo.toml
+cargo test --workspace --manifest-path native/Cargo.toml   # the streamer needs libpipewire-0.3-dev and libclang-dev
 ```
+
+The H.264 tests of the streamer need OpenH264 (`libopenh264-dev`), and pass without running if there is none.
 
 Functional tests need a Linux session with AT-SPI and GNOME Calculator. The easiest way is a container, which also works
 on macOS (see [Developing in a container](development-container.md) for the setup):

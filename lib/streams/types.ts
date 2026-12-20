@@ -1,26 +1,39 @@
+/** What a stream carries: pictures that stand alone, or H.264 video */
+export type MediaStreamKind = 'jpeg' | 'video';
+
 /** What a client gives to start a stream; the missing options get the defaults */
 export interface StartMediaStreamOptions {
+  /** `jpeg` if left out */
+  kind?: MediaStreamKind;
   /** Frames per second to take at most, 1 or more; more than 60 is lowered to 60 */
   fps?: number;
   /** The JPEG quality, 1 to 100 */
   quality?: number;
   /** The size of the pictures in percent, 1 to 100 */
   scale?: number;
+  /** Bits per second of video; moved into 100000 to 50000000 */
+  bitrate?: number;
+  /** The units of video that come within this time go out in one event, 0 to 1000 */
+  batchMs?: number;
   /** Re-send the last picture after this much time without a change; 0 turns it off, else 100 to 60000 */
   idleHeartbeatMs?: number;
 }
 
 /** The options of a stream with the defaults filled in */
 export interface MediaStreamOptions {
+  kind: MediaStreamKind;
   fps: number;
   quality: number;
   scale: number;
+  bitrate: number;
+  /** 0 for `jpeg`, whose pictures are never held back */
+  batchMs: number;
   idleHeartbeatMs: number;
 }
 
 /**
  * A track of a stream, as in the `appium:mediaStream` events of the Android drivers: `jpeg` is a stream of pictures that
- * stand alone; `video` (H.264, HEVC) and `audio` are for the feeds that are to come, and need no other change
+ * stand alone, `video` is H.264, and `audio` is for the feed that is to come
  */
 export type MediaTrack = 'jpeg' | 'video' | 'audio';
 
@@ -47,7 +60,9 @@ export interface MediaFormat {
 export interface UnitStreamRequest {
   /** The part of the screen, in logical pixels */
   area: {x: number; y: number; width: number; height: number};
-  video: {codec: 'jpeg'; fps: number; quality?: number; scale?: number};
+  video:
+    | {codec: 'jpeg'; fps: number; quality?: number; scale?: number}
+    | {codec: 'h264'; fps: number; bitrate?: number; scale?: number};
 }
 
 /** What a streamer calls while a stream runs */
@@ -66,6 +81,8 @@ export interface UnitStreamHandle {
   stop(): Promise<void>;
   /** Pauses the stream while nobody receives its units, or lets it go on; the compositor makes no pictures meanwhile */
   setActive(active: boolean): Promise<void>;
+  /** Makes the next picture of video a keyframe, or the last one again if the screen does not change */
+  requestKeyFrame(): Promise<void>;
 }
 
 /** What a streamer of the screen does for the stream feed: the helper domain implements it, so that both agree on the units */
@@ -108,6 +125,8 @@ export interface MediaFeed {
   stop(): Promise<void>;
   /** Tells the feed that nobody receives its units (or somebody does again), so that it may stop making them */
   setActive?(active: boolean): Promise<void>;
+  /** Asks for a keyframe of video; a feed of pictures has no need */
+  requestKeyFrame?(): Promise<void>;
 }
 
 /** Makes a feed for the options of a stream; the feeds are made when the stream has them resolved */
@@ -127,9 +146,9 @@ export type FrameSource = (options: Pick<MediaStreamOptions, 'quality' | 'scale'
 /** What `linux: startMediaStream` returns, and the `started` event carries */
 export interface MediaStreamInfo {
   streamId: string;
-  kind: 'jpeg';
-  tracks: ['jpeg'];
-  codec: 'jpeg';
+  kind: MediaStreamKind;
+  tracks: ['jpeg'] | ['video'];
+  codec: 'jpeg' | 'h264';
   /** The BiDi module that the units come in */
   event: string;
   /** What the pictures are taken with: `pipewire`, a stream of the compositor, or `screenshots` */

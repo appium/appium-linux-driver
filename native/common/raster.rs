@@ -41,14 +41,21 @@ pub fn encode_jpeg(
     Ok((jpeg, (raster.width, raster.height)))
 }
 
-/// Shrinks the picture to `scale` percent of its size, each new pixel being the mean of the pixels that it covers; a
-/// side never goes below 1 pixel
+/// Shrinks the picture to `scale` percent of its size; a side never goes below 1 pixel
 fn scale_down(raster: Raster, scale: u8) -> Raster {
     if scale >= 100 {
         return raster;
     }
     let scaled = |side: usize| (side * usize::from(scale) / 100).max(1);
     let (width, height) = (scaled(raster.width), scaled(raster.height));
+    shrink(raster, width, height)
+}
+
+/// Shrinks the picture to a size that is not larger than its own, each new pixel being the mean of the pixels that it covers
+pub fn shrink(raster: Raster, width: usize, height: usize) -> Raster {
+    if (width, height) == (raster.width, raster.height) {
+        return raster;
+    }
     let mut rgb = Vec::with_capacity(width * height * 3);
     for y in 0..height {
         let (y0, y1) = span(y, height, raster.height);

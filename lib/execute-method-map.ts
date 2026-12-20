@@ -28,11 +28,17 @@ export const executeMethodMap = {
   },
   'linux: startMediaStream': {
     command: 'linuxStartMediaStream',
-    params: {optional: ['kind', 'fps', 'quality', 'scale', 'displayId', 'idleHeartbeatMs']},
+    params: {
+      optional: ['kind', 'fps', 'quality', 'scale', 'displayId', 'idleHeartbeatMs', 'codec', 'bitrate', 'batchMs'],
+    },
   },
   'linux: stopMediaStream': {
     command: 'linuxStopMediaStream',
     params: {required: ['streamId']},
+  },
+  'linux: getMediaStreamCapabilities': {
+    command: 'linuxGetMediaStreamCapabilities',
+    params: {},
   },
   'linux: getContexts': {
     command: 'linuxGetContexts',

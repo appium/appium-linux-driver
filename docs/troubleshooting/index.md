@@ -21,6 +21,7 @@ and asks the compositor. If the helper check fails, the doctor offers to build t
 | GNOME extension, GNOME session | The [extension](../guides/compositor-setup.md#gnome-shell-extension) is installed, listed for this shell version and enabled; hot corners and animations are off |
 | KDE authorization, KDE decoration | The [desktop file](../guides/compositor-setup.md#kde-desktop-file) is in place (it says to run `configure-kde-session` if not), and KWin has a decoration theme |
 | Screen stream | The streamer runs, and which compositor it can stream, or why it cannot |
+| Screen video | The streamer finds [OpenH264](../guides/screencast.md#openh264), which H.264 video needs, or what to install |
 | Session channels | Asks the compositor for input, windows, a one-pixel screenshot and the clipboard, and shows the backend of each or why it is not available. The clipboard text is not shown. Each request may take up to 25 s |
 
 ## "DBUS_SESSION_BUS_ADDRESS is not set"
@@ -32,6 +33,16 @@ Appium was started outside the desktop session. Start it from the session, or un
 Up to KWin 6.7, KWin gives screenshots and input only to a program whose desktop file asks for them. Run
 `appium driver run linux configure-kde-session` in the session, and again after the helper moved. See
 [Compositor Setup](../guides/compositor-setup.md#kde-desktop-file).
+
+## "The screen cannot be streamed" for `kind: video`
+
+[Video](../guides/screencast.md#video) has no fallback to screenshots. The rest of the message, and
+`videoUnavailable` of `linux: getMediaStreamCapabilities`, say why:
+
+- **"OpenH264 is not installed"** or **"cannot make an encoder"**: install [OpenH264](../guides/screencast.md#openh264);
+  the second comes from `noopenh264`, a stand-in without a codec.
+- **"The streamer is not installed"**, or a reason of the compositor: see
+  [how the pictures are made](../guides/screencast.md#how-the-pictures-are-made).
 
 ## "did not appear on the AT-SPI bus"
 

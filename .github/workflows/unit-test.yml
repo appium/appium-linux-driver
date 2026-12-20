@@ -54,9 +54,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
     - uses: actions/checkout@v7
-    # The streamer links libpipewire, and its bindings are made with libclang
-    - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libpipewire-0.3-dev libclang-dev
-      name: Install the development files of PipeWire
+    # The streamer links libpipewire, and its bindings are made with libclang; its H.264 tests load OpenH264
+    - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libpipewire-0.3-dev libclang-dev libopenh264-dev
+      name: Install the libraries of the streamer
     - run: cargo fmt --manifest-path native/Cargo.toml --all --check
       name: Check Rust formatting
     - run: cargo clippy --manifest-path native/Cargo.toml --workspace --all-targets -- -D warnings

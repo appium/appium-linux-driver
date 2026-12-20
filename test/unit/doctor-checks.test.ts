@@ -22,6 +22,7 @@ describe('doctor checks', () => {
       'OptionalKdeAuthorizationCheck',
       'OptionalKdeDecorationCheck',
       'OptionalScreenStreamCheck',
+      'OptionalScreenVideoCheck',
       'OptionalSessionChannelsCheck',
     ]);
   });

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import {afterEach, describe, it} from 'node:test';
+import {setTimeout as sleep} from 'node:timers/promises';
 import v8 from 'node:v8';
 import vm from 'node:vm';
 
@@ -393,7 +394,11 @@ describe('linux: startMediaStream', () => {
   it('refuses options that are invalid before it touches the screen', async () => {
     const {driver, helper} = setup();
     const bad: [string, ...unknown[]][] = [
-      ['video'],
+      ['movie'],
+      ['video', 5, 80, 100, undefined, 1000, 'hevc'],
+      ['video', 5, 80, 100, undefined, 1000, 'h264', 0],
+      ['video', 5, 80, 100, undefined, 1000, 'h264', 4_000_000, -1],
+      ['video', 5, 80, 100, undefined, 1000, 'h264', 4_000_000, 1001],
       ['jpeg', 0],
       ['jpeg', 0.5],
       ['jpeg', 1.5],
@@ -460,6 +465,7 @@ class FakeStreamer {
   handlers: ScreenStreamHandlers | null = null;
   active: boolean[] = [];
   stops = 0;
+  keyFrameRequests = 0;
   failWith: Error | null = null;
   /** When set, `open` waits for it */
   gate: Promise<void> | null = null;
@@ -479,7 +485,15 @@ class FakeStreamer {
       setActive: async (active) => {
         this.active.push(active);
       },
+      requestKeyFrame: async () => {
+        this.keyFrameRequests++;
+      },
     };
+  }
+
+  /** A piece of video, whose first byte tells it from the others */
+  makeVideoUnit(first: number, key = false): void {
+    this.handlers?.onUnit({track: 'video', seq: 0, ts: first * 1000, key, data: Buffer.from([first])});
   }
 
   /** The compositor makes a picture: the first byte tells it from the others */
@@ -704,5 +718,151 @@ describe('the delivery of the units of each track', () => {
       syncPoint: true,
     });
     assert.deepEqual(getDelivery({track: 'audio', key: true}, 's'), {policy: 'reliable'});
+  });
+});
+
+describe('linux: startMediaStream with video', () => {
+  afterEach(async () => {
+    await Promise.all(drivers.splice(0).map((d) => d.streams.stopAll()));
+  });
+
+  /** Starts a video stream whose units are not batched, unless a batch is asked for */
+  function startVideo(driver: LinuxDriver, batchMs = 0, bitrate?: number) {
+    return driver.linuxStartMediaStream(
+      'video',
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      bitrate,
+      batchMs,
+    );
+  }
+
+  /** @returns The first byte of each unit of each `units` event */
+  function readBatches(filterEvents: Setup['filterEvents']): number[][] {
+    return filterEvents('units').map((e) =>
+      (e.params as {units: {data: string}[]}).units.map((u) => Buffer.from(u.data, 'base64')[0]),
+    );
+  }
+
+  it('asks the streamer for H.264 and describes the stream, with no format until it changes', async () => {
+    const {driver, streamer, filterEvents} = setupStreamer();
+    const info = await startVideo(driver);
+    assert.deepEqual([info.kind, info.tracks, info.codec, info.capture], ['video', ['video'], 'h264', 'pipewire']);
+    assert.deepEqual(streamer.opened[0].video, {codec: 'h264', fps: 30, bitrate: 4_000_000, scale: 100});
+    streamer.handlers?.onFormat({track: 'video', width: 2560, height: 1600});
+    assert.equal(filterEvents('formatChanged').length, 0);
+    streamer.handlers?.onFormat({track: 'video', width: 1280, height: 800});
+    assert.equal(filterEvents('formatChanged')[0].params?.width, 1280);
+  });
+
+  it('moves a bitrate out of range into it', async () => {
+    const {driver, streamer} = setupStreamer();
+    await startVideo(driver, 0, 1);
+    assert.equal((streamer.opened[0].video as {bitrate: number}).bitrate, 100_000);
+  });
+
+  it('does not take screenshots when the screen cannot be streamed', async () => {
+    const {driver, helper, streamer} = setupStreamer();
+    streamer.failWith = new StreamUnavailableError('OpenH264 is not installed');
+    await assert.rejects(startVideo(driver), (e: Error) => {
+      assert.ok(e instanceof errors.UnsupportedOperationError);
+      assert.match(e.message, /OpenH264 is not installed/);
+      return true;
+    });
+    assert.equal(helper.screenshots.length, 0);
+  });
+
+  it('sends the units from a keyframe on, each one, as a chain of droppable events', async () => {
+    const {driver, streamer, filterEvents} = setupStreamer();
+    const info = await startVideo(driver);
+    streamer.makeVideoUnit(1);
+    streamer.makeVideoUnit(2, true);
+    streamer.makeVideoUnit(3);
+    streamer.makeVideoUnit(3);
+    assert.deepEqual(readBatches(filterEvents), [[2], [3], [3]]);
+    assert.deepEqual(
+      filterEvents('units').map((e) => e.delivery),
+      [true, false, false].map((syncPoint) => ({policy: 'droppable', chain: `${info.streamId}:video`, syncPoint})),
+    );
+    assert.deepEqual(
+      filterEvents('units').map((e) => (e.params as {units: {seq: number}[]}).units[0].seq),
+      [0, 1, 2],
+    );
+  });
+
+  it('batches the units, and starts a new batch at a keyframe and at the end', async () => {
+    const {driver, streamer, filterEvents} = setupStreamer();
+    const info = await startVideo(driver, 1000);
+    streamer.makeVideoUnit(1, true);
+    streamer.makeVideoUnit(2);
+    streamer.makeVideoUnit(3, true);
+    streamer.makeVideoUnit(4);
+    assert.deepEqual(readBatches(filterEvents), [[1, 2]]);
+    await driver.linuxStopMediaStream(info.streamId);
+    assert.deepEqual(readBatches(filterEvents), [
+      [1, 2],
+      [3, 4],
+    ]);
+  });
+
+  it('pauses without a subscriber, and asks for a keyframe for one that comes', async () => {
+    const {driver, streamer, filterEvents} = setupStreamer(false);
+    await startVideo(driver);
+    streamer.makeVideoUnit(1, true);
+    assert.deepEqual(streamer.active, [false]);
+    driver.bidiEventSubs = {[MODULE]: ['']};
+    await sleep(250);
+    assert.deepEqual(streamer.active, [false, true]);
+    assert.equal(streamer.keyFrameRequests, 1);
+    streamer.makeVideoUnit(2);
+    streamer.makeVideoUnit(3, true);
+    assert.deepEqual(readBatches(filterEvents), [[3]]);
+  });
+
+  it('asks for a keyframe when Appium skips the video, at most one per second', async () => {
+    const {driver, streamer} = setupStreamer();
+    const info = await startVideo(driver);
+    const skip = (chain?: string) =>
+      driver.eventEmitter.emit('bidiBackpressure', {
+        method: `${MODULE}.units`,
+        state: 'dropping',
+        dropped: 1,
+        chain,
+      });
+    skip();
+    assert.equal(streamer.keyFrameRequests, 0, 'not of this stream');
+    skip(`${info.streamId}:video`);
+    skip(`${info.streamId}:video`);
+    assert.equal(streamer.keyFrameRequests, 1);
+    await sleep(1100);
+    assert.equal(streamer.keyFrameRequests, 2);
+  });
+});
+
+describe('linux: getMediaStreamCapabilities', () => {
+  it('lists video when the streamer has an encoder, and says why when it has none', async () => {
+    const {driver} = setup();
+    driver.streamer = {
+      getVideoSupport: async () => ({
+        h264: {encoder: 'OpenH264 2.6.0', maxWidth: 3840, maxHeight: 2160},
+        unavailable: null,
+      }),
+    } as unknown as ScreenStreamer;
+    const capabilities = await driver.linuxGetMediaStreamCapabilities();
+    assert.deepEqual(capabilities.kinds, ['jpeg', 'video']);
+    assert.equal(capabilities.codecs.h264[0].name, 'OpenH264 2.6.0');
+
+    driver.streamer = new ScreenStreamer(() => null);
+    assert.deepEqual(await driver.linuxGetMediaStreamCapabilities(), {
+      supported: true,
+      kinds: ['jpeg'],
+      audio: false,
+      codecs: {h264: [], hevc: []},
+      videoUnavailable: 'The streamer is not installed',
+    });
   });
 });

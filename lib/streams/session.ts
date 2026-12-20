@@ -5,13 +5,19 @@ import {errors} from 'appium/driver.js';
 
 import {
   BIDI_EVENT_NAME,
+  DEFAULT_BATCH_MS,
+  DEFAULT_BITRATE,
   DEFAULT_FPS,
   DEFAULT_IDLE_HEARTBEAT_MS,
   DEFAULT_QUALITY,
   DEFAULT_SCALE,
+  DEFAULT_VIDEO_FPS,
+  MAX_BATCH_MS,
+  MAX_BITRATE,
   MAX_FPS,
   MAX_IDLE_HEARTBEAT_MS,
   MEDIA_STREAM_MODULE,
+  MIN_BITRATE,
   MIN_IDLE_HEARTBEAT_MS,
 } from './constants.js';
 import {MediaStream} from './stream.js';
@@ -25,7 +31,7 @@ export const MEDIA_STREAM_BIDI_EVENTS: BidiEventMap = {
 };
 
 /**
- * The media streams of a session. Only one stream runs at a time, as every stream takes the screen again and again.
+ * The media streams of a session. Only one stream runs at a time, of either kind, as every stream takes the screen.
  */
 export class MediaStreamSession {
   private readonly streams = new Map<string, MediaStream>();
@@ -36,11 +42,11 @@ export class MediaStreamSession {
   constructor(private readonly host: MediaStreamHost) {}
 
   /**
-   * Starts a stream of pictures as `appium:mediaStream.*` BiDi events. The client subscribes to `appium:mediaStream`
+   * Starts a stream of pictures or video as `appium:mediaStream.*` BiDi events. The client subscribes to `appium:mediaStream`
    * before it calls this, as the first events come at once.
    *
    * @param options - What the client asked for
-   * @param feeds - Make the feeds that can make the pictures, the best first: the next is tried if a feed cannot work here
+   * @param feeds - Make the feeds that can make the units of that kind, the best first: the next is tried if a feed cannot work here
    * @returns The id of the stream, and what the client needs to read it
    * @throws {errors.InvalidArgumentError} If an option is out of range, or a stream is running already
    * @throws {errors.NoSuchDriverError} If the session was deleted while the stream was starting
@@ -149,10 +155,15 @@ function hasGlobalSubscription(subscriptions: Record<string, string[]>, method: 
  * @throws {errors.InvalidArgumentError} If an option is not a number in its range
  */
 function resolveOptions(options: StartMediaStreamOptions): MediaStreamOptions {
+  const kind = options.kind ?? 'jpeg';
+  const isVideo = kind === 'video';
   const resolved = {
-    fps: options.fps ?? DEFAULT_FPS,
+    kind,
+    fps: options.fps ?? (isVideo ? DEFAULT_VIDEO_FPS : DEFAULT_FPS),
     quality: options.quality ?? DEFAULT_QUALITY,
     scale: options.scale ?? DEFAULT_SCALE,
+    bitrate: options.bitrate ?? DEFAULT_BITRATE,
+    batchMs: isVideo ? (options.batchMs ?? DEFAULT_BATCH_MS) : 0,
     idleHeartbeatMs: options.idleHeartbeatMs ?? DEFAULT_IDLE_HEARTBEAT_MS,
   };
   // As the Android drivers do, a larger number means as fast as possible, so it is lowered to the most
@@ -164,6 +175,11 @@ function resolveOptions(options: StartMediaStreamOptions): MediaStreamOptions {
   resolved.fps = Math.min(resolved.fps, MAX_FPS);
   assertInteger('quality', resolved.quality, 1, 100);
   assertInteger('scale', resolved.scale, 1, 100);
+  if (!Number.isInteger(resolved.bitrate) || resolved.bitrate < 1) {
+    throw new errors.InvalidArgumentError(`'bitrate' must be a positive integer, got '${String(resolved.bitrate)}'`);
+  }
+  resolved.bitrate = Math.min(Math.max(resolved.bitrate, MIN_BITRATE), MAX_BITRATE);
+  assertInteger('batchMs', resolved.batchMs, 0, MAX_BATCH_MS);
   const {idleHeartbeatMs} = resolved;
   if (idleHeartbeatMs !== 0) {
     assertInteger('idleHeartbeatMs', idleHeartbeatMs, MIN_IDLE_HEARTBEAT_MS, MAX_IDLE_HEARTBEAT_MS, '0 or ');

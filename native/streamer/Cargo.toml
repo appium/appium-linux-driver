@@ -3,7 +3,7 @@ name = "appium-linux-streamer"
 version = "1.0.0"
 edition = "2021"
 rust-version = "1.89"
-description = "Streams the screen of appium-linux-driver as JPEG pictures, through PipeWire; a separate binary so that the helper needs no libpipewire"
+description = "Streams the screen of appium-linux-driver as JPEG pictures or H.264 video, through PipeWire; a separate binary so that the helper needs no libpipewire"
 license = "Apache-2.0"
 publish = false
 
@@ -16,6 +16,8 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 base64 = "0.22"
 jpeg-encoder = { version = "=0.6.0", features = ["simd"] }
+# Bindings only: the library is loaded from the host at run time (see `openh264.rs`), and nothing of it is compiled in
+openh264-sys2 = { version = "0.9", default-features = false, features = ["libloading"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 # libspa needs the headers of libpipewire 0.3.65 (`spa_video_info_raw.flags`); built on Debian 12 (0.3.65), not on 22.04 (0.3.48)

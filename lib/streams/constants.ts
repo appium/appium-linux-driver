@@ -18,6 +18,19 @@ export const BIDI_BACKPRESSURE_EVENT_NAME = 'bidiBackpressure';
 export const DEFAULT_FPS = 15;
 /** The most pictures per second; the Android drivers allow as many */
 export const MAX_FPS = 60;
+/** Pictures per second of video when the client gives none */
+export const DEFAULT_VIDEO_FPS = 30;
+/** Bits per second of video when the client gives none */
+export const DEFAULT_BITRATE = 4_000_000;
+/** A bitrate out of this range is moved into it, as the Android drivers do */
+export const MIN_BITRATE = 100_000;
+export const MAX_BITRATE = 50_000_000;
+/** In milliseconds: the units of video that come within this time go out in one event */
+export const DEFAULT_BATCH_MS = 40;
+/** In milliseconds: the longest batch */
+export const MAX_BATCH_MS = 1000;
+/** In milliseconds: the least time between two requests for a keyframe */
+export const KEYFRAME_REQUEST_MIN_INTERVAL_MS = 1000;
 /** The JPEG quality, in percent, when the client gives none */
 export const DEFAULT_QUALITY = 80;
 /** The size of the pictures, in percent of the screen, when the client gives none */

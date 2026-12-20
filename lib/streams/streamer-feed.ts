@@ -7,7 +7,7 @@ const CONGESTION_CHECK_MS = 100;
 const PROBE_WINDOW_MS = 400;
 
 /**
- * The stream of the compositor, through PipeWire: the units come when the screen changes, at most `fps` in a second,
+ * The stream of the compositor, through PipeWire, as pictures or video: the units come when the screen changes, at most `fps` in a second,
  * and nothing is taken while the screen stays as it is. Every failure to start it is a reason to try another feed. While
  * the clients do not keep up, the streamer is paused, and runs each second until it has made a picture, to see whether
  * they do again.
@@ -42,7 +42,10 @@ export class StreamerFeed implements MediaFeed {
       handle = await this.streamer.open(
         {
           area: this.area,
-          video: {codec: 'jpeg', fps: this.options.fps, quality: this.options.quality, scale: this.options.scale},
+          video:
+            this.options.kind === 'video'
+              ? {codec: 'h264', fps: this.options.fps, bitrate: this.options.bitrate, scale: this.options.scale}
+              : {codec: 'jpeg', fps: this.options.fps, quality: this.options.quality, scale: this.options.scale},
         },
         {
           onUnit: (unit) => {
@@ -86,6 +89,10 @@ export class StreamerFeed implements MediaFeed {
   async setActive(active: boolean): Promise<void> {
     this.wanted = active;
     await this.apply();
+  }
+
+  async requestKeyFrame(): Promise<void> {
+    await this.handle?.requestKeyFrame().catch(() => {});
   }
 
   /** Runs the streamer if somebody receives it and keeps up, or if it is time to see whether a slow client does */
