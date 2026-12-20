@@ -32,6 +32,8 @@ const PATH_3: &str = "/org/kde/KWin/ScreenShot3";
 const INTERFACE_3: &str = "org.kde.KWin.ScreenShot3";
 /// The version of ScreenShot3 that the memfd path was written for
 const VERSION_3: u32 = 1;
+/// The size that the pipe for ScreenShot2 is asked to have: the most that an unprivileged process may usually ask for
+const PIPE_SIZE: usize = 1 << 20;
 /// How often the reading of a pipe looks at the deadline and at a cancelled request
 const PIPE_POLL: Duration = Duration::from_millis(100);
 
@@ -101,6 +103,9 @@ impl Kwin {
     fn capture_to_pipe(&self, target: &Target, deadline: Instant) -> Result<Reply, CaptureError> {
         let (reader, writer) = rustix::pipe::pipe_with(rustix::pipe::PipeFlags::CLOEXEC)
             .map_err(|e| CaptureError::Failed(format!("cannot open a pipe: {e}")))?;
+        // KWin writes the image in pieces that fit the pipe, and each is a wake-up of both sides: a larger pipe is a few
+        // pieces instead of hundreds. The limit of an unprivileged process may be lower, and the default size works too.
+        let _ = rustix::pipe::fcntl_setpipe_size(&reader, PIPE_SIZE);
         // Only the reading end is made non-blocking: the writing end is shared with KWin, which sets its own flags on it
         fcntl_setfl(
             &reader,
