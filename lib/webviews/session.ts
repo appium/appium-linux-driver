@@ -8,32 +8,6 @@ import {net} from 'appium/support.js';
 import {getModuleRoot} from '../utils/index.js';
 import {CDP_HOST, pickWebviewPort, releaseWebviewPort, setDebuggingPort} from './launch.js';
 
-/** The name of the context of the accessibility tree */
-const NATIVE_APP = 'NATIVE_APP';
-/** The prefix of the name of a context of a web view; the rest is the id of its page */
-const WEBVIEW_PREFIX = 'WEBVIEW_';
-
-/** A debuggable target reported by the CDP `/json/list` endpoint */
-interface CdpPage {
-  id: string;
-  type: string;
-  title?: string;
-  url?: string;
-  webSocketDebuggerUrl?: string;
-  [key: string]: unknown;
-}
-
-/** What the session reads of the driver */
-interface WebViewHost {
-  readonly log: AppiumLogger;
-  readonly opts: StringRecord;
-  readonly basePath: string;
-  readonly implicitWaitMs: TimeoutValue;
-  readonly pageLoadTimeoutMs: TimeoutValue;
-  readonly scriptTimeoutMs: TimeoutValue;
-  isFeatureEnabled(name: string): boolean;
-}
-
 /** Everything but the driver's own routes goes to Chromedriver while a web view is selected, including find and `execute/async` */
 export const WEBVIEW_PROXY_AVOID_LIST: RouteMatcher[] = [
   ['GET', new RegExp('^/session/[^/]+/appium')],
@@ -46,12 +20,6 @@ export const WEBVIEW_PROXY_AVOID_LIST: RouteMatcher[] = [
   ['GET', new RegExp('^/session/[^/]+/timeouts$')],
   ['POST', new RegExp('^/session/[^/]+/timeouts$')],
 ];
-
-const CHROMEDRIVER_AUTODOWNLOAD_FEATURE = 'chromedriver_autodownload';
-const CHROMEDRIVER_ANY_EXECUTABLE_FEATURE = 'chromedriver_allow_any_executable';
-const CDP_REQUEST_TIMEOUT_MS = 10_000;
-const MIN_CDP_REQUEST_TIMEOUT_MS = 500;
-const WEBVIEW_POLL_INTERVAL_MS = 500;
 
 /**
  * The web views of the application under test of a session: the debugging port, the Chromedriver that drives the
@@ -350,7 +318,10 @@ export class WebViewSession {
     this.assertEnabled();
     const pages = await this.requestCdp('/json/list', timeoutMs);
     return Array.isArray(pages)
-      ? pages.filter((p): p is CdpPage => p?.type === 'page' && typeof p.id === 'string')
+      ? pages.filter(
+          (p): p is CdpPage =>
+            p?.type === 'page' && typeof p.id === 'string' && !String(p.url ?? '').startsWith(EXTENSION_URL_PREFIX),
+        )
       : [];
   }
 
@@ -383,13 +354,13 @@ export class WebViewSession {
 }
 
 /**
+ * @internal Exported for the tests of the options
  * @param host - The driver, for the capabilities and the insecure features
  * @param browser - The browser of the web view, such as `Chrome/150.0.0.1`
  * @param port - The port for Chromedriver to listen on
  * @returns The options of a Chromedriver. The download needs the `chromedriver_autodownload` feature, and an executable
  *   that is not a known build the `chromedriver_allow_any_executable` one.
  */
-/** @internal Exported for the tests of the options */
 export function getChromedriverOpts(host: WebViewHost, browser: string | null, port: string): ChromedriverOpts {
   const {chromedriverExecutable, chromedriverExecutableDir} = host.opts as {
     chromedriverExecutable?: string;
@@ -420,3 +391,37 @@ async function selectPage(cd: Pick<Chromedriver, 'jwproxy'>, pageId: string): Pr
   }
   await cd.jwproxy.command('/window', 'POST', {handle});
 }
+
+/** The name of the context of the accessibility tree */
+const NATIVE_APP = 'NATIVE_APP';
+/** The prefix of the name of a context of a web view; the rest is the id of its page */
+const WEBVIEW_PREFIX = 'WEBVIEW_';
+
+/** A debuggable target reported by the CDP `/json/list` endpoint */
+interface CdpPage {
+  id: string;
+  type: string;
+  title?: string;
+  url?: string;
+  webSocketDebuggerUrl?: string;
+  [key: string]: unknown;
+}
+
+/** What the session reads of the driver */
+interface WebViewHost {
+  readonly log: AppiumLogger;
+  readonly opts: StringRecord;
+  readonly basePath: string;
+  readonly implicitWaitMs: TimeoutValue;
+  readonly pageLoadTimeoutMs: TimeoutValue;
+  readonly scriptTimeoutMs: TimeoutValue;
+  isFeatureEnabled(name: string): boolean;
+}
+
+const CHROMEDRIVER_AUTODOWNLOAD_FEATURE = 'chromedriver_autodownload';
+const CHROMEDRIVER_ANY_EXECUTABLE_FEATURE = 'chromedriver_allow_any_executable';
+const CDP_REQUEST_TIMEOUT_MS = 10_000;
+const MIN_CDP_REQUEST_TIMEOUT_MS = 500;
+const WEBVIEW_POLL_INTERVAL_MS = 500;
+/** The pages of extensions (a popup, for one) are no web views that Chromedriver lists */
+const EXTENSION_URL_PREFIX = 'chrome-extension://';

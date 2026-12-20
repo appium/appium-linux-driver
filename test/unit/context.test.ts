@@ -104,9 +104,9 @@ describe('web view contexts', () => {
       assert.deepEqual(setDebuggingPort(undefined, 9333, log), ['--remote-debugging-port=9333']);
     });
 
-    it('replaces the flag of the user in both forms', () => {
-      const args = ['--remote-debugging-port', '9444', '-a', '--remote-debugging-port=1', '--remote-debugging-port'];
-      assert.deepEqual(setDebuggingPort(args, 9555, log), ['-a', '--remote-debugging-port=9555']);
+    it('replaces the flag of the user, and takes no value for it that is not part of it', () => {
+      const args = ['--remote-debugging-port=1', '-a', '--remote-debugging-port', '/opt/app/main.js'];
+      assert.deepEqual(setDebuggingPort(args, 9555, log), ['-a', '/opt/app/main.js', '--remote-debugging-port=9555']);
     });
   });
 
@@ -121,6 +121,17 @@ describe('web view contexts', () => {
         await serveCdp([
           {id: 'A', type: 'page'},
           {id: 'W', type: 'service_worker'},
+        ]),
+      );
+      assert.deepEqual(await driver.getContexts(), ['NATIVE_APP', 'WEBVIEW_A']);
+    });
+
+    it('does not list the pages of extensions', async () => {
+      const driver = await createDriver(
+        undefined,
+        await serveCdp([
+          {id: 'A', type: 'page', url: 'https://example.com/'},
+          {id: 'X', type: 'page', url: 'chrome-extension://abc/popup.html'},
         ]),
       );
       assert.deepEqual(await driver.getContexts(), ['NATIVE_APP', 'WEBVIEW_A']);

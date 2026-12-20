@@ -2,14 +2,8 @@ import type {AppiumLogger} from '@appium/types';
 import {errors} from 'appium/driver.js';
 import {net} from 'appium/support.js';
 
-/** The command line flag that makes a Chromium-based app serve the DevTools protocol */
-const DEBUGGING_PORT_FLAG = '--remote-debugging-port';
 /** The host of the debugging endpoints: they are never reached over the network */
 export const CDP_HOST = '127.0.0.1';
-const PORT_RANGE_START = 10_900;
-const PORT_RANGE_END = 11_000;
-/** The ports that this process picked for its sessions, as probing a port does not reserve it */
-const reservedPorts = new Set<number>();
 
 /**
  * Picks the debugging port of the session, which the apps that the driver starts get as a command line flag.
@@ -59,19 +53,9 @@ export function setDebuggingPort(args: readonly string[] | undefined, port: numb
   return [...userArgs, `${DEBUGGING_PORT_FLAG}=${port}`];
 }
 
-// Handles both the `--flag=value` and the `--flag value` forms
+// A bare flag takes no value: Chromium and Electron read the value only in the `--flag=value` form
 function removeDebuggingPortArgs(args: readonly string[]): string[] {
-  const result: string[] = [];
-  for (let i = 0; i < args.length; i++) {
-    if (args[i] === DEBUGGING_PORT_FLAG) {
-      if (i + 1 < args.length && !args[i + 1].startsWith('-')) {
-        i++;
-      }
-    } else if (!args[i].startsWith(`${DEBUGGING_PORT_FLAG}=`)) {
-      result.push(args[i]);
-    }
-  }
-  return result;
+  return args.filter((arg) => arg !== DEBUGGING_PORT_FLAG && !arg.startsWith(`${DEBUGGING_PORT_FLAG}=`));
 }
 
 // Probing does not reserve a port, so the start is random: processes that start sessions together do not all try the first one
@@ -96,3 +80,10 @@ async function reserveFreePort(): Promise<number> {
   }
   throw new errors.InvalidArgumentError(`No free port for the web views in ${PORT_RANGE_START}..${PORT_RANGE_END}`);
 }
+
+/** The command line flag that makes a Chromium-based app serve the DevTools protocol */
+const DEBUGGING_PORT_FLAG = '--remote-debugging-port';
+const PORT_RANGE_START = 10_900;
+const PORT_RANGE_END = 11_000;
+/** The ports that this process picked for its sessions, as probing a port does not reserve it */
+const reservedPorts = new Set<number>();
