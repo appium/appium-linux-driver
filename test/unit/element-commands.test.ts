@@ -71,7 +71,7 @@ describe('element commands', () => {
   it('reports a click whose action failed', async () => {
     const driver = createDriver(createApp());
     await assert.rejects(async () => await driver.click(driver.elements.register(createRef('/dead-button'))), {
-      error: 'element not interactable',
+      error: 'invalid element state',
       message: /action 'click' failed/,
     });
   });

@@ -60,7 +60,7 @@ export async function active(this: LinuxDriver): Promise<Element> {
  *
  * @param elementId - The element to click
  * @throws {errors.NotImplementedError} If the element exposes no action; click it with a pointer action instead
- * @throws {errors.ElementNotInteractableError} If the application reports that the action failed
+ * @throws {errors.InvalidElementStateError} If the application reports that the action failed
  */
 export async function click(this: LinuxDriver, elementId: string): Promise<void> {
   const {atspi} = this.requireApp();
@@ -72,7 +72,8 @@ export async function click(this: LinuxDriver, elementId: string): Promise<void>
     );
   }
   if (!result.succeeded) {
-    throw new errors.ElementNotInteractableError(
+    // Not `element not interactable`: WebdriverIO replaces that one with a failure of its own
+    throw new errors.InvalidElementStateError(
       `The application reports that the AT-SPI action '${result.action}' failed, as it may for a disabled element`,
     );
   }
