@@ -2,16 +2,15 @@ import {KEYFRAME_REQUEST_MIN_INTERVAL_MS} from './constants.js';
 
 /** Asks for keyframes of video, at most one per interval: a request that comes sooner is made when the interval ends */
 export class KeyFrameRequester {
-  private lastAt = 0;
+  private lastAt = -Infinity;
   private retry: NodeJS.Timeout | null = null;
 
   /** @param send - Makes the request; must not throw */
   constructor(private readonly send: () => void) {}
 
   request(): void {
-    const elapsed = Date.now() - this.lastAt;
-    // A negative time means that the clock was set back, which must not hold the requests back
-    if (elapsed >= 0 && elapsed < KEYFRAME_REQUEST_MIN_INTERVAL_MS) {
+    const elapsed = performance.now() - this.lastAt;
+    if (elapsed < KEYFRAME_REQUEST_MIN_INTERVAL_MS) {
       this.retry ??= setTimeout(() => {
         this.retry = null;
         this.request();
@@ -19,7 +18,7 @@ export class KeyFrameRequester {
       return;
     }
     this.cancel();
-    this.lastAt = Date.now();
+    this.lastAt = performance.now();
     this.send();
   }
 

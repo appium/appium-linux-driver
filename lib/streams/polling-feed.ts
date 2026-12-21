@@ -42,7 +42,7 @@ export class PollingFeed implements MediaFeed {
     if (first === null || this.stopped) {
       throw new Error('The stream was stopped while it was starting');
     }
-    this.startedAt = Date.now();
+    this.startedAt = performance.now();
     const size = readJpegSize(first);
     this.deliver(sink, first, size);
     this.loop = this.run(sink, controls);
@@ -64,7 +64,7 @@ export class PollingFeed implements MediaFeed {
     let failures = 0;
     let size: {width: number; height: number} | null = null;
     while (!this.stopped) {
-      const begun = Date.now();
+      const begun = performance.now();
       if (controls.hasSubscribers()) {
         try {
           const frame = await this.takePicture();
@@ -84,7 +84,7 @@ export class PollingFeed implements MediaFeed {
         }
       }
       // A picture that took longer than the interval is followed by a rest, in which the helper is not asked for another
-      const taken = Date.now() - begun;
+      const taken = performance.now() - begun;
       const cycle = controls.isCongested() ? Math.max(interval, taken) * CONGESTED_SLOWDOWN : interval;
       await this.rest(Math.max(cycle - taken, taken * MIN_REST_RATIO));
     }
@@ -95,7 +95,13 @@ export class PollingFeed implements MediaFeed {
     if (news) {
       sink.onFormat({track: 'jpeg', ...news});
     }
-    sink.onUnit({track: 'jpeg', seq: this.seq++, ts: (Date.now() - this.startedAt) * 1000, key: true, data});
+    sink.onUnit({
+      track: 'jpeg',
+      seq: this.seq++,
+      ts: Math.round((performance.now() - this.startedAt) * 1000),
+      key: true,
+      data,
+    });
   }
 
   /**

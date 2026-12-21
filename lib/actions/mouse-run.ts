@@ -163,21 +163,21 @@ export class MouseRun {
    * steps it made late, it does not stretch the time; the last step is at 1. A failed run stops where it is.
    */
   private async runOverTime(durationMs: number, step: (done: number) => Promise<void>): Promise<void> {
-    const start = Date.now();
+    const start = performance.now();
     let due = Math.min(GLIDE_STEP_MS, durationMs);
     for (;;) {
       try {
-        await delay(Math.max(0, start + due - Date.now()), undefined, {signal: this.signal});
+        await delay(Math.max(0, start + due - performance.now()), undefined, {signal: this.signal});
       } catch {
         return; // the run failed: stop where the pointer is
       }
       // The last step is exact, whatever the clock says
-      const done = due >= durationMs ? 1 : Math.min(1, (Date.now() - start) / durationMs);
+      const done = due >= durationMs ? 1 : Math.min(1, (performance.now() - start) / durationMs);
       await step(done);
       if (done >= 1) {
         return;
       }
-      due = Math.min(durationMs, (Math.floor((Date.now() - start) / GLIDE_STEP_MS) + 1) * GLIDE_STEP_MS);
+      due = Math.min(durationMs, (Math.floor((performance.now() - start) / GLIDE_STEP_MS) + 1) * GLIDE_STEP_MS);
     }
   }
 

@@ -85,7 +85,7 @@ export class MediaStream {
   private last: MediaUnit | null = null;
   private lastAt = 0;
   private lastSentData: Buffer | null = null;
-  private lastSentAt = 0;
+  private lastSentAt = -Infinity;
   private size: {width: number; height: number} | null = null;
   private audio: AudioFormat | undefined;
   /** What Appium skipped since the last event that went out: pictures, or for video `units` events */
@@ -227,17 +227,17 @@ export class MediaStream {
     if (unit.track === 'audio') {
       // Not through `refreshSubscription`: that a client came is for the video to see, which asks for a keyframe then
       if (this.deps.hasSubscribers()) {
-        this.send(unit, Date.now());
+        this.send(unit, performance.now());
       }
       return;
     }
     const {joined} = this.refreshSubscription();
     this.last = unit;
-    this.lastAt = Date.now();
+    this.lastAt = performance.now();
     if (!this.subscribed) {
       return;
     }
-    const now = Date.now();
+    const now = performance.now();
     // While Appium skips the units, fewer are offered: nobody receives the ones in between
     const gap = this.congested ? (1000 / this.options.fps) * CONGESTED_SLOWDOWN : 0;
     if (!joined && now - this.lastSentAt < gap) {
@@ -265,7 +265,7 @@ export class MediaStream {
     } else if (!this.videoSynced) {
       return;
     }
-    this.send(unit, Date.now());
+    this.send(unit, performance.now());
   }
 
   private acceptFormat(format: MediaFormat): void {
@@ -300,13 +300,13 @@ export class MediaStream {
     if (!this.subscribed || !this.last) {
       return;
     }
-    const now = Date.now();
+    const now = performance.now();
     const quiet = now - this.lastSentAt;
     const {idleHeartbeatMs} = this.options;
     const idle = (idleHeartbeatMs > 0 && quiet >= idleHeartbeatMs) || (this.congested && quiet >= CONGESTED_PROBE_MS);
     if (joined || idle) {
       // Same clock as the feed: the time of the unit, and what passed since it came
-      this.send({...this.last, ts: this.last.ts + (now - this.lastAt) * 1000}, now);
+      this.send({...this.last, ts: this.last.ts + Math.round((now - this.lastAt) * 1000)}, now);
     }
   }
 

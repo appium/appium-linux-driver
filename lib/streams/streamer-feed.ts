@@ -61,7 +61,7 @@ export class StreamerFeed implements MediaFeed {
             sink.onUnit(unit);
             if (this.controls?.isCongested()) {
               // One picture is all that a probe needs
-              this.probedSecond = Math.floor(Date.now() / CONGESTED_PROBE_MS);
+              this.probedSecond = Math.floor(performance.now() / CONGESTED_PROBE_MS);
               void this.apply();
             }
           },
@@ -106,7 +106,7 @@ export class StreamerFeed implements MediaFeed {
 
   /** Runs the streamer if somebody receives it and keeps up, or if it is time to see whether a slow client does */
   private async apply(): Promise<void> {
-    const now = Date.now();
+    const now = performance.now();
     const probing =
       now % CONGESTED_PROBE_MS < PROBE_WINDOW_MS && Math.floor(now / CONGESTED_PROBE_MS) !== this.probedSecond;
     const run = this.wanted && (!this.controls?.isCongested() || probing);
