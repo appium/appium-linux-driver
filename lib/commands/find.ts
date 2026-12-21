@@ -1,6 +1,6 @@
 import {errors} from 'appium/driver.js';
 import {util} from 'appium/support.js';
-import {sleep} from 'asyncbox';
+import {ConditionUnmetError, waitForCondition} from 'asyncbox';
 
 import {ElementGoneError} from '../atspi/index.js';
 import type {ObjectRef} from '../atspi/index.js';
@@ -45,17 +45,17 @@ export async function findElOrEls(
     throw translateLookupError(e);
   }
 
-  let matches: ObjectRef[];
+  let matches: ObjectRef[] = [];
   try {
-    matches = await search();
-    const deadline = Date.now() + (Number(this.implicitWaitMs) || 0);
-    // Errors of a polling round (stale context, bus failure) must surface, so no waitForCondition here
-    while (matches.length === 0 && Date.now() < deadline) {
-      await sleep(Math.min(POLL_INTERVAL_MS, deadline - Date.now()));
-      matches = await search();
-    }
+    await waitForCondition(async () => (matches = await search()).length > 0, {
+      waitMs: Number(this.implicitWaitMs) || 0,
+      intervalMs: POLL_INTERVAL_MS,
+    });
   } catch (e) {
-    throw translateLookupError(e);
+    // Errors of a polling round (stale context, bus failure) surface; only running out of time does not
+    if (!ConditionUnmetError.is(e)) {
+      throw translateLookupError(e);
+    }
   }
   const wrap = (ref: ObjectRef) => util.wrapElement(this.elements.register(ref));
   if (mult) {

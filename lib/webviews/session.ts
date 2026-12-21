@@ -4,6 +4,7 @@ import type {AppiumLogger, HTTPBody, HTTPMethod, RouteMatcher, StringRecord, Tim
 import type {Chromedriver, ChromedriverOpts} from 'appium-chromedriver';
 import {errors} from 'appium/driver.js';
 import {net} from 'appium/support.js';
+import {ConditionUnmetError, waitForCondition} from 'asyncbox';
 
 import {getModuleRoot} from '../utils/index.js';
 import {CDP_HOST, pickWebviewPort, releaseWebviewPort, setDebuggingPort} from './launch.js';
@@ -106,17 +107,22 @@ export class WebViewSession {
    */
   async describeContexts(waitMs: number): Promise<{id: string; [key: string]: unknown}[]> {
     this.assertEnabled();
-    const deadline = Date.now() + waitMs;
+    const deadline = performance.now() + waitMs;
     // A hung endpoint must not hold the command past the time that it was given
     const requestTimeout = () =>
       waitMs > 0
-        ? Math.min(CDP_REQUEST_TIMEOUT_MS, Math.max(MIN_CDP_REQUEST_TIMEOUT_MS, deadline - Date.now()))
+        ? Math.min(CDP_REQUEST_TIMEOUT_MS, Math.max(MIN_CDP_REQUEST_TIMEOUT_MS, deadline - performance.now()))
         : CDP_REQUEST_TIMEOUT_MS;
-    let pages = await this.readPages(requestTimeout());
-    while (!pages.length && Date.now() < deadline) {
-      await new Promise((resolve) => setTimeout(resolve, Math.min(WEBVIEW_POLL_INTERVAL_MS, deadline - Date.now())));
-      pages = await this.readPages(requestTimeout());
-    }
+    let pages: Awaited<ReturnType<typeof this.readPages>> = [];
+    // No web view in time is an answer, too
+    await waitForCondition(async () => (pages = await this.readPages(requestTimeout())).length > 0, {
+      waitMs,
+      intervalMs: WEBVIEW_POLL_INTERVAL_MS,
+    }).catch((e) => {
+      if (!ConditionUnmetError.is(e)) {
+        throw e;
+      }
+    });
     return [{id: NATIVE_APP}, ...pages.map((page) => ({...page, id: `${WEBVIEW_PREFIX}${page.id}`}))];
   }
 

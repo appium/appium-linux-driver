@@ -2,6 +2,8 @@ import {constants, readFileSync, readdirSync} from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 
+import {waitForCondition} from 'asyncbox';
+
 /** Parent process id of a process, read from /proc; null if it cannot be determined */
 export async function getParentPid(pid: number): Promise<number | null> {
   try {
@@ -180,10 +182,8 @@ export async function terminateProcess(pid: number, graceMs = 3000): Promise<voi
     }
   };
   signal('SIGTERM');
-  const deadline = Date.now() + graceMs;
-  while (isProcessAlive(pid) && Date.now() < deadline) {
-    await new Promise((resolve) => setTimeout(resolve, 50));
-  }
+  // Rejects if the process outlives the grace period, which is handled below
+  await waitForCondition(() => !isProcessAlive(pid), {waitMs: graceMs, intervalMs: 50}).catch(() => {});
   // The pid may be another process by now, if the first one ended and its id was taken
   if (isProcessAlive(pid) && getProcessStartTime(pid) === started) {
     signal('SIGKILL');

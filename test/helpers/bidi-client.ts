@@ -1,5 +1,7 @@
 // A minimal WebDriver BiDi client over the WebSocket of Node, for the tests that look at the events themselves
 
+import {ConditionUnmetError, waitForCondition} from 'asyncbox';
+
 /** A BiDi event as it comes off the socket */
 export interface BidiEvent {
   method: string;
@@ -41,17 +43,16 @@ export class BidiClient {
 
   /** @returns The first event of the method that fits, which may have come already */
   async waitForEvent(method: string, fits: (params: any) => boolean = () => true, timeoutMs = 20_000): Promise<any> {
-    const deadline = Date.now() + timeoutMs;
-    for (;;) {
-      const found = this.events.find((e) => e.method === method && fits(e.params));
-      if (found) {
-        return found.params;
+    const findEvent = () => this.events.find((e) => e.method === method && fits(e.params));
+    try {
+      const found = await waitForCondition(findEvent, {waitMs: timeoutMs, intervalMs: 50});
+      return found!.params;
+    } catch (e) {
+      if (!ConditionUnmetError.is(e)) {
+        throw e;
       }
-      if (Date.now() > deadline) {
-        const seen = [...new Set(this.events.map((e) => e.method))].join(', ') || 'none';
-        throw new Error(`No ${method} event within ${timeoutMs} ms; the events were: ${seen}`);
-      }
-      await new Promise((resolve) => setTimeout(resolve, 50));
+      const seen = [...new Set(this.events.map((event) => event.method))].join(', ') || 'none';
+      throw new Error(`No ${method} event within ${timeoutMs} ms; the events were: ${seen}`, {cause: e});
     }
   }
 

@@ -3,6 +3,7 @@ import {after, before, describe, it} from 'node:test';
 
 import type {ActionSequence} from '@appium/types';
 import {util} from 'appium/support.js';
+import {ConditionUnmetError, waitForCondition} from 'asyncbox';
 
 import {LinuxDriver} from '../../lib/driver.js';
 
@@ -23,12 +24,15 @@ describe('pointer actions on KWin', {timeout: 120_000}, () => {
   const find = async (id: string) => await driver.findElement('accessibility id', id);
   const readDisplay = async () => await driver.getText(util.unwrapElement(await find(INPUT_DISPLAY)));
   const expectDisplay = async (expected: string) => {
-    const deadline = Date.now() + 5000;
-    let actual = await readDisplay();
-    while (actual !== expected && Date.now() < deadline) {
-      await new Promise((resolve) => setTimeout(resolve, 50));
-      actual = await readDisplay();
-    }
+    let actual: string | undefined;
+    await waitForCondition(async () => (actual = await readDisplay()) === expected, {
+      waitMs: 5000,
+      intervalMs: 50,
+    }).catch((e) => {
+      if (!ConditionUnmetError.is(e)) {
+        throw e;
+      }
+    });
     assert.equal(actual, expected);
   };
   const click = async (element: object, x = 0, y = 0) =>

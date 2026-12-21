@@ -3,6 +3,7 @@ import type {ChildProcess} from 'node:child_process';
 import {after, before, beforeEach, describe, it} from 'node:test';
 
 import type {AppiumLogger} from '@appium/types';
+import {ConditionUnmetError, waitForCondition} from 'asyncbox';
 
 import {launchApp, terminateApp} from '../../lib/atspi/app.js';
 import {AtspiSession} from '../../lib/atspi/index.js';
@@ -37,12 +38,14 @@ describe('native helper - Unicode typing on KWin', {timeout: 120_000}, () => {
   };
   const readText = async () => await session.getText(await findField());
   const expectText = async (expected: string) => {
-    const deadline = Date.now() + 5000;
-    let actual = await readText();
-    while (actual !== expected && Date.now() < deadline) {
-      await new Promise((resolve) => setTimeout(resolve, 50));
-      actual = await readText();
-    }
+    let actual: string | undefined;
+    await waitForCondition(async () => (actual = await readText()) === expected, {waitMs: 5000, intervalMs: 50}).catch(
+      (e) => {
+        if (!ConditionUnmetError.is(e)) {
+          throw e;
+        }
+      },
+    );
     assert.equal(actual, expected);
   };
 

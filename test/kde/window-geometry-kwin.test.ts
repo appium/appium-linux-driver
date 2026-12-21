@@ -6,6 +6,8 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {after, before, describe, it} from 'node:test';
 
+import {ConditionUnmetError, waitForCondition} from 'asyncbox';
+
 import {launchApp, terminateApp} from '../../lib/atspi/app.js';
 import {AtspiSession, CoordType} from '../../lib/atspi/index.js';
 import {LinuxDriver} from '../../lib/driver.js';
@@ -29,12 +31,16 @@ describe('window geometry on KWin', {timeout: 120_000}, () => {
     return {width, height};
   };
   const expectToolkitSize = async (expected: {width: number; height: number}) => {
-    const deadline = Date.now() + 5000;
-    let actual = await getToolkitSize();
-    while ((actual.width !== expected.width || actual.height !== expected.height) && Date.now() < deadline) {
-      await new Promise((resolve) => setTimeout(resolve, 50));
+    let actual: {width: number; height: number} | undefined;
+    const isExpected = async () => {
       actual = await getToolkitSize();
-    }
+      return actual.width === expected.width && actual.height === expected.height;
+    };
+    await waitForCondition(isExpected, {waitMs: 5000, intervalMs: 50}).catch((e) => {
+      if (!ConditionUnmetError.is(e)) {
+        throw e;
+      }
+    });
     assert.deepEqual(actual, expected);
   };
 

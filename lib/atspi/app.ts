@@ -1,7 +1,7 @@
 import {spawn} from 'node:child_process';
 import type {ChildProcess} from 'node:child_process';
 
-import {waitForCondition} from 'asyncbox';
+import {ConditionUnmetError, waitForCondition} from 'asyncbox';
 
 import {getProcessStartTime, isProcessAlive, isSameOrDescendant, listProcessGroup} from '../utils/index.js';
 import {
@@ -80,17 +80,15 @@ export async function terminateApp(proc: ChildProcess, graceMs = 3000): Promise<
   if (!signalGroup('SIGTERM')) {
     return;
   }
-  const pause = async (ms: number) => await new Promise((resolve) => setTimeout(resolve, ms));
-  const deadline = Date.now() + graceMs;
+  const started = performance.now();
   let timer: NodeJS.Timeout | undefined;
   await Promise.race([exited, new Promise((resolve) => (timer = setTimeout(resolve, graceMs)))]);
   clearTimeout(timer);
   // The leader may exit first and leave members behind: give them the rest of the time, then do not leave stragglers
   // The members are looked up once; the others that start meanwhile are reached by the signal at the end
   const members = listProcessGroup(pid) ?? [];
-  while (members.some(isProcessAlive) && Date.now() < deadline) {
-    await pause(50);
-  }
+  const waitMs = graceMs - (performance.now() - started);
+  await waitForCondition(() => !members.some(isProcessAlive), {waitMs, intervalMs: 50}).catch(() => {});
   signalGroup('SIGKILL');
 }
 
@@ -180,18 +178,21 @@ export async function waitForStableTree(
   timeoutMs: number,
   intervalMs = 400,
 ): Promise<number> {
-  const deadline = Date.now() + timeoutMs;
-  let previous = -1;
   let stableRounds = 0;
   let count = 0;
-  while (Date.now() < deadline) {
-    count = countNodes(await walkTree(a11y, ref));
-    stableRounds = count === previous && count > 1 ? stableRounds + 1 : 0;
-    if (stableRounds >= 2) {
-      break;
+  // A tree that does not settle in time is fine
+  await waitForCondition(
+    async () => {
+      const previous = count;
+      count = countNodes(await walkTree(a11y, ref));
+      stableRounds = count === previous && count > 1 ? stableRounds + 1 : 0;
+      return stableRounds >= 2;
+    },
+    {waitMs: timeoutMs, intervalMs},
+  ).catch((e) => {
+    if (!ConditionUnmetError.is(e)) {
+      throw e;
     }
-    previous = count;
-    await new Promise((resolve) => setTimeout(resolve, intervalMs));
-  }
+  });
   return count;
 }

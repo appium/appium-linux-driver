@@ -6,6 +6,7 @@ import vm from 'node:vm';
 
 import type {BiDiEvent} from '@appium/types';
 import {errors} from 'appium/driver.js';
+import {waitForCondition} from 'asyncbox';
 
 import type {LinuxDriver} from '../../lib/driver.js';
 import {ScreenStreamer, StreamUnavailableError} from '../../lib/helper/index.js';
@@ -47,11 +48,7 @@ function setup(subscribed = true): Setup {
 }
 
 async function waitFor(condition: () => boolean, what: string, timeoutMs = 3000): Promise<void> {
-  const deadline = Date.now() + timeoutMs;
-  while (!condition()) {
-    assert.ok(Date.now() < deadline, `timed out waiting for ${what}`);
-    await new Promise((resolve) => setTimeout(resolve, 5));
-  }
+  await waitForCondition(condition, {waitMs: timeoutMs, intervalMs: 5, error: `timed out waiting for ${what}`});
 }
 
 const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));

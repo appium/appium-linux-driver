@@ -6,6 +6,7 @@ import path from 'node:path';
 import {describe, it} from 'node:test';
 
 import {errors} from 'appium/driver.js';
+import {waitForCondition} from 'asyncbox';
 
 import {AppManager, isApplicationRunning, readAppTarget, readLaunchOptions} from '../../lib/atspi/index.js';
 import type {AppInfo} from '../../lib/atspi/index.js';
@@ -714,10 +715,7 @@ describe('apps that leave their launcher', {skip: !LINUX}, () => {
 });
 
 async function waitFor(condition: () => boolean, timeoutMs = 5000): Promise<void> {
-  const deadline = Date.now() + timeoutMs;
-  while (!condition() && Date.now() < deadline) {
-    await new Promise((resolve) => setTimeout(resolve, 50));
-  }
+  await waitForCondition(condition, {waitMs: timeoutMs, intervalMs: 50});
 }
 
 function existsPid(pid: number): boolean {
