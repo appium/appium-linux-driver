@@ -3,8 +3,7 @@ import {after, describe, it} from 'node:test';
 
 import {ElementGoneError, prepareLookup, readPageSource} from '../../lib/atspi/lookup.js';
 import {getRefPath} from '../../lib/atspi/transport.js';
-import {XPathRunner} from '../../lib/atspi/xpath-runner.js';
-import {InvalidLocatorError} from '../../lib/locators/index.js';
+import {InvalidLocatorError, XPathRunner} from '../../lib/locators/index.js';
 import {FakeTransport, createCalculatorApp, createRef} from '../helpers/fake-transport.js';
 
 const xpath = new XPathRunner();

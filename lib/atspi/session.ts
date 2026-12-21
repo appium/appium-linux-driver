@@ -1,3 +1,4 @@
+import {XPathRunner} from '../locators/index.js';
 import {findApplication, listApplications, waitForApplication, waitForStableTree} from './app.js';
 import type {AppInfo} from './app.js';
 import {
@@ -16,7 +17,6 @@ import {connectAtspi, enableAccessibility} from './transport.js';
 import type {AtspiTransport, ObjectRef} from './transport.js';
 import {findWindowOf, listWindows} from './windows.js';
 import type {WindowInfo} from './windows.js';
-import {XPathRunner} from './xpath-runner.js';
 
 /**
  * A connection to the accessibility bus and the operations on it. The bus itself stays inside: callers hold

@@ -1,6 +1,7 @@
-import {DOMImplementation, XMLSerializer} from '@xmldom/xmldom';
+import {XMLSerializer} from '@xmldom/xmldom';
 import type {Document, Element} from '@xmldom/xmldom';
 
+import type {XmlNode} from '../locators/index.js';
 import type {NodeFields, NodeInfo} from './walker.js';
 
 /** States that are exposed as `true`/`false` attributes for convenient XPath queries */
@@ -43,49 +44,21 @@ export function getRoleTag(role: string): string {
 export const matchesRoleName = (roleName: string, selector: string): boolean =>
   roleName === resolveRoleName(selector) || getRoleTag(roleName) === getRoleTag(resolveRoleName(selector));
 
-/** The XML form of an accessibility tree plus the way back to the accessible objects */
-export interface TreeDocument {
-  doc: Document;
-  /** Maps each XML element back to the accessible object it was built from */
-  nodes: WeakMap<Element, NodeInfo>;
-  root: Element;
-}
-
-/** Builds an XML document of the accessibility tree; see docs/reference/element-attributes.md */
-export function buildDocument(tree: NodeInfo): TreeDocument {
-  const doc = new DOMImplementation().createDocument(null, '', null);
-  const nodes = new WeakMap<Element, NodeInfo>();
-
-  const build = (info: NodeInfo): Element => {
-    const el = doc.createElement(getRoleTag(info.roleName));
-    nodes.set(el, info);
-    // Attributes of data that the walk skipped are left out, so they cannot show up as misleading empty values
-    if (info.fields.props) {
-      el.setAttribute('name', stripInvalidXmlChars(info.name));
-    }
-    el.setAttribute('role', info.roleName);
-    if (info.fields.props) {
-      el.setAttribute('description', stripInvalidXmlChars(info.description));
-      el.setAttribute('accessibility-id', stripInvalidXmlChars(info.accessibleId));
-    }
-    if (info.fields.states) {
-      for (const state of BOOLEAN_STATES) {
-        el.setAttribute(state, String(isStateOn(info.states, state)));
-      }
-      el.setAttribute('states', info.states.join(' '));
-    }
-    if (info.fields.interfaces) {
-      el.setAttribute('interfaces', info.interfaces.join(' '));
-    }
-    for (const child of info.children) {
-      el.appendChild(build(child));
-    }
-    return el;
+/** @returns The XML form of an accessibility tree; see docs/reference/element-attributes.md */
+export function toXmlNode(info: NodeInfo): XmlNode {
+  const {fields, states} = info;
+  // Attributes of data that the walk skipped are left out, so they cannot show up as misleading empty values
+  const attributes: Record<string, string> = {
+    ...(fields.props && {name: info.name}),
+    role: info.roleName,
+    ...(fields.props && {description: info.description, 'accessibility-id': info.accessibleId}),
+    ...(fields.states && {
+      ...Object.fromEntries(BOOLEAN_STATES.map((state) => [state, String(isStateOn(states, state))])),
+      states: states.join(' '),
+    }),
+    ...(fields.interfaces && {interfaces: info.interfaces.join(' ')}),
   };
-
-  const root = build(tree);
-  doc.appendChild(root);
-  return {doc, nodes, root};
+  return {tag: getRoleTag(info.roleName), attributes, children: info.children.map(toXmlNode)};
 }
 
 /** @returns The node and its descendants in document order */
@@ -126,11 +99,6 @@ export function serializePretty(doc: Document): string {
   }
   return lines.join('\n');
 }
-
-/** Drops characters that XML 1.0 cannot represent; apps may put anything into names */
-const stripInvalidXmlChars = (value: string): string =>
-  // oxlint-disable-next-line no-control-regex -- the point is to match control characters
-  value.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]/g, '');
 
 /**
  * Toolkits disagree on the strings they send (Qt/ATK: `push button`), so the legacy ATK spellings are accepted

@@ -18,11 +18,11 @@ model {
       metadata { paths 'lib/element-registry.ts' }
     }
     atspi = component 'atspi' {
-      description 'AT-SPI client: D-Bus transport, tree walking, XML page source, locator strategies (XPath runs in a child process with limits), element operations and the applications (launching, finding, terminating)'
+      description 'AT-SPI client: D-Bus transport, tree walking, XML page source, locator strategies, element operations and the applications (launching, finding, terminating)'
       metadata { paths 'lib/atspi/**' }
     }
     locators = component 'locators' {
-      description 'Locator languages (predicate string, class chain, XPath analysis): parsing and errors, with no knowledge of what is being searched'
+      description 'Locator languages (predicate string, class chain, XPath): parsing, errors and the evaluation of XPath on an XML document in a child process with limits, with no knowledge of what is being searched'
       metadata { paths 'lib/locators/**' }
     }
     actions = component 'actions' {

@@ -3,10 +3,8 @@ import type {ChildProcess} from 'node:child_process';
 
 import {LRUCache} from 'lru-cache';
 
-import {InvalidLocatorError} from '../locators/index.js';
-import type {ObjectRef} from './transport.js';
-import {listNodes} from './tree.js';
-import type {NodeInfo} from './walker.js';
+import {InvalidLocatorError} from './errors.js';
+import type {XmlNode} from './xml-document.js';
 
 /** What one request may use before the process is stopped */
 export interface XPathLimits {
@@ -25,7 +23,7 @@ export interface XPathRequest {
   };
 }
 
-/** Attributes, or positions of the selected nodes as `listNodes` orders them, or why there are none */
+/** Attributes, or positions of the selected elements, or why there are none */
 export type XPathReply =
   | {attributes: ReadonlySet<string> | 'all'}
   | {positions: number[]}
@@ -65,19 +63,17 @@ export class XPathRunner {
   }
 
   /**
-   * @param excludeRoot - See `selectNodes`
-   * @returns The objects that the expression selects
+   * @param excludeRoot - See `selectElements`
+   * @returns The positions of the elements that the expression selects
    * @throws {InvalidLocatorError} If the expression cannot be evaluated within the limits or does not select nodes
    */
-  async select(tree: NodeInfo, expression: string, excludeRoot = false): Promise<ObjectRef[]> {
-    // References are left out, so trees that differ only in them share the document
+  async select(tree: XmlNode, expression: string, excludeRoot = false): Promise<number[]> {
     const json = JSON.stringify(tree);
     const reply = await this.takeTurn(async () => {
       const unchanged = this.child?.connected && json === this.sentTree;
       return await this.exchange({expression, select: {tree: unchanged ? null : json, excludeRoot}}, json);
     });
-    const nodes = listNodes(tree);
-    return (reply as {positions: number[]}).positions.map((position) => nodes[position].ref);
+    return (reply as {positions: number[]}).positions;
   }
 
   /** Ends the process; the runner cannot be used afterwards */
@@ -132,7 +128,9 @@ export class XPathRunner {
     }
     this.stop();
     const child = fork(new URL('./xpath-process.js', import.meta.url), [], {
-      execArgv: [`--max-old-space-size=${this.limits.heapMb}`],
+      // Through the shell, as Node cannot turn off the core dump that running out of memory would write
+      execPath: '/bin/sh',
+      execArgv: ['-c', 'ulimit -c 0; exec "$0" "$@"', process.execPath, `--max-old-space-size=${this.limits.heapMb}`],
       // Copies strings as they are, and keeps sets
       serialization: 'advanced',
       // A crashing process would dump its heap statistics into the server log

@@ -1,13 +1,9 @@
 import assert from 'node:assert/strict';
-import {after, before, describe, it} from 'node:test';
+import {after, describe, it} from 'node:test';
 
-import {getRefPath} from '../../lib/atspi/transport.js';
-import {walkTree} from '../../lib/atspi/walker.js';
-import type {NodeInfo} from '../../lib/atspi/walker.js';
-import {XPathRunner} from '../../lib/atspi/xpath-runner.js';
-import type {XPathLimits} from '../../lib/atspi/xpath-runner.js';
-import {InvalidLocatorError} from '../../lib/locators/index.js';
-import {FakeTransport, createRef} from '../helpers/fake-transport.js';
+import {InvalidLocatorError, XPathRunner} from '../../lib/locators/index.js';
+import type {XmlNode} from '../../lib/locators/index.js';
+import type {XPathLimits} from '../../lib/locators/xpath-runner.js';
 
 /** Expressions that took the server down, or blocked it, when they were evaluated inside it */
 const HUGE_SEQUENCE = '//*[reverse(1 to 200000000)[1] = 0]';
@@ -23,22 +19,21 @@ describe('XPathRunner', () => {
     runners.push(runner);
     return runner;
   };
-  let tree: NodeInfo;
-  const paths = async (runner: XPathRunner, expression: string, excludeRoot = false) =>
-    (await runner.select(tree, expression, excludeRoot)).map((ref) => getRefPath(ref));
+  const createNode = (tag: string, children: XmlNode[] = []): XmlNode => ({tag, attributes: {}, children});
+  const tree = createNode(
+    'root',
+    Array.from({length: 299}, () => createNode('item')),
+  );
+  const select = async (runner: XPathRunner, expression: string, excludeRoot = false) =>
+    await runner.select(tree, expression, excludeRoot);
 
-  before(async () => {
-    const children = Array.from({length: 299}, (_, i) => `/n${i}`);
-    const nodes = [{path: '/root', children}, ...children.map((path) => ({path}))];
-    tree = await walkTree(new FakeTransport(nodes), createRef('/root'));
-  });
   after(() => runners.forEach((runner) => runner.close()));
 
   it('gives the selected objects, each of them once', async () => {
     const runner = createRunner();
-    assert.equal((await paths(runner, '//*')).length, 300);
-    assert.equal((await paths(runner, '//*', true)).length, 299);
-    assert.deepEqual(await paths(runner, 'for $i in 1 to 1000 return /*'), ['/root']);
+    assert.equal((await select(runner, '//*')).length, 300);
+    assert.equal((await select(runner, '//*', true)).length, 299);
+    assert.deepEqual(await select(runner, 'for $i in 1 to 1000 return /*'), [0]);
   });
 
   it('reports an expression that cannot be used', async () => {
@@ -56,24 +51,24 @@ describe('XPathRunner', () => {
     for (const expression of [HUGE_SEQUENCE, NESTED_PATHS, NESTED_REPLACE, HUGE_STRING]) {
       await assert.rejects(runner.select(tree, expression), /needs more than 128 MB|Invalid string length/);
     }
-    assert.equal((await paths(runner, '//*')).length, 300);
+    assert.equal((await select(runner, '//*')).length, 300);
   });
 
   it('stops an expression that takes too long, and runs the ones that wait for it', async () => {
     const runner = createRunner({timeoutMs: 1000, heapMb: 128});
-    const [slow, next] = await Promise.allSettled([runner.select(tree, BACKTRACKING), paths(runner, '/*')]);
+    const [slow, next] = await Promise.allSettled([runner.select(tree, BACKTRACKING), select(runner, '/*')]);
     assert.match(String((slow as PromiseRejectedResult).reason), /takes longer than 1000 ms/);
-    assert.deepEqual((next as PromiseFulfilledResult<string[]>).value, ['/root']);
+    assert.deepEqual((next as PromiseFulfilledResult<number[]>).value, [0]);
   });
 
-  it('keeps the document of an unchanged tree, and gives the references of the tree it is asked about', async () => {
+  it('keeps the document of an unchanged tree, and builds that of a changed one', async () => {
     const runner = createRunner();
-    assert.deepEqual(await paths(runner, '/*'), ['/root']);
-    const moved = await walkTree(new FakeTransport([{path: '/moved'}]), createRef('/moved'));
-    const alike = await walkTree(new FakeTransport([{path: '/alike'}]), createRef('/alike'));
-    assert.deepEqual((await runner.select(moved, '/*')).map(getRefPath), ['/moved']);
-    assert.deepEqual((await runner.select(alike, '/*')).map(getRefPath), ['/alike']);
-    assert.deepEqual(await paths(runner, '/*'), ['/root']);
+    const other = createNode('root', [createNode('other')]);
+    for (let i = 0; i < 2; i++) {
+      assert.deepEqual(await runner.select(other, '//other'), [1]);
+    }
+    assert.deepEqual(await select(runner, '//other'), []);
+    assert.deepEqual(await runner.select(other, '//other'), [1]);
   });
 
   it('reads the attributes of an expression within the limits too', async () => {

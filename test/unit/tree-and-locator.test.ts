@@ -1,14 +1,22 @@
 import assert from 'node:assert/strict';
 import {describe, it} from 'node:test';
 
-import {selectNodes} from '../../lib/atspi/locator.js';
-import {buildDocument, getFieldsForAttributes, getRoleTag, serializePretty} from '../../lib/atspi/tree.js';
+import {getFieldsForAttributes, getRoleTag, listNodes, serializePretty, toXmlNode} from '../../lib/atspi/tree.js';
 import {walkTree} from '../../lib/atspi/walker.js';
-import {collectRequestedAttributes} from '../../lib/locators/index.js';
+import type {NodeInfo} from '../../lib/atspi/walker.js';
+import {buildDocument, collectRequestedAttributes} from '../../lib/locators/index.js';
+import {selectElements} from '../../lib/locators/xpath-select.js';
 import {FakeTransport, createCalculatorApp, createRef} from '../helpers/fake-transport.js';
 
 async function loadCalculator() {
-  return buildDocument(await walkTree(new FakeTransport(createCalculatorApp()), createRef('/root')));
+  return await walkTree(new FakeTransport(createCalculatorApp()), createRef('/root'));
+}
+
+const writeSource = (tree: NodeInfo) => serializePretty(buildDocument(toXmlNode(tree)).doc);
+
+function selectNodes(tree: NodeInfo, expression: string, excludeRoot = false): NodeInfo[] {
+  const nodes = listNodes(tree);
+  return selectElements(buildDocument(toXmlNode(tree)), expression, excludeRoot).map((position) => nodes[position]);
 }
 
 describe('getRoleTag', () => {
@@ -23,7 +31,7 @@ describe('getRoleTag', () => {
 
 describe('page source', () => {
   it('is indented, well-formed XML with the documented attributes', async () => {
-    const xml = serializePretty((await loadCalculator()).doc);
+    const xml = writeSource(await loadCalculator());
     assert.match(xml, /^<\?xml version="1.0" encoding="UTF-8"\?>\n<application /);
     assert.match(
       xml,
@@ -35,7 +43,7 @@ describe('page source', () => {
   it('escapes attribute values', async () => {
     const nodes = createCalculatorApp();
     nodes[3].name = `a "quoted" <tag> & more`;
-    const xml = serializePretty(buildDocument(await walkTree(new FakeTransport(nodes), createRef('/root'))).doc);
+    const xml = writeSource(await walkTree(new FakeTransport(nodes), createRef('/root')));
     assert.match(xml, /name="a &quot;quoted&quot; &lt;tag&gt; &amp; more"/);
   });
 });
@@ -44,7 +52,7 @@ describe('enabled state', () => {
   it('treats sensitive as enabled, as GTK sets only that', async () => {
     const nodes = createCalculatorApp();
     nodes[3].stateBits = [24]; // sensitive only
-    const tree = buildDocument(await walkTree(new FakeTransport(nodes), createRef('/root')));
+    const tree = await walkTree(new FakeTransport(nodes), createRef('/root'));
     assert.deepEqual(
       selectNodes(tree, '//button[@enabled="true"]').map((n) => n.name),
       ['7', '+'],
@@ -95,13 +103,12 @@ describe('locators', () => {
 describe('element-scoped selection', () => {
   it('resolves relative expressions against the scope element', async () => {
     const tree = await walkTree(new FakeTransport(createCalculatorApp()), createRef('/panel'));
-    const doc = buildDocument(tree);
     assert.deepEqual(
-      selectNodes(doc, './button', true).map((n) => n.name),
+      selectNodes(tree, './button', true).map((n) => n.name),
       ['7', '+'],
     );
-    assert.equal(selectNodes(doc, '*', true).length, 3);
-    assert.equal(selectNodes(doc, '//*', true).length, 3);
+    assert.equal(selectNodes(tree, '*', true).length, 3);
+    assert.equal(selectNodes(tree, '//*', true).length, 3);
   });
 });
 
@@ -109,8 +116,8 @@ describe('page source', () => {
   it('drops characters that XML cannot represent', async () => {
     const nodes = createCalculatorApp();
     nodes.find((n) => n.path === '/display')!.name = 'a\u0001b';
-    const doc = buildDocument(await walkTree(new FakeTransport(nodes), createRef('/root')));
-    assert.match(serializePretty(doc.doc), /name="ab"/);
+    const tree = await walkTree(new FakeTransport(nodes), createRef('/root'));
+    assert.match(writeSource(tree), /name="ab"/);
   });
 });
 
@@ -158,7 +165,7 @@ describe('getFieldsForAttributes', () => {
 
   it('gives the same matches as a full walk for any expression, with a fraction of the calls', async () => {
     const full = new FakeTransport(createCalculatorApp());
-    const fullDoc = buildDocument(await walkTree(full, createRef('/root')));
+    const fullTree = await walkTree(full, createRef('/root'));
     for (const xpath of [
       '//*[@name="7"]',
       '//*[@accessibility-id="calc_add_button"]',
@@ -169,10 +176,10 @@ describe('getFieldsForAttributes', () => {
     ]) {
       const slim = new FakeTransport(createCalculatorApp());
       const fields = getFieldsForAttributes(collectRequestedAttributes(xpath));
-      const slimDoc = buildDocument(await walkTree(slim, createRef('/root'), {fields}));
+      const slimTree = await walkTree(slim, createRef('/root'), {fields});
       assert.deepEqual(
-        selectNodes(slimDoc, xpath).map((n) => n.ref),
-        selectNodes(fullDoc, xpath).map((n) => n.ref),
+        selectNodes(slimTree, xpath).map((n) => n.ref),
+        selectNodes(fullTree, xpath).map((n) => n.ref),
         xpath,
       );
       assert.ok(slim.calls.length <= full.calls.length, xpath);

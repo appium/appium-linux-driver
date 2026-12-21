@@ -1,13 +1,13 @@
-import {InvalidLocatorError} from '../locators/index.js';
+import {InvalidLocatorError, buildDocument} from '../locators/index.js';
+import type {XPathRunner} from '../locators/index.js';
 import {isGoneError} from './element-ops.js';
 import {searchTree} from './lazy-search.js';
 import {SUPPORTED_STRATEGIES, buildLazyQuery} from './strategies.js';
 import type {LazyQuery} from './strategies.js';
 import type {AtspiTransport, ObjectRef} from './transport.js';
-import {buildDocument, getFieldsForAttributes, serializePretty} from './tree.js';
+import {getFieldsForAttributes, listNodes, serializePretty, toXmlNode} from './tree.js';
 import {walkTree} from './walker.js';
 import {listScopeChildren, walkWindowScope} from './windows.js';
-import type {XPathRunner} from './xpath-runner.js';
 
 /** Where a lookup or the page source reads */
 export interface LookupScope {
@@ -87,7 +87,9 @@ export async function readPageSource(
   scope: Omit<LookupScope, 'context'>,
   onWarning?: (message: string) => void,
 ): Promise<string> {
-  return serializePretty(buildDocument(await walkWindowScope(t, scope.appRef, scope.window, {onWarning})).doc);
+  return serializePretty(
+    buildDocument(toXmlNode(await walkWindowScope(t, scope.appRef, scope.window, {onWarning}))).doc,
+  );
 }
 
 /** Reads only what the query looks at and stops early where it can */
@@ -123,7 +125,9 @@ function createXPathLookup(
     const tree = context
       ? await walkTree(t, context, walkOptions)
       : await walkWindowScope(t, appRef, window, walkOptions);
-    const found = await xpath.select(tree, expression, Boolean(context));
+    const positions = await xpath.select(toXmlNode(tree), expression, Boolean(context));
+    const nodes = listNodes(tree);
+    const found = positions.map((position) => nodes[position].ref);
     return options.first ? found.slice(0, 1) : found;
   };
 }
