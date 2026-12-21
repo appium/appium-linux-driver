@@ -3,6 +3,7 @@ import {describe, it} from 'node:test';
 
 import type {ActionSequence} from '@appium/types';
 import {errors} from 'appium/driver.js';
+import {withTimeout} from 'asyncbox';
 
 import {HelperRequestError} from '../../lib/helper/client.js';
 import {ERROR_UNAVAILABLE, POINTER_PROTOCOL} from '../../lib/helper/protocol.js';
@@ -138,12 +139,11 @@ describe('W3C wheel actions', () => {
   it('runs a scroll that takes time together with a pause of the same tick', async () => {
     const helper = createHelper();
     const driver = createDriver(helper);
-    const started = Date.now();
-    await driver.performActions([
+    const performed = driver.performActions([
       ...buildWheelActions({type: 'scroll', x: 0, y: 0, deltaX: 0, deltaY: 50, duration: 80}),
       {type: 'none', id: 'n', actions: [{type: 'pause', duration: 80}]},
     ] as ActionSequence[]);
-    assert.ok(Date.now() - started < 160);
+    await withTimeout(performed, 160);
   });
 
   it('fails at once when the position is outside the screen', async () => {

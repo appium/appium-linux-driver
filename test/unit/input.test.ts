@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import {describe, it} from 'node:test';
 
 import type {ActionSequence} from '@appium/types';
+import {withTimeout} from 'asyncbox';
 
 import {AtspiSession} from '../../lib/atspi/session.js';
 import {LinuxDriver} from '../../lib/driver.js';
@@ -382,9 +383,7 @@ describe('the helper of a session', () => {
     const manager = createHelperManager(helper, 30);
     await manager.pressKey('a', true);
     helper.delayMs = 5000;
-    const started = Date.now();
-    await manager.stop();
-    assert.ok(Date.now() - started < 1000);
+    await withTimeout(manager.stop(), 1000);
     assert.equal(helper.running, false);
   });
 });

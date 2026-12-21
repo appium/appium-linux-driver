@@ -3,6 +3,8 @@ import {createServer} from 'node:http';
 import type {AddressInfo} from 'node:net';
 import {after, describe, it} from 'node:test';
 
+import {withTimeout} from 'asyncbox';
+
 import {linuxLaunchApp} from '../../lib/commands/applications.js';
 import {execute} from '../../lib/commands/execute.js';
 import {LinuxDriver} from '../../lib/driver.js';
@@ -156,9 +158,7 @@ describe('web view contexts', () => {
 
     it('stops waiting for a web view at the given time', async () => {
       const driver = await createDriver(undefined, await serveCdp([]));
-      const started = Date.now();
-      assert.deepEqual(await driver.linuxGetContexts(600), [{id: 'NATIVE_APP'}]);
-      assert.ok(Date.now() - started < 3000);
+      assert.deepEqual(await withTimeout(driver.linuxGetContexts(600), 3000), [{id: 'NATIVE_APP'}]);
     });
 
     it('rejects a wait that is not a non-negative number', async () => {

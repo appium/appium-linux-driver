@@ -3,6 +3,7 @@ import {describe, it} from 'node:test';
 
 import type {ActionSequence} from '@appium/types';
 import {errors} from 'appium/driver.js';
+import {withTimeout} from 'asyncbox';
 
 import {HelperRequestError} from '../../lib/helper/client.js';
 import {ERROR_UNAVAILABLE, INPUT_PROTOCOL} from '../../lib/helper/protocol.js';
@@ -93,14 +94,13 @@ describe('W3C pointer actions', () => {
   it('runs a move that takes time together with the pauses and keys of the same tick', async () => {
     const helper = createHelper();
     const driver = createDriver(helper);
-    const started = Date.now();
-    await driver.performActions([
+    const performed = driver.performActions([
       ...buildMouseActions({type: 'pointerMove', x: 10, y: 10, duration: 80}),
       {type: 'key', id: 'k', actions: [{type: 'keyDown', value: 'a'}]},
       {type: 'none', id: 'n', actions: [{type: 'pause', duration: 80}]},
     ] as ActionSequence[]);
     // Both took 80 ms, at the same time
-    assert.ok(Date.now() - started < 160);
+    await withTimeout(performed, 160);
     assert.ok(helper.requests.includes('input.key a true'));
   });
 
@@ -236,10 +236,11 @@ describe('W3C pointer actions', () => {
     helper.delayMs = 8;
     const driver = createDriver(helper);
     await driver.performActions(buildMouseActions({type: 'pointerMove', x: 0, y: 0}));
-    const started = Date.now();
-    await driver.performActions(buildMouseActions({type: 'pointerMove', x: 100, y: 0, duration: 320}));
     // 20 steps that take 8 ms each would add 160 ms if the requests were not counted
-    assert.ok(Date.now() - started < 320 + 60, `took ${Date.now() - started} ms`);
+    await withTimeout(
+      driver.performActions(buildMouseActions({type: 'pointerMove', x: 100, y: 0, duration: 320})),
+      320 + 60,
+    );
   });
 
   it('moves in steps from the window corner when the pointer was not moved before', async () => {
@@ -255,8 +256,7 @@ describe('W3C pointer actions', () => {
   it('fails at once, without waiting for the other sources, and moves nothing afterwards', async () => {
     const helper = createHelper();
     const driver = createDriver(helper);
-    const started = Date.now();
-    await assert.rejects(
+    const rejected = assert.rejects(
       async () =>
         await driver.performActions([
           ...buildMouseActions({type: 'pointerDown', button: 0}, {type: 'pointerMove', x: 5000, y: 0, duration: 100}),
@@ -271,7 +271,7 @@ describe('W3C pointer actions', () => {
         ] as ActionSequence[]),
       (e: Error) => e instanceof errors.MoveTargetOutOfBoundsError,
     );
-    assert.ok(Date.now() - started < 2000);
+    await withTimeout(rejected, 2000);
     const requests = getInputRequests(helper);
     assert.equal(requests.at(-1), 'input.button 0 false');
     await new Promise((resolve) => setTimeout(resolve, 100));
@@ -352,10 +352,11 @@ describe('W3C pointer actions', () => {
     const driver = createDriver(helper);
     await driver.performActions(buildMouseActions({type: 'pointerMove', x: 0, y: 0}));
     const before = getInputRequests(helper).length;
-    const started = Date.now();
-    await driver.performActions(buildMouseActions({type: 'pointerMove', x: 100, y: 0, duration: 320}));
     // 20 steps of 16 ms at 40 ms each would take 800 ms; the window lookup and the last step add a request each
-    assert.ok(Date.now() - started < 320 + 4 * 40, `took ${Date.now() - started} ms`);
+    await withTimeout(
+      driver.performActions(buildMouseActions({type: 'pointerMove', x: 100, y: 0, duration: 320})),
+      320 + 4 * 40,
+    );
     const moves = getInputRequests(helper).slice(before);
     assert.ok(moves.length < 12, `${moves.length} moves`);
     assert.equal(moves.at(-1), 'input.pointerMove 200 50');

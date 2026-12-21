@@ -4,6 +4,7 @@ import {after, before, describe, it} from 'node:test';
 
 import type {ActionSequence} from '@appium/types';
 import {util} from 'appium/support.js';
+import {ConditionUnmetError, sleep, waitForCondition} from 'asyncbox';
 
 import {LinuxDriver} from '../../lib/driver.js';
 
@@ -26,14 +27,18 @@ describe('wheel actions on KWin', {timeout: 120_000}, () => {
   /** The offset once it has stopped changing: the app follows the scroll a moment after the command returns */
   const readSettledOffset = async (): Promise<{x: number; y: number}> => {
     let last = await readOffset();
-    for (let i = 0; i < 20; i++) {
-      await new Promise((resolve) => setTimeout(resolve, 100));
-      const next = await readOffset();
-      if (next.x === last.x && next.y === last.y && (i > 2 || next.x + next.y > 0)) {
-        return next;
+    let round = 0;
+    const isSettled = async () => {
+      await sleep(100); // before the read, which the first check must not do right after `last`
+      const previous = last;
+      last = await readOffset();
+      return last.x === previous.x && last.y === previous.y && (round++ > 2 || last.x + last.y > 0);
+    };
+    await waitForCondition(isSettled, {waitMs: 2000, intervalMs: 0}).catch((e) => {
+      if (!ConditionUnmetError.is(e)) {
+        throw e;
       }
-      last = next;
-    }
+    });
     return last;
   };
   const scroll = async (...actions: object[]) =>

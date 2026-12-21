@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import {describe, it} from 'node:test';
 
+import {waitForCondition} from 'asyncbox';
+
 import {
   ScreenStreamer,
   StreamUnavailableError,
@@ -30,10 +32,7 @@ describe(
   {timeout: 60_000, skip: resolveStreamerPath() ? false : 'the streamer is not built'},
   () => {
     const wait = async (condition: () => boolean, what: string) => {
-      for (let i = 0; i < 100 && !condition(); i++) {
-        await new Promise((resolve) => setTimeout(resolve, 100));
-      }
-      assert.ok(condition(), `no ${what} within 10 s`);
+      await waitForCondition(condition, {waitMs: 10_000, intervalMs: 100, error: `no ${what} within 10 s`});
     };
 
     it('streams JPEG pictures of an area, can be paused, and stops', async (t) => {

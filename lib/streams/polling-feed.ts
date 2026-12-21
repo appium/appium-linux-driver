@@ -1,4 +1,6 @@
 import type {AppiumLogger} from '@appium/types';
+import {sleep} from 'asyncbox';
+import type {CancellablePromise} from 'asyncbox';
 
 import {CONGESTED_SLOWDOWN} from './constants.js';
 import type {FrameSource, MediaControls, MediaFeed, MediaSink, MediaStreamOptions} from './types.js';
@@ -17,7 +19,7 @@ export class PollingFeed implements MediaFeed {
 
   private stopped = false;
   private loop: Promise<void> | null = null;
-  private sleeping: {timer: NodeJS.Timeout; wake: () => void} | null = null;
+  private resting: CancellablePromise | null = null;
   private startedAt = 0;
   private seq = 0;
   /** Gives up the pictures that are being taken; a picture is in it only until it is taken */
@@ -52,11 +54,7 @@ export class PollingFeed implements MediaFeed {
     for (const abandon of this.abandoners) {
       abandon();
     }
-    if (this.sleeping) {
-      clearTimeout(this.sleeping.timer);
-      this.sleeping.wake();
-      this.sleeping = null;
-    }
+    this.resting?.cancel();
     await this.loop?.catch(() => {});
   }
 
@@ -88,7 +86,7 @@ export class PollingFeed implements MediaFeed {
       // A picture that took longer than the interval is followed by a rest, in which the helper is not asked for another
       const taken = Date.now() - begun;
       const cycle = controls.isCongested() ? Math.max(interval, taken) * CONGESTED_SLOWDOWN : interval;
-      await this.sleep(Math.max(cycle - taken, taken * MIN_REST_RATIO));
+      await this.rest(Math.max(cycle - taken, taken * MIN_REST_RATIO));
     }
   }
 
@@ -123,17 +121,12 @@ export class PollingFeed implements MediaFeed {
     }
   }
 
-  private sleep(ms: number): Promise<void> {
-    if (this.stopped) {
-      return Promise.resolve();
+  /** Waits `ms`, or until the feed stops */
+  private async rest(ms: number): Promise<void> {
+    if (!this.stopped) {
+      this.resting = sleep({ms, cancelError: null});
+      await this.resting;
     }
-    return new Promise((resolve) => {
-      const timer = setTimeout(() => {
-        this.sleeping = null;
-        resolve();
-      }, ms);
-      this.sleeping = {timer, wake: resolve};
-    });
   }
 }
 

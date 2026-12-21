@@ -3,6 +3,7 @@ import path from 'node:path';
 import {afterEach, describe, it} from 'node:test';
 import {fileURLToPath} from 'node:url';
 
+import {waitForCondition} from 'asyncbox';
 import {remote} from 'webdriverio';
 import type {Browser} from 'webdriverio';
 
@@ -52,13 +53,9 @@ describe('LinuxDriver - BiDi of web views', {timeout: TEST_TIMEOUT, skip}, () =>
 
   async function switchToWebView(session: Browser): Promise<void> {
     let contexts: string[] = [];
-    for (let i = 0; i < 40 && contexts.length < 2; i++) {
-      contexts = (await session.getContexts()) as string[];
-      if (contexts.length < 2) {
-        await new Promise((resolve) => setTimeout(resolve, 500));
-      }
-    }
-    assert.equal(contexts.length, 2, `no web view in ${JSON.stringify(contexts)}`);
+    const hasWebView = async () => (contexts = (await session.getContexts()) as string[]).length >= 2;
+    await waitForCondition(hasWebView, {waitMs: 20_000, intervalMs: 500, error: 'no web view'});
+    assert.equal(contexts.length, 2, `unexpected contexts ${JSON.stringify(contexts)}`);
     await session.switchContext(contexts[1]);
   }
 
