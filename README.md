@@ -47,4 +47,4 @@ appium driver doctor linux
 
 ## Documentation
 
-You can access the documentation here: [**https://appium.github.io/appium-mac2-driver**](https://appium.github.io/appium-mac2-driver)
+You can access the documentation here: [**https://appium.github.io/appium-linux-driver**](https://appium.github.io/appium-linux-driver)
