@@ -56,8 +56,10 @@ asks, it first brings the window out of the maximized, full screen or minimized 
 application followed, so a size below the application's minimum comes back larger. `maximizeWindow` after
 `minimizeWindow` brings the window back.
 
-A window that the application has hidden is not on the screen: these commands, `closeWindow`, window screenshots and
-pointer moves fail with `no such window`.
+A window that the application has hidden is not on the screen: these commands, `closeWindow`, window and element
+screenshots, pointer moves, scrolls and `linux: activateApp` fail with `no such window`. `linux: activateApp` without
+parameters does so for a hidden window that you chose with `switchToWindow`, even if another one is shown: switch to that
+one first.
 
 The driver tells the window of the compositor from the others of the application by its title, and by its size when
 several windows share one (a single window of the application is used whatever its title). If it cannot, `setWindowRect`

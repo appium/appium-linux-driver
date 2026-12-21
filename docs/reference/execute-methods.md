@@ -33,7 +33,8 @@ warning in the log. No window is selected for a newly chosen app, so lookups cov
 
 Brings a window of the app to the front with the keyboard focus, restoring it if it is minimized, and makes the app the
 application under test. Starts the app if it is not running and `appPath` names it. Without parameters it activates the
-application under test: its current window if one is selected, else the active or first one.
+application under test: its current window if one is selected, else the active or first one that is not hidden. A
+hidden window cannot be activated (`no such window`).
 
 | Parameter | Meaning |
 |--|--|

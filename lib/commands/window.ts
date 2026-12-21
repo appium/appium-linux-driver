@@ -71,6 +71,8 @@ export async function setWindow(this: LinuxDriver, handle: string): Promise<void
  * The window with its decorations, where the compositor tells: KDE (KWin) and GNOME with the extension of the driver do, with the position on the screen.
  * Elsewhere the size is what the toolkit reports, and the position is only meaningful on X11: Wayland clients cannot
  * learn where their window is, so it reads (0, 0) there.
+ *
+ * @throws {errors.NoSuchWindowError} If there is no current window, or it is closed or hidden
  */
 export async function getWindowRect(this: LinuxDriver): Promise<W3CRect> {
   const window = await resolveCurrentWindow(this);
@@ -105,6 +107,7 @@ export async function getWindowRect(this: LinuxDriver): Promise<W3CRect> {
  * @param width - The new width; null keeps it
  * @param height - The new height; null keeps it
  * @returns The rect of the window after the change
+ * @throws {errors.NoSuchWindowError} If there is no current window, or it is closed or hidden
  * @throws {errors.UnsupportedOperationError} If the session cannot move windows
  * @throws {errors.InvalidArgumentError} If a value is not a whole number, or a size is below 1
  */
@@ -141,6 +144,7 @@ export async function setWindowRect(
 /**
  * Maximizes the current window, after it is brought out of the full screen or minimized state.
  *
+ * @throws {errors.NoSuchWindowError} If there is no current window, or it is closed or hidden
  * @throws {errors.UnsupportedOperationError} If the session cannot change windows
  */
 export async function maximizeWindow(this: LinuxDriver): Promise<W3CRect> {
@@ -150,6 +154,7 @@ export async function maximizeWindow(this: LinuxDriver): Promise<W3CRect> {
 /**
  * Minimizes the current window.
  *
+ * @throws {errors.NoSuchWindowError} If there is no current window, or it is closed or hidden
  * @throws {errors.UnsupportedOperationError} If the session cannot change windows
  */
 export async function minimizeWindow(this: LinuxDriver): Promise<W3CRect> {
@@ -159,6 +164,7 @@ export async function minimizeWindow(this: LinuxDriver): Promise<W3CRect> {
 /**
  * Makes the current window fill the screen, after it is brought out of the minimized state.
  *
+ * @throws {errors.NoSuchWindowError} If there is no current window, or it is closed or hidden
  * @throws {errors.UnsupportedOperationError} If the session cannot change windows
  */
 export async function fullScreenWindow(this: LinuxDriver): Promise<W3CRect> {
@@ -208,6 +214,7 @@ export async function closeWindow(this: LinuxDriver): Promise<string[]> {
 
 /**
  * @returns The window of the compositor that the current window of the application stands for
+ * @throws {errors.NoSuchWindowError} If there is no current window, or it is closed or hidden
  * @throws {errors.UnsupportedOperationError} If the session has no window channel, or the window cannot be told
  *   from the others of the application
  */
@@ -218,6 +225,7 @@ export async function getCompositorWindow(this: LinuxDriver): Promise<Compositor
 /**
  * @returns The screen position of the top-left corner of the content area of the current window, which is what
  *   AT-SPI coordinates of its elements start at
+ * @throws {errors.NoSuchWindowError} If there is no current window, or it is closed or hidden
  * @throws {errors.UnsupportedOperationError} If the session has no window channel, or the window cannot be told
  *   from the others of the application
  */
@@ -230,6 +238,7 @@ export async function getWindowOrigin(this: LinuxDriver): Promise<{x: number; y:
  * @param elementId - An element of the application
  * @returns The screen position of the corner of the content area of the window that contains the element, which is
  *   not necessarily the current one
+ * @throws {errors.NoSuchWindowError} If the window of the element is closed or hidden
  * @throws {errors.StaleElementReferenceError} If the element no longer exists
  * @throws {errors.UnsupportedOperationError} If the session has no window channel, or the element is in a menu or
  *   popup, which the compositor does not know as a window
@@ -268,7 +277,7 @@ export async function getElementCenterInWindow(this: LinuxDriver, elementId: str
  * @throws {errors.UnsupportedOperationError} If the session cannot activate windows: no compositor channel, a helper
  *   without it, a window that cannot be told from the others of the application, or a compositor that does not give
  *   the focus
- * @throws {errors.NoSuchWindowError} If the application has no window
+ * @throws {errors.NoSuchWindowError} If the application has no window, or the one to activate is closed or hidden
  */
 export async function activateApplicationWindow(this: LinuxDriver, info: AppInfo): Promise<void> {
   const atspi = this.requireSession();

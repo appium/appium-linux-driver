@@ -39,6 +39,7 @@ export async function getScreenshot(this: LinuxDriver): Promise<string> {
  *
  * @param elementId - The element to take
  * @returns The picture as base64 of a PNG
+ * @throws {errors.NoSuchWindowError} If the window of the element is closed or hidden
  * @throws {errors.StaleElementReferenceError} If the element no longer exists
  * @throws {errors.UnableToCaptureScreen} If the element has no size, or (on GNOME) is not entirely inside the screen
  * @throws {errors.UnsupportedOperationError} If the session has no way to take screenshots or to place the window
@@ -66,7 +67,7 @@ export async function getElementScreenshot(this: LinuxDriver, elementId: string)
  * above it shows.
  *
  * @returns The picture as base64 of a PNG
- * @throws {errors.NoSuchWindowError} If the window is gone
+ * @throws {errors.NoSuchWindowError} If there is no current window, or it is closed or hidden
  * @throws {errors.UnsupportedOperationError} If the session has no way to take screenshots or to tell the window of the
  *   compositor from the others of the application
  * @throws {errors.UnableToCaptureScreen} If the compositor failed, e.g. the window is minimized

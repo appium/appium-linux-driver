@@ -100,6 +100,7 @@ export async function linuxLaunchApp(
  * @param appPath - The executable of the app. Without it and `processId`, the application under test
  * @param processId - A running process of the app
  * @returns The handles of the windows of the app
+ * @throws {errors.NoSuchWindowError} If the app has no window, or the one to activate is closed or hidden
  * @throws {errors.UnsupportedOperationError} If the session cannot activate windows
  */
 export async function linuxActivateApp(

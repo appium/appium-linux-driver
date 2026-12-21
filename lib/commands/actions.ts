@@ -29,6 +29,7 @@ declare module '../driver.js' {
  * extension of the driver tell.
  *
  * @param actions - The action sequences; the actions of one tick of all sequences run together
+ * @throws {errors.NoSuchWindowError} If the pointer or the wheel needs a window that is closed or hidden
  * @throws {errors.UnsupportedOperationError} If a sequence uses a pen or touch, or the session offers
  *   no input injection or, for the pointer and the wheel, no window positions
  * @throws {errors.InvalidArgumentError} If an action is malformed or presses a key that the compositor cannot type
@@ -94,6 +95,7 @@ export async function performActions(this: LinuxDriver, actions: ActionSequence[
  * @param deltaX - Pixels to scroll to the right, negative to the left
  * @param deltaY - Pixels to scroll down, negative up
  * @param duration - How long the scroll takes, in milliseconds
+ * @throws {errors.NoSuchWindowError} If the window to scroll is closed or hidden
  */
 export async function linuxScroll(
   this: LinuxDriver,
