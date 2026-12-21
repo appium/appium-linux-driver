@@ -1,7 +1,6 @@
-import {setTimeout as sleep} from 'node:timers/promises';
-
 import type {Rect as W3CRect} from '@appium/types';
 import {errors} from 'appium/driver.js';
+import {ConditionUnmetError, waitForCondition} from 'asyncbox';
 
 import {CoordType, getRefKey, isGoneError} from '../atspi/index.js';
 import type {AppInfo, AtspiSession, ObjectRef, WindowInfo} from '../atspi/index.js';
@@ -176,24 +175,27 @@ export async function closeWindow(this: LinuxDriver): Promise<string[]> {
   if (closed) {
     this.currentWindowRef = window.ref;
   }
-  // The toolkit drops a closed window from its tree some time after the compositor does
-  const deadline = Date.now() + CLOSED_WINDOW_TIMEOUT_MS;
-  for (;;) {
-    let windows: WindowInfo[];
-    try {
-      windows = await atspi.listWindows(appRef);
-    } catch (e) {
-      if (isGoneError(e) || (info && !this.isAppRunning(info))) {
-        return [];
-      }
+  let remaining: WindowInfo[] = [];
+  try {
+    // The toolkit drops a closed window from its tree some time after the compositor does
+    await waitForCondition(
+      async () => {
+        const windows = await atspi.listWindows(appRef);
+        remaining = closed ? windows.filter((w) => getRefKey(w.ref) !== getRefKey(window.ref)) : windows;
+        return remaining.length === windows.length;
+      },
+      {waitMs: CLOSED_WINDOW_TIMEOUT_MS, intervalMs: CLOSED_WINDOW_POLL_MS},
+    );
+  } catch (e) {
+    if (isGoneError(e) || (info && !this.isAppRunning(info))) {
+      return [];
+    }
+    // A toolkit that keeps listing the closed window is not an error: it is left out
+    if (!(e instanceof ConditionUnmetError)) {
       throw e;
     }
-    const remaining = closed ? windows.filter((w) => getRefKey(w.ref) !== getRefKey(window.ref)) : windows;
-    if (remaining.length === windows.length || Date.now() >= deadline) {
-      return remaining.map((w) => w.handle);
-    }
-    await sleep(CLOSED_WINDOW_POLL_MS);
   }
+  return remaining.map((w) => w.handle);
 }
 
 /**

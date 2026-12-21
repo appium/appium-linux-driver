@@ -239,6 +239,14 @@ describe('closing a window', () => {
     assert.deepEqual(await driver.closeWindow(), []);
   });
 
+  it('leaves out a closed window that the toolkit goes on listing', async () => {
+    const helper = new FakeHelper();
+    helper.windows = [buildWindow('{1}', 'Main'), buildWindow('{2}', 'Other')];
+    const driver = createDriver(helper, ['Main', 'Other']);
+    const [, other] = await driver.getWindowHandles();
+    assert.deepEqual(await driver.closeWindow(), [other]);
+  });
+
   it('keeps a window that the application does not close', async () => {
     const {driver, helper} = createClosingDriver();
     helper.refusesClose = true;
