@@ -11,6 +11,11 @@ title: Welcome
   }
 </style>
 
+<div style="text-align: center">
+  <img src="assets/images/appium-plus-linux-light.png#only-light" style="max-width: 500px;" />
+  <img src="assets/images/appium-plus-linux-dark.png#only-dark" style="max-width: 500px;" />
+</div>
+
 Welcome to the Appium Linux Driver documentation! The Linux driver is a black-box test automation
 framework for Linux desktop applications. It reads and drives apps through
 [AT-SPI2](https://www.freedesktop.org/wiki/Accessibility/AT-SPI2/), the accessibility stack that GNOME,
@@ -23,9 +28,11 @@ please visit [the Appium documentation](https://appium.io).
 
 <div class="grid cards" markdown>
 
--   Check out the [__Overview__](./overview.md) to learn how the driver works and what it supports
+-   Check out the [__Overview__](./overview.md) to learn how the driver works
 -   Go through the [__Getting Started__](./getting-started/index.md) steps to get set up
--   Browse the [__Reference__](./reference/capabilities.md) for capabilities and locators
--   Learn how to run [__headless sessions__](./guides/headless-sessions.md) in CI
+-   Browse the [__Reference__](./reference/capabilities.md) documentation for everything exposed by the driver
+-   Read the different [__Guides__](./guides/accessibility-setup.md) for a variety of instructions, tips and tricks
+-   See the [__Troubleshooting__](./troubleshooting/index.md) section for a list of potential issues
+-   For contributions to the driver, refer to the [__Contributing__](./contributing.md) page
 
 </div>

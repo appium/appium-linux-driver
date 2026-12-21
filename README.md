@@ -1,11 +1,36 @@
-# Appium Linux Driver
+## Appium Linux Driver
 
-[![npm](https://img.shields.io/npm/v/@appium/linux-driver.svg)](https://www.npmjs.com/package/@appium/linux-driver)
-[![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
+<p align="center">
+  <a href="https://appium.github.io/appium-linux-driver/">
+    <picture>
+      <source media="(prefers-color-scheme: light)" srcset="docs/assets/images/appium-plus-linux-light.png">
+      <source media="(prefers-color-scheme: dark)" srcset="docs/assets/images/appium-plus-linux-dark.png">
+      <img width="400" alt="Appium Linux Driver">
+    </picture>
+  </a>
+</p>
 
-An [Appium](https://appium.io) driver for black-box testing of Linux desktop applications. It reads and drives
-apps through [AT-SPI2](https://www.freedesktop.org/wiki/Accessibility/AT-SPI2/), so it works with GTK, Qt and
-Electron apps on GNOME and KDE, on Wayland as well as X11.
+<div align="center">
+
+[![NPM version](http://img.shields.io/npm/v/@appium/linux-driver.svg)](https://npmjs.org/package/@appium/linux-driver)
+[![Downloads](http://img.shields.io/npm/dm/@appium/linux-driver.svg)](https://npmjs.org/package/@appium/linux-driver)
+[![Release](https://github.com/appium/appium-linux-driver/actions/workflows/publish.js.yml/badge.svg)](https://github.com/appium/appium-linux-driver/actions/workflows/publish.js.yml)
+
+</div>
+
+---
+
+<p align="center"><b>
+   <a href="https://appium.github.io/appium-linux-driver/">Documentation</a> |
+   <a href="https://appium.github.io/appium-linux-driver/latest/getting-started/">Get Started</a> |
+   <a href="https://github.com/appium/appium-linux-driver/blob/master/CHANGELOG.md">Changelog</a>
+</b></p>
+
+---
+
+This is a black-box Appium driver for automating native and hybrid Linux desktop applications. It
+reads and drives apps through [AT-SPI2](https://www.freedesktop.org/wiki/Accessibility/AT-SPI2/),
+so it works with GTK, Qt and Electron apps on GNOME and KDE, on Wayland as well as X11.
 
 ```bash
 appium driver install --source=npm @appium/linux-driver
@@ -20,9 +45,6 @@ appium driver doctor linux
 }
 ```
 
-Documentation: <https://appium.github.io/appium-linux-driver>. See the [overview](docs/overview.md) for how it works
-and what is supported, and [contributing](docs/contributing.md) to build and test it.
+## Documentation
 
-## License
-
-Apache-2.0
+You can access the documentation here: [**https://appium.github.io/appium-mac2-driver**](https://appium.github.io/appium-mac2-driver)
