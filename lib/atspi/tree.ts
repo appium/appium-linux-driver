@@ -1,7 +1,6 @@
 import {DOMImplementation, XMLSerializer} from '@xmldom/xmldom';
 import type {Document, Element} from '@xmldom/xmldom';
 
-import {ALL_FIELDS} from './walker.js';
 import type {NodeFields, NodeInfo} from './walker.js';
 
 /** States that are exposed as `true`/`false` attributes for convenient XPath queries */
@@ -16,14 +15,11 @@ const STATE_ATTRIBUTES: readonly string[] = [...BOOLEAN_STATES, 'states'];
  * @returns The fields to pass to `walkTree`
  */
 export function getFieldsForAttributes(attributes: ReadonlySet<string> | 'all'): NodeFields {
-  if (attributes === 'all') {
-    return ALL_FIELDS;
-  }
-  const hasAnyAttribute = (names: readonly string[]) => names.some((n) => attributes.has(n));
+  const hasAnyAttribute = (names: readonly string[]) => attributes === 'all' || names.some((n) => attributes.has(n));
   return {
     props: hasAnyAttribute(PROP_ATTRIBUTES),
     states: hasAnyAttribute(STATE_ATTRIBUTES),
-    interfaces: attributes.has('interfaces'),
+    interfaces: hasAnyAttribute(['interfaces']),
   };
 }
 
@@ -90,6 +86,17 @@ export function buildDocument(tree: NodeInfo): TreeDocument {
   const root = build(tree);
   doc.appendChild(root);
   return {doc, nodes, root};
+}
+
+/** @returns The node and its descendants in document order */
+export function listNodes(tree: NodeInfo): NodeInfo[] {
+  const nodes: NodeInfo[] = [];
+  const add = (node: NodeInfo): void => {
+    nodes.push(node);
+    node.children.forEach(add);
+  };
+  add(tree);
+  return nodes;
 }
 
 /** Indented XML, as returned by `getPageSource` */

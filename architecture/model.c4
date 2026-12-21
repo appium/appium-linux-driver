@@ -18,7 +18,7 @@ model {
       metadata { paths 'lib/element-registry.ts' }
     }
     atspi = component 'atspi' {
-      description 'AT-SPI client: D-Bus transport, tree walking, XML page source, locator strategies, element operations and the applications (launching, finding, terminating)'
+      description 'AT-SPI client: D-Bus transport, tree walking, XML page source, locator strategies (XPath runs in a child process with limits), element operations and the applications (launching, finding, terminating)'
       metadata { paths 'lib/atspi/**' }
     }
     locators = component 'locators' {

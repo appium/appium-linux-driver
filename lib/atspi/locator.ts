@@ -24,7 +24,8 @@ export function selectNodes(tree: TreeDocument, expression: string, excludeRoot 
   } catch (e) {
     throw new InvalidLocatorError((e as Error).message, {selector: expression, strategy: 'xpath'});
   }
-  const infos: NodeInfo[] = [];
+  // A sequence can repeat a node without limit, e.g. `for $i in 1 to 1000000 return /*`
+  const infos = new Set<NodeInfo>();
   for (const item of result) {
     if (!isNode(item)) {
       throw new InvalidLocatorError(`The expression must select nodes, but it evaluated to a ${typeof item} value`, {
@@ -34,10 +35,10 @@ export function selectNodes(tree: TreeDocument, expression: string, excludeRoot 
     }
     const info = tree.nodes.get(item as unknown as Element);
     if (info && !(excludeRoot && (item as unknown) === tree.root)) {
-      infos.push(info);
+      infos.add(info);
     }
   }
-  return infos;
+  return [...infos];
 }
 
 function isNode(item: unknown): item is Node {

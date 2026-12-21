@@ -16,7 +16,7 @@ The ranking is relative: absolute times depend on the application, the toolkit a
 |`-linux predicate string`|⭐⭐⭐⭐⭐|Same as `name`; the cost is that of the properties it looks at|
 |`-linux class chain`|⭐⭐⭐⭐⭐|Same as the predicate for `**/*[...]`|
 |Predicate or class chain with a `role` condition|⭐⭐⭐⭐|Reads the role of every element first, which does not always pay off, see below|
-|`xpath`|⭐⭐|Builds the XML of the whole tree before it evaluates anything|
+|`xpath`|⭐⭐|Builds the XML of the whole tree before it evaluates anything, in a separate process|
 
 ## What decides the time
 

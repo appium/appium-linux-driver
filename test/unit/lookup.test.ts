@@ -1,14 +1,18 @@
 import assert from 'node:assert/strict';
-import {describe, it} from 'node:test';
+import {after, describe, it} from 'node:test';
 
 import {ElementGoneError, prepareLookup, readPageSource} from '../../lib/atspi/lookup.js';
 import {getRefPath} from '../../lib/atspi/transport.js';
+import {XPathRunner} from '../../lib/atspi/xpath-runner.js';
 import {InvalidLocatorError} from '../../lib/locators/index.js';
 import {FakeTransport, createCalculatorApp, createRef} from '../helpers/fake-transport.js';
 
+const xpath = new XPathRunner();
 const scope = {appRef: createRef('/root'), window: null};
 const paths = async (t: FakeTransport, strategy: string, selector: string, first = false) =>
-  (await prepareLookup(t, strategy, selector, {first})(scope)).map((r) => getRefPath(r));
+  (await prepareLookup(t, xpath, strategy, selector, {first})(scope)).map((r) => getRefPath(r));
+
+after(() => xpath.close());
 
 describe('prepareLookup', () => {
   it('gives the same matches for the XPath and the lazy form of a locator', async () => {
@@ -26,14 +30,17 @@ describe('prepareLookup', () => {
 
   it('rejects an unknown strategy and a malformed selector before reading anything', () => {
     const t = new FakeTransport(createCalculatorApp());
-    assert.throws(() => prepareLookup(t, 'css selector', 'a'), /Invalid 'css selector' locator: .*one of: xpath/);
-    assert.throws(() => prepareLookup(t, '-linux class chain', 'a//b'), InvalidLocatorError);
+    assert.throws(
+      () => prepareLookup(t, xpath, 'css selector', 'a'),
+      /Invalid 'css selector' locator: .*one of: xpath/,
+    );
+    assert.throws(() => prepareLookup(t, xpath, '-linux class chain', 'a//b'), InvalidLocatorError);
     assert.deepEqual(t.calls, []);
   });
 
   it('reports a malformed XPath when the lookup runs', async () => {
     const t = new FakeTransport(createCalculatorApp());
-    await assert.rejects(async () => await prepareLookup(t, 'xpath', '//[')(scope), InvalidLocatorError);
+    await assert.rejects(async () => await prepareLookup(t, xpath, 'xpath', '//[')(scope), InvalidLocatorError);
   });
 
   it('searches below the context element only, and says when it is gone', async () => {
@@ -43,7 +50,7 @@ describe('prepareLookup', () => {
       ['xpath', './button'],
       ['-linux class chain', 'button'],
     ] as const) {
-      const found = await prepareLookup(t, strategy, selector)({...scope, context});
+      const found = await prepareLookup(t, xpath, strategy, selector)({...scope, context});
       assert.deepEqual(
         found.map((r) => getRefPath(r)),
         ['/b7', '/bplus'],
@@ -56,7 +63,7 @@ describe('prepareLookup', () => {
       ['name', '7'],
     ] as const) {
       await assert.rejects(
-        async () => await prepareLookup(new FakeTransport(nodes), strategy, selector)({...scope, context}),
+        async () => await prepareLookup(new FakeTransport(nodes), xpath, strategy, selector)({...scope, context}),
         ElementGoneError,
       );
     }
@@ -68,7 +75,7 @@ describe('prepareLookup from an element', () => {
     const t = new FakeTransport(createCalculatorApp());
     const context = createRef('/panel');
     const find = async (selector: string) =>
-      (await prepareLookup(t, '-linux class chain', selector)({...scope, context})).map((r) => getRefPath(r));
+      (await prepareLookup(t, xpath, '-linux class chain', selector)({...scope, context})).map((r) => getRefPath(r));
     assert.deepEqual(await find('**/button/..'), []);
     assert.deepEqual(await find('**/button/^*'), []);
   });

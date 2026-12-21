@@ -16,12 +16,15 @@ import {connectAtspi, enableAccessibility} from './transport.js';
 import type {AtspiTransport, ObjectRef} from './transport.js';
 import {findWindowOf, listWindows} from './windows.js';
 import type {WindowInfo} from './windows.js';
+import {XPathRunner} from './xpath-runner.js';
 
 /**
  * A connection to the accessibility bus and the operations on it. The bus itself stays inside: callers hold
  * the session and the opaque references to accessible objects, and never see how they are talked to.
  */
 export class AtspiSession {
+  private readonly xpath = new XPathRunner();
+
   /**
    * @param a11y - Calls on the AT-SPI bus
    * @param session - Calls on the session bus
@@ -42,6 +45,7 @@ export class AtspiSession {
 
   /** Closes the connections; the session cannot be used afterwards */
   close(): void {
+    this.xpath.close();
     this.a11y.close();
     this.session.close();
   }
@@ -77,7 +81,7 @@ export class AtspiSession {
     selector: string,
     options: LookupOptions = {},
   ): (scope: LookupScope) => Promise<ObjectRef[]> {
-    return prepareLookup(this.a11y, strategy, selector, options);
+    return prepareLookup(this.a11y, this.xpath, strategy, selector, options);
   }
 
   /** @see readPageSource */

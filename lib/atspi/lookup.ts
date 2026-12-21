@@ -1,13 +1,13 @@
-import {InvalidLocatorError, collectRequestedAttributes} from '../locators/index.js';
+import {InvalidLocatorError} from '../locators/index.js';
 import {isGoneError} from './element-ops.js';
 import {searchTree} from './lazy-search.js';
-import {selectNodes} from './locator.js';
 import {SUPPORTED_STRATEGIES, buildLazyQuery} from './strategies.js';
 import type {LazyQuery} from './strategies.js';
 import type {AtspiTransport, ObjectRef} from './transport.js';
 import {buildDocument, getFieldsForAttributes, serializePretty} from './tree.js';
 import {walkTree} from './walker.js';
 import {listScopeChildren, walkWindowScope} from './windows.js';
+import type {XPathRunner} from './xpath-runner.js';
 
 /** Where a lookup or the page source reads */
 export interface LookupScope {
@@ -39,6 +39,7 @@ export class ElementGoneError extends Error {
  * Parses the locator once, so that a lookup can be repeated without parsing it again.
  *
  * @param t - The AT-SPI bus transport
+ * @param xpath - Evaluates the `xpath` strategy
  * @param strategy - Locator strategy, one of `SUPPORTED_STRATEGIES`
  * @param selector - Locator value
  * @param options - Early exit and warning hook
@@ -48,13 +49,14 @@ export class ElementGoneError extends Error {
  */
 export function prepareLookup(
   t: AtspiTransport,
+  xpath: XPathRunner,
   strategy: string,
   selector: string,
   options: LookupOptions = {},
 ): (scope: LookupScope) => Promise<ObjectRef[]> {
   let read: (scope: LookupScope) => Promise<ObjectRef[]>;
   if (strategy === 'xpath') {
-    read = createXPathLookup(t, selector, options);
+    read = createXPathLookup(t, xpath, selector, options);
   } else {
     const query = buildLazyQuery(strategy, selector);
     if (!query) {
@@ -110,17 +112,18 @@ function createLazyLookup(
 /** Builds the XML document of the scope, but reads only the attributes that the expression looks at */
 function createXPathLookup(
   t: AtspiTransport,
+  xpath: XPathRunner,
   expression: string,
   options: LookupOptions,
 ): (scope: LookupScope) => Promise<ObjectRef[]> {
-  // Every skipped group of attributes saves a D-Bus call per node
-  const fields = getFieldsForAttributes(collectRequestedAttributes(expression));
   const {onWarning} = options;
   return async ({appRef, window, context}) => {
+    // Every skipped group of attributes saves a D-Bus call per node
+    const walkOptions = {fields: getFieldsForAttributes(await xpath.readAttributes(expression)), onWarning};
     const tree = context
-      ? await walkTree(t, context, {fields, onWarning})
-      : await walkWindowScope(t, appRef, window, {fields, onWarning});
-    const found = selectNodes(buildDocument(tree), expression, Boolean(context)).map((n) => n.ref);
+      ? await walkTree(t, context, walkOptions)
+      : await walkWindowScope(t, appRef, window, walkOptions);
+    const found = await xpath.select(tree, expression, Boolean(context));
     return options.first ? found.slice(0, 1) : found;
   };
 }
