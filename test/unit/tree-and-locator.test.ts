@@ -1,22 +1,23 @@
 import assert from 'node:assert/strict';
 import {describe, it} from 'node:test';
 
-import {getFieldsForAttributes, getRoleTag, listNodes, serializePretty, toXmlNode} from '../../lib/atspi/tree.js';
+import {getFieldsForAttributes, getRoleTag, listNodes, serializePretty, buildXmlNode} from '../../lib/atspi/tree.js';
 import {walkTree} from '../../lib/atspi/walker.js';
 import type {NodeInfo} from '../../lib/atspi/walker.js';
-import {buildDocument, collectRequestedAttributes} from '../../lib/locators/index.js';
+import {buildDocument} from '../../lib/locators/index.js';
 import {selectElements} from '../../lib/locators/xpath-select.js';
+import {collectRequestedAttributes} from '../../lib/locators/xpath.js';
 import {FakeTransport, createCalculatorApp, createRef} from '../helpers/fake-transport.js';
 
 async function loadCalculator() {
   return await walkTree(new FakeTransport(createCalculatorApp()), createRef('/root'));
 }
 
-const writeSource = (tree: NodeInfo) => serializePretty(buildDocument(toXmlNode(tree)).doc);
+const writeSource = (tree: NodeInfo) => serializePretty(buildDocument(buildXmlNode(tree)).doc);
 
 function selectNodes(tree: NodeInfo, expression: string, excludeRoot = false): NodeInfo[] {
   const nodes = listNodes(tree);
-  return selectElements(buildDocument(toXmlNode(tree)), expression, excludeRoot).map((position) => nodes[position]);
+  return selectElements(buildDocument(buildXmlNode(tree)), expression, excludeRoot).map((position) => nodes[position]);
 }
 
 describe('getRoleTag', () => {

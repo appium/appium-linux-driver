@@ -69,6 +69,13 @@ describe('prepareLookup', () => {
   });
 });
 
+describe('prepareLookup errors', () => {
+  it('reports a locator error from an element as such, whatever its selector says', async () => {
+    const lookUp = prepareLookup(new FakeTransport(createCalculatorApp()), xpath, 'xpath', ".//a[@name='Disconnected'");
+    await assert.rejects(async () => await lookUp({...scope, context: createRef('/panel')}), InvalidLocatorError);
+  });
+});
+
 describe('prepareLookup from an element', () => {
   it('never returns the element itself', async () => {
     const t = new FakeTransport(createCalculatorApp());

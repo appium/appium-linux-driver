@@ -44,8 +44,8 @@ selected window closed, lookups fail with `no such window` until `switchToWindow
 
 - A lookup and the page source read at most 50,000 elements; elements beyond that are not seen, and only a debug message
   says so.
-- XPath expressions are parsed and evaluated in a child process, one per session. An evaluation that takes longer than
-  10 seconds or needs more than 512 MB of memory, the elements included, is stopped and fails with `invalid selector`.
-  The limits do not cover reading the tree.
+- XPath expressions are parsed and evaluated in a child process, one per session, which ends after a minute without use.
+  An evaluation that takes longer than 10 seconds or needs more than 512 MB of memory, the elements included, is stopped
+  and fails with `invalid selector`. The limits do not cover reading the tree.
 - Regular expressions of `MATCHES` run inside the Appium server and are not time-limited, so they are as trusted as the
   client that sends them.

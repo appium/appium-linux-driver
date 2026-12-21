@@ -11,6 +11,8 @@ export interface XPathLimits {
   timeoutMs: number;
   /** Old-space heap of the process, which holds the tree too */
   heapMb: number;
+  /** How long an unused process is kept */
+  idleTimeoutMs?: number;
 }
 
 /** What the process is asked: the attributes of an expression, or the nodes that it selects */
@@ -38,6 +40,7 @@ export class XPathRunner {
   private child: ChildProcess | null = null;
   private queue: Promise<unknown> = Promise.resolve();
   private closed = false;
+  private idleTimer: NodeJS.Timeout | undefined;
   /** The tree that the process holds as a document */
   private sentTree: string | null = null;
   private readonly attributes = new LRUCache<string, ReadonlySet<string> | 'all'>({
@@ -69,10 +72,8 @@ export class XPathRunner {
    */
   async select(tree: XmlNode, expression: string, excludeRoot = false): Promise<number[]> {
     const json = JSON.stringify(tree);
-    const reply = await this.takeTurn(async () => {
-      const unchanged = this.child?.connected && json === this.sentTree;
-      return await this.exchange({expression, select: {tree: unchanged ? null : json, excludeRoot}}, json);
-    });
+    const request = {expression, select: {tree: json, excludeRoot}};
+    const reply = await this.takeTurn(async () => await this.exchange(request));
     return (reply as {positions: number[]}).positions;
   }
 
@@ -93,20 +94,27 @@ export class XPathRunner {
     return await turn;
   }
 
-  /** @param tree - What the process holds after this request */
-  private async exchange(request: XPathRequest, tree?: string): Promise<XPathReply> {
+  private async exchange(request: XPathRequest): Promise<XPathReply> {
+    clearTimeout(this.idleTimer);
     const child = await this.start();
-    child.send(request);
+    const {expression, select} = request;
+    const tree = select?.tree;
+    // Decided only now: a new process holds no document
+    child.send(tree && tree === this.sentTree ? {expression, select: {...select, tree: null}} : request);
     const outcome = await receive(child, this.limits.timeoutMs);
-    const fail = (reason: string) => new InvalidLocatorError(reason, {selector: request.expression, strategy: 'xpath'});
-    if (typeof outcome === 'string') {
+    const fail = (reason: string) => new InvalidLocatorError(reason, {selector: expression, strategy: 'xpath'});
+    if (outcome === 'timeout') {
+      this.stop();
+      throw fail(`the evaluation takes longer than ${this.limits.timeoutMs} ms`);
+    }
+    if ('end' in outcome) {
       this.stop();
       this.checkOpen();
-      throw fail(
-        outcome === 'timeout'
-          ? `the evaluation takes longer than ${this.limits.timeoutMs} ms`
-          : `the evaluation needs more than ${this.limits.heapMb} MB of memory, or crashed`,
-      );
+      // Anything else, such as the OOM killer of the system, is not the fault of the expression
+      if (!OUT_OF_MEMORY_ENDS.includes(outcome.end)) {
+        throw new Error(`Cannot evaluate XPath: the process ended with ${outcome.end}`);
+      }
+      throw fail(`the evaluation needs more than ${this.limits.heapMb} MB of memory, or crashed (${outcome.end})`);
     }
     const reply = outcome.message as XPathReply;
     if ('failure' in reply) {
@@ -114,6 +122,7 @@ export class XPathRunner {
       throw new Error(`Cannot evaluate XPath: ${reply.failure}`);
     }
     this.sentTree = tree ?? this.sentTree;
+    this.idleTimer = setTimeout(() => this.stop(), this.limits.idleTimeoutMs ?? IDLE_TIMEOUT_MS).unref();
     if ('invalid' in reply) {
       throw fail(reply.invalid);
     }
@@ -123,14 +132,17 @@ export class XPathRunner {
   /** @returns The running process, started if there is none */
   private async start(): Promise<ChildProcess> {
     this.checkOpen();
-    if (this.child?.connected) {
+    if (this.child?.connected && this.child.exitCode === null && this.child.signalCode === null) {
       return this.child;
     }
     this.stop();
     const child = fork(new URL('./xpath-process.js', import.meta.url), [], {
-      // Through the shell, as Node cannot turn off the core dump that running out of memory would write
+      // Through the shell, as Node cannot keep its memory out of the core dump that running out of it writes;
+      // the filter also applies when the dump goes to a program, which the size limit does not
       execPath: '/bin/sh',
-      execArgv: ['-c', 'ulimit -c 0; exec "$0" "$@"', process.execPath, `--max-old-space-size=${this.limits.heapMb}`],
+      execArgv: ['-c', DUMPLESS_EXEC, process.execPath, `--max-old-space-size=${this.limits.heapMb}`],
+      // Some heap options there would override the limit
+      env: {...process.env, NODE_OPTIONS: ''},
       // Copies strings as they are, and keeps sets
       serialization: 'advanced',
       // A crashing process would dump its heap statistics into the server log
@@ -143,15 +155,17 @@ export class XPathRunner {
     child.channel?.unref();
     this.child = child;
     // The first message only says that the process is ready
-    if (typeof (await receive(child, START_TIMEOUT_MS)) === 'string') {
+    const ready = await receive(child, START_TIMEOUT_MS);
+    if (ready === 'timeout' || 'end' in ready) {
       this.stop();
       this.checkOpen();
-      throw new Error('Cannot start the XPath process');
+      throw new Error(`Cannot start the XPath process: ${ready === 'timeout' ? 'it is not ready' : ready.end}`);
     }
     return child;
   }
 
   private stop(): void {
+    clearTimeout(this.idleTimer);
     this.child?.kill('SIGKILL');
     this.child = null;
     this.sentTree = null;
@@ -166,20 +180,32 @@ export class XPathRunner {
 
 const DEFAULT_LIMITS: XPathLimits = {timeoutMs: 10_000, heapMb: 512};
 const START_TIMEOUT_MS = 30_000;
+const IDLE_TIMEOUT_MS = 60_000;
+const DUMPLESS_EXEC = 'ulimit -c 0; echo 0 > /proc/self/coredump_filter; exec "$0" "$@"';
+/** How a process ends when V8 cannot allocate */
+const OUT_OF_MEMORY_ENDS = ['SIGABRT', 'SIGTRAP', 'exit code 134'];
 /** Total length of the expressions whose attributes are remembered */
 const ATTRIBUTE_CACHE_SIZE = 100_000;
 
-/** @returns The next message of the process, or why there is none */
-async function receive(child: ChildProcess, timeoutMs: number): Promise<{message: unknown} | 'exit' | 'timeout'> {
+type Outcome = {message: unknown} | {end: string} | 'timeout';
+
+/** @returns The next message of the process, how it ended first, or that neither happened in time */
+async function receive(child: ChildProcess, timeoutMs: number): Promise<Outcome> {
   return await new Promise((resolve) => {
-    const finish = (outcome: {message: unknown} | 'exit' | 'timeout') => {
+    const finish = (outcome: Outcome) => {
       clearTimeout(timer);
-      child.off('message', onMessage).off('exit', onExit).off('error', onExit);
+      child.off('message', onMessage).off('exit', onExit).off('error', onError);
       resolve(outcome);
     };
     const onMessage = (message: unknown) => finish({message});
-    const onExit = () => finish('exit');
+    const onExit = (code: number | null, signal: string | null) => finish({end: signal ?? `exit code ${code}`});
+    const onError = (error: Error) => {
+      // A process that was started reports its end with `exit`
+      if (child.pid === undefined) {
+        finish({end: error.message});
+      }
+    };
     const timer = setTimeout(() => finish('timeout'), timeoutMs);
-    child.on('message', onMessage).on('exit', onExit).on('error', onExit);
+    child.on('message', onMessage).on('exit', onExit).on('error', onError);
   });
 }

@@ -45,7 +45,7 @@ export const matchesRoleName = (roleName: string, selector: string): boolean =>
   roleName === resolveRoleName(selector) || getRoleTag(roleName) === getRoleTag(resolveRoleName(selector));
 
 /** @returns The XML form of an accessibility tree; see docs/reference/element-attributes.md */
-export function toXmlNode(info: NodeInfo): XmlNode {
+export function buildXmlNode(info: NodeInfo): XmlNode {
   const {fields, states} = info;
   // Attributes of data that the walk skipped are left out, so they cannot show up as misleading empty values
   const attributes: Record<string, string> = {
@@ -58,7 +58,7 @@ export function toXmlNode(info: NodeInfo): XmlNode {
     }),
     ...(fields.interfaces && {interfaces: info.interfaces.join(' ')}),
   };
-  return {tag: getRoleTag(info.roleName), attributes, children: info.children.map(toXmlNode)};
+  return {tag: getRoleTag(info.roleName), attributes, children: info.children.map(buildXmlNode)};
 }
 
 /** @returns The node and its descendants in document order */

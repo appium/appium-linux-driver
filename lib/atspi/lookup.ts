@@ -5,7 +5,7 @@ import {searchTree} from './lazy-search.js';
 import {SUPPORTED_STRATEGIES, buildLazyQuery} from './strategies.js';
 import type {LazyQuery} from './strategies.js';
 import type {AtspiTransport, ObjectRef} from './transport.js';
-import {getFieldsForAttributes, listNodes, serializePretty, toXmlNode} from './tree.js';
+import {getFieldsForAttributes, listNodes, serializePretty, buildXmlNode} from './tree.js';
 import {walkTree} from './walker.js';
 import {listScopeChildren, walkWindowScope} from './windows.js';
 
@@ -70,7 +70,9 @@ export function prepareLookup(
     try {
       return await read(scope);
     } catch (e) {
-      throw scope.context && isGoneError(e) ? new ElementGoneError() : e;
+      // The message of a locator error quotes the selector, which may look like that of a vanished object
+      const isGone = scope.context && !(e instanceof InvalidLocatorError) && isGoneError(e);
+      throw isGone ? new ElementGoneError() : e;
     }
   };
 }
@@ -88,7 +90,7 @@ export async function readPageSource(
   onWarning?: (message: string) => void,
 ): Promise<string> {
   return serializePretty(
-    buildDocument(toXmlNode(await walkWindowScope(t, scope.appRef, scope.window, {onWarning}))).doc,
+    buildDocument(buildXmlNode(await walkWindowScope(t, scope.appRef, scope.window, {onWarning}))).doc,
   );
 }
 
@@ -125,7 +127,7 @@ function createXPathLookup(
     const tree = context
       ? await walkTree(t, context, walkOptions)
       : await walkWindowScope(t, appRef, window, walkOptions);
-    const positions = await xpath.select(toXmlNode(tree), expression, Boolean(context));
+    const positions = await xpath.select(buildXmlNode(tree), expression, Boolean(context));
     const nodes = listNodes(tree);
     const found = positions.map((position) => nodes[position].ref);
     return options.first ? found.slice(0, 1) : found;

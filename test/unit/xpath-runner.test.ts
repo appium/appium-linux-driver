@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
+import {execFileSync, spawn} from 'node:child_process';
+import {once} from 'node:events';
 import {after, describe, it} from 'node:test';
+import {setTimeout as sleep} from 'node:timers/promises';
 
 import {InvalidLocatorError, XPathRunner} from '../../lib/locators/index.js';
 import type {XmlNode} from '../../lib/locators/index.js';
@@ -11,6 +14,10 @@ const NESTED_PATHS = '//*[count(//*/(//*/(//*/1))) = 0]';
 const NESTED_REPLACE = `//*[string-length(${'replace('.repeat(9)}'aaaaaaaaaa'${",'a','aaaaaaaaaa')".repeat(9)}) = 0]`;
 const HUGE_STRING = "//*[string-length(string-join((1 to 100000000) ! 'aaaaaaaaaaaaaaaaaaaaaaaa')) = 0]";
 const BACKTRACKING = `//*[replace('${'a'.repeat(40)}!', '^(a+)+$', 'x') = '']`;
+
+/** @returns The XPath process that `parent` started last */
+const findChild = (parent = process.pid): number =>
+  Number(execFileSync('pgrep', ['-n', '-P', String(parent), '-f', 'xpath-process']).toString());
 
 describe('XPathRunner', () => {
   const runners: XPathRunner[] = [];
@@ -42,8 +49,10 @@ describe('XPathRunner', () => {
     await assert.rejects(runner.select(tree, 'count(//*)'), /must select nodes/);
     await assert.rejects(
       runner.select(tree, "error((), string-join((1 to 100000) ! 'a'))"),
-      (e: InvalidLocatorError) => e.reason.length <= 2000,
+      (e: InvalidLocatorError) => e.reason.length <= 2010,
     );
+    // What is wrong follows the quoted expression, so it survives the clipping
+    await assert.rejects(runner.select(tree, `//*[@name='${'a'.repeat(3000)}' and ]`), /XPST0003/);
   });
 
   it('stops an expression that needs too much memory, and goes on with the next one', async () => {
@@ -75,6 +84,59 @@ describe('XPathRunner', () => {
     const runner = createRunner({timeoutMs: 1000, heapMb: 512});
     assert.deepEqual(await runner.readAttributes('//*[@name]'), new Set(['name']));
     await assert.rejects(runner.readAttributes(`//*[(${'1,'.repeat(1_000_000)}1)]`), InvalidLocatorError);
+  });
+
+  it('keeps the limit whatever NODE_OPTIONS says', async () => {
+    const before = process.env.NODE_OPTIONS;
+    process.env.NODE_OPTIONS = '--max-old-space-size-percentage=50';
+    try {
+      const runner = createRunner({timeoutMs: 30_000, heapMb: 128});
+      // Finite, so that it succeeds if the option wins
+      await assert.rejects(runner.select(tree, '//*[reverse(1 to 3000000)[1] = 0]'), /needs more than 128 MB/);
+    } finally {
+      process.env.NODE_OPTIONS = before ?? '';
+    }
+  });
+
+  it('does not blame the expression for a process that was killed', async () => {
+    const runner = createRunner();
+    await select(runner, '/*');
+    const running = assert.rejects(
+      runner.select(tree, BACKTRACKING),
+      (e: Error) => !(e instanceof InvalidLocatorError) && /ended with SIGKILL/.test(e.message),
+    );
+    setTimeout(() => process.kill(findChild(), 'SIGKILL'), 500);
+    await running;
+  });
+
+  it('ends an unused process, and starts another when needed', async () => {
+    const runner = createRunner({timeoutMs: 10_000, heapMb: 128, idleTimeoutMs: 200});
+    await select(runner, '/*');
+    const first = findChild();
+    await sleep(1000);
+    assert.throws(() => process.kill(first, 0));
+    assert.deepEqual(await select(runner, '/*'), [0]);
+  });
+
+  it('leaves no process behind when the server is killed during an evaluation', async () => {
+    const module = new URL('../../lib/locators/index.js', import.meta.url).href;
+    const script = `
+      import {XPathRunner} from ${JSON.stringify(module)};
+      const runner = new XPathRunner();
+      const tree = {tag: 'a', attributes: {}, children: []};
+      await runner.select(tree, '/*');
+      runner.select(tree, ${JSON.stringify(BACKTRACKING)}).catch(() => {});
+      process.stdout.write('busy');
+    `;
+    const server = spawn(process.execPath, ['--input-type=module', '-e', script], {
+      stdio: ['ignore', 'pipe', 'ignore'],
+    });
+    await once(server.stdout, 'data');
+    await sleep(500);
+    const child = findChild(server.pid);
+    server.kill('SIGKILL');
+    await sleep(2500);
+    assert.throws(() => process.kill(child, 0));
   });
 
   it('stops a running expression when it is closed', async () => {

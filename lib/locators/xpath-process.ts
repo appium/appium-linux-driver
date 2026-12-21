@@ -1,4 +1,6 @@
 /** Entry point of the child process of `XPathRunner` */
+import {Worker} from 'node:worker_threads';
+
 import {InvalidLocatorError} from './errors.js';
 import {buildDocument} from './xml-document.js';
 import type {XmlDocument, XmlNode} from './xml-document.js';
@@ -12,6 +14,7 @@ const MAX_REASON_LENGTH = 2000;
 /** The last tree, kept so that lookups on an unchanged screen do not build it again */
 let loaded: XmlDocument | null = null;
 
+new Worker(new URL('./xpath-watchdog.js', import.meta.url), {workerData: process.ppid}).unref();
 process.on('message', (request: XPathRequest) => {
   process.send?.(answer(request));
 });
@@ -30,7 +33,13 @@ function answer({expression, select}: XPathRequest): XPathReply {
     return {positions: selectElements(loaded as XmlDocument, expression, select.excludeRoot)};
   } catch (e) {
     return e instanceof InvalidLocatorError
-      ? {invalid: e.reason.slice(0, MAX_REASON_LENGTH)}
-      : {failure: (e as Error).message.slice(0, MAX_REASON_LENGTH)};
+      ? {invalid: clipReason(e.reason)}
+      : {failure: clipReason((e as Error).message)};
   }
+}
+
+/** Keeps both ends: fontoxpath quotes the expression first and says what is wrong after it */
+function clipReason(reason: string): string {
+  const half = MAX_REASON_LENGTH / 2;
+  return reason.length <= MAX_REASON_LENGTH ? reason : `${reason.slice(0, half)}\n...\n${reason.slice(-half)}`;
 }
