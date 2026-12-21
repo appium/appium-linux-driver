@@ -12,7 +12,8 @@ cargo build --locked --workspace --manifest-path native/Cargo.toml
 export APPIUM_LINUX_HELPER="${CARGO_TARGET_DIR:-$PWD/native/target}/debug/appium-linux-helper"
 export APPIUM_LINUX_STREAMER="${CARGO_TARGET_DIR:-$PWD/native/target}/debug/appium-linux-streamer"
 npx appium driver install --source=local "$PWD"
-npx appium --address "$APPIUM_TEST_SERVER_HOST" --port "$APPIUM_TEST_SERVER_PORT" >/tmp/appium.log 2>&1 &
+# Not through npx, whose PID is not the server's: killing it would leave the server running
+node_modules/.bin/appium --address "$APPIUM_TEST_SERVER_HOST" --port "$APPIUM_TEST_SERVER_PORT" >/tmp/appium.log 2>&1 &
 server_pid=$!
 trap 'kill "$server_pid" 2>/dev/null || true' EXIT
 
