@@ -21,10 +21,11 @@ function createDriver(fake: FakeTransport): LinuxDriver {
 
 const createApp = () =>
   new FakeTransport([
-    {path: '/root', role: ROLE.application, children: ['/field', '/label', '/button']},
+    {path: '/root', role: ROLE.application, children: ['/field', '/label', '/button', '/dead-button']},
     {path: '/field', role: ROLE.text, text: 'ab', interfaces: ['Text', 'EditableText']},
     {path: '/label', role: ROLE.label, name: 'plain'},
     {path: '/button', role: ROLE.pushButton, actions: ['click']},
+    {path: '/dead-button', role: ROLE.pushButton, actions: ['click'], failsActions: true},
   ]);
 
 describe('element commands', () => {
@@ -65,6 +66,14 @@ describe('element commands', () => {
       async () => await driver.click(driver.elements.register(createRef('/label'))),
       /no AT-SPI action/,
     );
+  });
+
+  it('reports a click whose action failed', async () => {
+    const driver = createDriver(createApp());
+    await assert.rejects(async () => await driver.click(driver.elements.register(createRef('/dead-button'))), {
+      error: 'element not interactable',
+      message: /action 'click' failed/,
+    });
   });
 });
 

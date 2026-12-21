@@ -60,19 +60,25 @@ export async function active(this: LinuxDriver): Promise<Element> {
  *
  * @param elementId - The element to click
  * @throws {errors.NotImplementedError} If the element exposes no action; click it with a pointer action instead
+ * @throws {errors.ElementNotInteractableError} If the application reports that the action failed
  */
 export async function click(this: LinuxDriver, elementId: string): Promise<void> {
   const {atspi} = this.requireApp();
   const ref = this.elements.resolve(elementId);
-  const done = await runGuarded(async () => await atspi.clickViaAction(ref));
-  const settleMs = (this.opts.clickSettleDelay as number | undefined) ?? 0;
-  if (done !== null && settleMs > 0) {
-    await new Promise((resolve) => setTimeout(resolve, settleMs));
-  }
-  if (done === null) {
+  const result = await runGuarded(async () => await atspi.clickViaAction(ref));
+  if (result === null) {
     throw new errors.NotImplementedError(
       `The element exposes no AT-SPI action. Click it with a W3C pointer action instead, which needs the native helper.`,
     );
+  }
+  if (!result.succeeded) {
+    throw new errors.ElementNotInteractableError(
+      `The application reports that the AT-SPI action '${result.action}' failed, as it may for a disabled element`,
+    );
+  }
+  const settleMs = (this.opts.clickSettleDelay as number | undefined) ?? 0;
+  if (settleMs > 0) {
+    await new Promise((resolve) => setTimeout(resolve, settleMs));
   }
 }
 

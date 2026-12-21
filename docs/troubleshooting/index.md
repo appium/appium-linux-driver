@@ -63,6 +63,12 @@ Typical for Chromium/Electron without `--force-renderer-accessibility`. See
 
 The widget has no accessibility action. On KDE and on GNOME with the [extension](../guides/compositor-setup.md#gnome-shell-extension), click it with a W3C pointer action, see [Pointer input](../guides/pointer-input.md#mouse); that needs the native helper.
 
+## Clicks fail with "the AT-SPI action ... failed"
+
+The application rejected the click, for example because the element is disabled (GTK 4 does this). Wait until the
+element is enabled before clicking it. Note that some toolkits, such as GTK 3, report success for a disabled element
+and do nothing.
+
 ## State read right after a click is stale
 
 AT-SPI actions are queued in the application's main loop; the click command returns before the app has handled

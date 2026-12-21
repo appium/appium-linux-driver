@@ -10,7 +10,7 @@ import {
   readElementText,
 } from './attributes.js';
 import {clickViaAction, getExtents, getText, grabFocus, setTextContents} from './element-ops.js';
-import type {Rect} from './element-ops.js';
+import type {ClickResult, Rect} from './element-ops.js';
 import {prepareLookup, readPageSource} from './lookup.js';
 import type {LookupOptions, LookupScope} from './lookup.js';
 import {connectAtspi, enableAccessibility} from './transport.js';
@@ -104,8 +104,8 @@ export class AtspiSession {
     return await getExtents(this.a11y, ref, coordType);
   }
 
-  /** @returns The name of the click-like action that was run, or null if the element has none */
-  async clickViaAction(ref: ObjectRef): Promise<string | null> {
+  /** @returns The click-like action that was run, or null if the element has none */
+  async clickViaAction(ref: ObjectRef): Promise<ClickResult | null> {
     return await clickViaAction(this.a11y, ref);
   }
 

@@ -14,6 +14,13 @@ export interface Rect {
 /** AT-SPI `CoordType`. Under Wayland SCREEN is not a real global space, so WINDOW is the useful one */
 export const CoordType = {Screen: 0, Window: 1, Parent: 2} as const;
 
+/** The action that a click ran */
+export interface ClickResult {
+  action: string;
+  /** False if the application reported that the action failed */
+  succeeded: boolean;
+}
+
 /** Action names that mean "click", in order of preference */
 const CLICK_ACTIONS = ['click', 'press', 'activate', 'jump', 'open'];
 
@@ -39,9 +46,9 @@ export async function listActions(t: AtspiTransport, ref: ObjectRef): Promise<st
 /**
  * Runs the click-like action of the element.
  *
- * @returns The name of the action, or null if the element has none
+ * @returns The action that was run, or null if the element has none
  */
-export async function clickViaAction(t: AtspiTransport, ref: ObjectRef): Promise<string | null> {
+export async function clickViaAction(t: AtspiTransport, ref: ObjectRef): Promise<ClickResult | null> {
   let names: string[];
   try {
     names = await listActions(t, ref);
@@ -57,8 +64,8 @@ export async function clickViaAction(t: AtspiTransport, ref: ObjectRef): Promise
   if (index < 0) {
     return null;
   }
-  await call<boolean>(t, ref, 'Action', 'DoAction', 'i', [index]);
-  return names[index];
+  const succeeded = await call<boolean>(t, ref, 'Action', 'DoAction', 'i', [index]);
+  return {action: names[index], succeeded};
 }
 
 /**
