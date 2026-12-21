@@ -1464,6 +1464,43 @@
 
 <!-- Table of contents item -->
 <li class="md-nav__item">
+  <a href="#closing" class="md-nav__link">
+    <span class="md-ellipsis">
+      Closing
+    </span>
+  </a>
+
+  <!-- Table of contents list -->
+  
+</li>
+      
+        <!--
+  Copyright (c) 2016-2024 Martin Donath <martin.donath@squidfunk.com>
+
+  Permission is hereby granted, free of charge, to any person obtaining a copy
+  of this software and associated documentation files (the "Software"), to
+  deal in the Software without restriction, including without limitation the
+  rights to use, copy, modify, merge, publish, distribute, sublicense, and/or
+  sell copies of the Software, and to permit persons to whom the Software is
+  furnished to do so, subject to the following conditions:
+
+  The above copyright notice and this permission notice shall be included in
+  all copies or substantial portions of the Software.
+
+  THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+  IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+  FITNESS FOR A PARTICULAR PURPOSE AND NON-INFRINGEMENT. IN NO EVENT SHALL THE
+  AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+  LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+  FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS
+  IN THE SOFTWARE.
+-->
+
+<!-- modified from https://raw.githubusercontent.com/squidfunk/mkdocs-material/master/src/templates/partials/toc-item.html
+     for the purpose of not showing all heading objects in the TOC -->
+
+<!-- Table of contents item -->
+<li class="md-nav__item">
   <a href="#window-size-and-position" class="md-nav__link">
     <span class="md-ellipsis">
       Window size and position
@@ -1726,6 +1763,43 @@
 
 <!-- Table of contents item -->
 <li class="md-nav__item">
+  <a href="#closing" class="md-nav__link">
+    <span class="md-ellipsis">
+      Closing
+    </span>
+  </a>
+
+  <!-- Table of contents list -->
+  
+</li>
+      
+        <!--
+  Copyright (c) 2016-2024 Martin Donath <martin.donath@squidfunk.com>
+
+  Permission is hereby granted, free of charge, to any person obtaining a copy
+  of this software and associated documentation files (the "Software"), to
+  deal in the Software without restriction, including without limitation the
+  rights to use, copy, modify, merge, publish, distribute, sublicense, and/or
+  sell copies of the Software, and to permit persons to whom the Software is
+  furnished to do so, subject to the following conditions:
+
+  The above copyright notice and this permission notice shall be included in
+  all copies or substantial portions of the Software.
+
+  THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+  IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+  FITNESS FOR A PARTICULAR PURPOSE AND NON-INFRINGEMENT. IN NO EVENT SHALL THE
+  AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+  LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+  FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS
+  IN THE SOFTWARE.
+-->
+
+<!-- modified from https://raw.githubusercontent.com/squidfunk/mkdocs-material/master/src/templates/partials/toc-item.html
+     for the purpose of not showing all heading objects in the TOC -->
+
+<!-- Table of contents item -->
+<li class="md-nav__item">
   <a href="#window-size-and-position" class="md-nav__link">
     <span class="md-ellipsis">
       Window size and position
@@ -1824,6 +1898,18 @@ from an element only searches below that element.</p>
 does not narrow the lookups: only <code>switchToWindow</code> does.</p>
 <p>A dialog that opens after <code>switchToWindow</code> is a window of its own, so its elements are not found until you call
 <code>getWindowHandles</code> and <code>switchToWindow</code> to the new handle. Leave it the same way.</p>
+<h2 id="closing">Closing<a class="headerlink" href="#closing" title="Permanent link">&para;</a></h2>
+<p><code>closeWindow</code> asks the current window to close, as its close button does, and returns the handles of the windows that
+remain. An application may keep the window, e.g. to ask about unsaved changes: its handle is then still in the list, and
+the dialog is a new one. The window stays the current one, so <code>switchToWindow</code> to another before you go on, also to the
+dialog.</p>
+<p>Some toolkits, such as Qt, keep a closed window in the accessibility tree, hidden. The driver leaves it out until the
+application shows it again. A window that is hidden cannot be closed: <code>no such window</code>.</p>
+<p>Closing the last window usually ends the application, but not the session: <code>getWindowHandles</code> then returns an empty list,
+and <code>linux: launchApp</code> starts the application again. End the session with <code>deleteSession</code> as usual. WebdriverIO rejects
+<code>closeWindow</code> with "All window handles were removed" when the list is empty, although the window was closed.</p>
+<p>It needs the same access to the compositor as <a href="#window-size-and-position">window size and position</a>. After an update of
+the driver on GNOME, install the extension again and log in again, as the shell keeps the old one until then.</p>
 <h2 id="window-size-and-position">Window size and position<a class="headerlink" href="#window-size-and-position" title="Permanent link">&para;</a></h2>
 <p>The compositor has to let the driver read and move windows, which needs the <a href="../../getting-started/#native-helper">native helper</a>
 and, on GNOME, the <a href="../compositor-setup/#gnome-shell-extension">driver's extension</a>. KDE needs Plasma 6 and <code>XDG_RUNTIME_DIR</code>.</p>
@@ -1848,6 +1934,11 @@ and, on GNOME, the <a href="../compositor-setup/#gnome-shell-extension">driver's
 </tr>
 <tr>
 <td><code>maximizeWindow</code>, <code>minimizeWindow</code>, <code>fullScreenWindow</code></td>
+<td>Done</td>
+<td><code>unsupported operation</code></td>
+</tr>
+<tr>
+<td><code>closeWindow</code></td>
 <td>Done</td>
 <td><code>unsupported operation</code></td>
 </tr>
@@ -1885,7 +1976,7 @@ toolkit, so the rect lacks the decorations and the position.</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 20, 2026 13:22:09 UTC"><span class="timeago" datetime="2026-12-20T13:22:09+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 20, 2026 13:22:09 UTC">2026-12-20</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 21, 2026 08:48:34 UTC"><span class="timeago" datetime="2026-12-21T08:48:34+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 21, 2026 08:48:34 UTC">2026-12-21</span>
   </span>
 
     
