@@ -29,7 +29,7 @@ the dialog is a new one. The window stays the current one, so `switchToWindow` t
 dialog.
 
 Some toolkits, such as Qt, keep a closed window in the accessibility tree, hidden. The driver leaves it out until the
-application shows it again. A window that is hidden cannot be closed: `no such window`.
+application shows it again.
 
 Closing the last window usually ends the application, but not the session: `getWindowHandles` then returns an empty list,
 and `linux: launchApp` starts the application again. End the session with `deleteSession` as usual. WebdriverIO rejects
@@ -55,6 +55,9 @@ as it is. As the W3C spec
 asks, it first brings the window out of the maximized, full screen or minimized state. The result is the rect after the
 application followed, so a size below the application's minimum comes back larger. `maximizeWindow` after
 `minimizeWindow` brings the window back.
+
+A window that the application has hidden is not on the screen: these commands, `closeWindow`, window screenshots and
+pointer moves fail with `no such window`.
 
 The driver tells the window of the compositor from the others of the application by its title, and by its size when
 several windows share one (a single window of the application is used whatever its title). If it cannot, `setWindowRect`

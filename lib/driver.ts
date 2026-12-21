@@ -105,7 +105,10 @@ export class LinuxDriver
   apps: AppManager | null = null;
   /** @internal Window selected with `setWindow`; null until then, which means all windows */
   currentWindowRef: ObjectRef | null = null;
-  /** @internal Windows that `closeWindow` asked to close, by ref key: whether the compositor saw them go */
+  /**
+   * @internal Windows that `closeWindow` asked to close, by ref key. True while the compositor has seen one go and the
+   * toolkit has not hidden it yet
+   */
   readonly closeRequests = new Map<string, boolean>();
   /** @internal Set when `closeWindow` left no window, so that the app is expected to exit */
   closedLastWindow = false;
@@ -306,7 +309,13 @@ export class LinuxDriver
    */
   async listOpenWindows(appRef: ObjectRef): Promise<WindowInfo[]> {
     const windows = await this.requireSession().listWindows(appRef);
-    return windows.filter((w) => !(w.hidden && this.closeRequests.has(getRefKey(w.ref))));
+    return windows.filter((w) => {
+      if (!w.hidden || !this.closeRequests.has(getRefKey(w.ref))) {
+        return true;
+      }
+      this.closeRequests.set(getRefKey(w.ref), false); // the toolkit followed: shown again, it is like any other
+      return false;
+    });
   }
 
   /**

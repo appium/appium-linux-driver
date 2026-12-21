@@ -249,7 +249,7 @@ describe('closing a window', () => {
     const driver = createDriver(helper, ['Main', 'Other']);
     const [, other] = await driver.getWindowHandles();
     assert.deepEqual(await driver.closeWindow(), [other]);
-    await assert.rejects(async () => await driver.closeWindow(), /current window was closed/);
+    await assert.rejects(async () => await driver.closeWindow(), /window was closed/);
     assert.deepEqual(
       helper.windows.map((w) => w.title),
       ['Other'],
@@ -303,14 +303,45 @@ describe('closing a window', () => {
     assert.equal(await driver.getWindowHandle(), handles[0]);
   });
 
-  it('does not close a window that the application hid itself', async () => {
+  it('does not act on another window for one that the application hid itself', async () => {
     const {driver, helper, hide} = createKeepingDriver();
     const [main] = await driver.getWindowHandles();
     await driver.setWindow(main);
     hide();
     helper.windows.shift();
-    await assert.rejects(async () => await driver.closeWindow(), /current window is hidden/);
-    assert.equal(helper.windows.length, 1);
+    const element = driver.elements.register(createRef('/w0'));
+    const app = {ref: createRef('/root'), name: 'app', pid: PID};
+    for (const command of [
+      () => driver.closeWindow(),
+      () => driver.getWindowRect(),
+      () => driver.setWindowRect(1, 1, 300, 300),
+      () => driver.maximizeWindow(),
+      () => driver.minimizeWindow(),
+      () => driver.fullScreenWindow(),
+      () => driver.getCompositorWindow(),
+      () => driver.getWindowOrigin(),
+      () => driver.getElementWindowOrigin(element),
+      () => driver.activateApplicationWindow(app),
+    ]) {
+      await assert.rejects(command, /The window is hidden/);
+    }
+    assert.deepEqual(helper.requests, []);
+  });
+
+  it('takes a window on the screen before a hidden one when none is selected', async () => {
+    const {driver, hide} = createKeepingDriver();
+    const [, other] = await driver.getWindowHandles();
+    hide();
+    assert.equal(await driver.getWindowHandle(), other);
+  });
+
+  it('matches a window that is shown again by any title, as before it was closed', async () => {
+    const {driver, helper, show} = createKeepingDriver();
+    await driver.closeWindow();
+    show();
+    helper.windows = [buildWindow('{3}', 'Main - App')];
+    await driver.maximizeWindow();
+    assert.equal(helper.windows[0].maximized, true);
   });
 
   it('returns no handles once the application has exited as asked', async () => {

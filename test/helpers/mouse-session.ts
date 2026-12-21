@@ -5,7 +5,7 @@ import {AtspiSession} from '../../lib/atspi/session.js';
 import {LinuxDriver} from '../../lib/driver.js';
 import type {CompositorWindow} from '../../lib/helper/windows.js';
 import {FakeHelper, createHelperManager} from './fake-helper.js';
-import {FakeTransport, ROLE, createRef} from './fake-transport.js';
+import {FakeTransport, ROLE, STATE, createRef} from './fake-transport.js';
 
 export const PID = 4242;
 /** The content area of the window on the screen; AT-SPI positions of its elements start here */
@@ -27,11 +27,12 @@ export const WINDOW: CompositorWindow = {
 };
 
 export function createDriver(helper: FakeHelper): LinuxDriver {
+  const stateBits = [STATE.showing, STATE.visible];
   const fake = new FakeTransport([
     {path: '/root', role: ROLE.application, children: ['/w', '/w2', '/menu']},
-    {path: '/w', role: ROLE.frame, name: 'Main', children: ['/button']},
+    {path: '/w', role: ROLE.frame, name: 'Main', stateBits, children: ['/button']},
     {path: '/button', role: ROLE.pushButton, name: 'OK'},
-    {path: '/w2', role: ROLE.frame, name: 'Second', children: ['/panel']},
+    {path: '/w2', role: ROLE.frame, name: 'Second', stateBits, children: ['/panel']},
     {path: '/panel', role: ROLE.panel, children: ['/button2']},
     {path: '/button2', role: ROLE.pushButton, name: 'Other'},
     {path: '/menu', role: ROLE.panel, children: ['/item']},

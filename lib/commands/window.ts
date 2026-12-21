@@ -76,6 +76,9 @@ export async function getWindowRect(this: LinuxDriver): Promise<W3CRect> {
   const window = await resolveCurrentWindow(this);
   // Reading worked without the compositor before, so whatever goes wrong with it falls back to the toolkit
   const located = await locateWindow(this, window).catch((e: Error) => {
+    if (e instanceof errors.NoSuchWindowError) {
+      throw e;
+    }
     if (!(e instanceof errors.UnsupportedOperationError)) {
       reportCompositorFailure(this, e);
     }
@@ -172,16 +175,8 @@ export async function fullScreenWindow(this: LinuxDriver): Promise<W3CRect> {
  */
 export async function closeWindow(this: LinuxDriver): Promise<string[]> {
   const window = await resolveCurrentWindow(this);
-  // A hidden window has no title of its own left, so another window of the compositor would be taken for it
-  if (window.hidden) {
-    throw new errors.NoSuchWindowError('The current window is hidden');
-  }
   const located = await locateWindow(this, window);
   const key = getRefKey(window.ref);
-  // Likewise for one that the compositor dropped and the toolkit still shows
-  if (this.closeRequests.get(key) && located.title !== window.name) {
-    throw new errors.NoSuchWindowError('The current window was closed');
-  }
   const {appRef} = this.requireApp();
   const info = this.getApplication();
   const closed = await this.helper.closeWindow(located.id);
@@ -279,9 +274,7 @@ export async function activateApplicationWindow(this: LinuxDriver, info: AppInfo
   const atspi = this.requireSession();
   const windows = await this.listOpenWindows(info.ref);
   const selected = this.getApplication()?.pid === info.pid ? this.currentWindowRef : null;
-  const window = selected
-    ? windows.find((w) => getRefKey(w.ref) === getRefKey(selected))
-    : (windows.find((w) => w.active) ?? windows[0]);
+  const window = selected ? windows.find((w) => getRefKey(w.ref) === getRefKey(selected)) : pickDefaultWindow(windows);
   if (!window) {
     throw new errors.NoSuchWindowError('The application has no window');
   }
@@ -317,7 +310,10 @@ async function changeWindow(driver: LinuxDriver, change: WindowChange): Promise<
 }
 
 /**
+ * The one way from a window of the application to that of the compositor, for every command that needs it.
+ *
  * @returns The window of the compositor that the AT-SPI window stands for
+ * @throws {errors.NoSuchWindowError} If the window is hidden or closed
  * @throws {errors.UnsupportedOperationError} If the session has no window channel, or the window cannot be told
  *   from the others of the application
  */
@@ -332,6 +328,10 @@ async function locateWindowOf(
   atspi: AtspiSession,
   appPid: number | null,
 ): Promise<CompositorWindow> {
+  // A hidden window has no title of its own left, so another window of the compositor would be taken for it
+  if (window.hidden) {
+    throw new errors.NoSuchWindowError('The window is hidden');
+  }
   if (appPid === null) {
     throw new errors.UnsupportedOperationError('The process of the application is not known');
   }
@@ -348,6 +348,10 @@ async function locateWindowOf(
   if ('problem' in match) {
     throw new errors.UnsupportedOperationError(match.problem);
   }
+  // Likewise for one that the compositor dropped and the toolkit still shows
+  if (driver.closeRequests.get(getRefKey(window.ref)) && match.window.title !== window.name) {
+    throw new errors.NoSuchWindowError('The window was closed');
+  }
   return match.window;
 }
 
@@ -357,13 +361,17 @@ async function resolveCurrentWindow(driver: LinuxDriver): Promise<WindowInfo> {
   const {appRef} = driver.requireApp();
   const windows = await driver.listOpenWindows(appRef);
   const selected = driver.currentWindowRef;
-  const found = selected
-    ? windows.find((w) => getRefKey(w.ref) === getRefKey(selected))
-    : (windows.find((w) => w.active) ?? windows[0]);
+  const found = selected ? windows.find((w) => getRefKey(w.ref) === getRefKey(selected)) : pickDefaultWindow(windows);
   if (!found) {
     throw new errors.NoSuchWindowError(selected ? 'The current window was closed' : 'The application has no window');
   }
   return found;
+}
+
+/** @returns The active window, else the first one; a hidden one only if there is no other */
+function pickDefaultWindow(windows: WindowInfo[]): WindowInfo | undefined {
+  const shown = windows.filter((w) => !w.hidden);
+  return shown.find((w) => w.active) ?? shown[0] ?? windows[0];
 }
 
 /** Drivers that have logged a failure of the compositor channel; the next ones are only logged for debugging */
