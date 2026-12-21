@@ -19,6 +19,8 @@ export interface WindowInfo {
   active: boolean;
   /** Whether the toolkit reports it as iconified (minimized) */
   minimized: boolean;
+  /** Neither on the screen nor iconified, as Qt reports a window that was hidden and not destroyed */
+  hidden: boolean;
 }
 
 /** Thrown when the window that a scope refers to does not exist (anymore) */
@@ -52,6 +54,7 @@ export async function listWindows(t: AtspiTransport, appRef: ObjectRef): Promise
       name: n.name,
       active: n.states.includes('active'),
       minimized: n.states.includes('iconified'),
+      hidden: !['showing', 'visible', 'iconified'].some((state) => n.states.includes(state)),
     }));
 }
 

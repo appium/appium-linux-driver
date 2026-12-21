@@ -43,8 +43,12 @@ export async function getWindowHandle(this: LinuxDriver): Promise<string> {
 
 /** @returns The handles of all windows of the application; menus and other transient objects are not windows */
 export async function getWindowHandles(this: LinuxDriver): Promise<string[]> {
-  const {atspi, appRef} = this.requireApp();
-  return (await atspi.listWindows(appRef)).map((w) => w.handle);
+  const info = this.getApplication();
+  if (this.closedLastWindow && info && !this.isAppRunning(info)) {
+    return []; // it exited as `closeWindow` asked
+  }
+  const {appRef} = this.requireApp();
+  return (await this.listOpenWindows(appRef)).map((w) => w.handle);
 }
 
 /**
@@ -55,8 +59,8 @@ export async function getWindowHandles(this: LinuxDriver): Promise<string[]> {
  * @throws {errors.NoSuchWindowError} If there is no such window
  */
 export async function setWindow(this: LinuxDriver, handle: string): Promise<void> {
-  const {atspi, appRef} = this.requireApp();
-  const found = (await atspi.listWindows(appRef)).find((w) => w.handle === handle);
+  const {appRef} = this.requireApp();
+  const found = (await this.listOpenWindows(appRef)).find((w) => w.handle === handle);
   if (!found) {
     throw new errors.NoSuchWindowError(`No window with handle '${handle}'`);
   }
@@ -160,41 +164,50 @@ export async function fullScreenWindow(this: LinuxDriver): Promise<W3CRect> {
 
 /**
  * Closes the current window, as its close button does. The application may keep it, e.g. to ask about unsaved changes,
- * and then it is still among the handles. A closed window stays the current one, so switch to another before going on.
+ * and then it is still among the handles. The window stays the current one, so switch to another before going on.
  *
  * @returns The handles of the windows that remain; empty if the application has exited
- * @throws {errors.NoSuchWindowError} If there is no current window
+ * @throws {errors.NoSuchWindowError} If there is no current window, or it is closed or hidden
  * @throws {errors.UnsupportedOperationError} If the session cannot close windows
  */
 export async function closeWindow(this: LinuxDriver): Promise<string[]> {
   const window = await resolveCurrentWindow(this);
-  const {id} = await locateWindow(this, window);
-  const {atspi, appRef} = this.requireApp();
-  const info = this.getApplication();
-  const closed = await this.helper.closeWindow(id);
-  if (closed) {
-    this.currentWindowRef = window.ref;
+  // A hidden window has no title of its own left, so another window of the compositor would be taken for it
+  if (window.hidden) {
+    throw new errors.NoSuchWindowError('The current window is hidden');
   }
+  const located = await locateWindow(this, window);
+  const key = getRefKey(window.ref);
+  // Likewise for one that the compositor dropped and the toolkit still shows
+  if (this.closeRequests.get(key) && located.title !== window.name) {
+    throw new errors.NoSuchWindowError('The current window was closed');
+  }
+  const {appRef} = this.requireApp();
+  const info = this.getApplication();
+  const closed = await this.helper.closeWindow(located.id);
+  // Also if it stays for now: the next command must not move on to another window when it goes later
+  this.currentWindowRef = window.ref;
+  this.closeRequests.set(key, closed);
   let remaining: WindowInfo[] = [];
   try {
     // The toolkit drops a closed window from its tree some time after the compositor does
     await waitForCondition(
       async () => {
-        const windows = await atspi.listWindows(appRef);
-        remaining = closed ? windows.filter((w) => getRefKey(w.ref) !== getRefKey(window.ref)) : windows;
+        const windows = await this.listOpenWindows(appRef);
+        remaining = closed ? windows.filter((w) => getRefKey(w.ref) !== key) : windows;
         return remaining.length === windows.length;
       },
       {waitMs: CLOSED_WINDOW_TIMEOUT_MS, intervalMs: CLOSED_WINDOW_POLL_MS},
     );
   } catch (e) {
     if (isGoneError(e) || (info && !this.isAppRunning(info))) {
-      return [];
-    }
-    // A toolkit that keeps listing the closed window is not an error: it is left out
-    if (!(e instanceof ConditionUnmetError)) {
+      remaining = [];
+    } else if (!(e instanceof ConditionUnmetError)) {
+      // A toolkit that keeps listing the closed window is not an error: it is left out
       throw e;
     }
   }
+  this.closedLastWindow = remaining.length === 0;
   return remaining.map((w) => w.handle);
 }
 
@@ -264,7 +277,7 @@ export async function getElementCenterInWindow(this: LinuxDriver, elementId: str
  */
 export async function activateApplicationWindow(this: LinuxDriver, info: AppInfo): Promise<void> {
   const atspi = this.requireSession();
-  const windows = await atspi.listWindows(info.ref);
+  const windows = await this.listOpenWindows(info.ref);
   const selected = this.getApplication()?.pid === info.pid ? this.currentWindowRef : null;
   const window = selected
     ? windows.find((w) => getRefKey(w.ref) === getRefKey(selected))
@@ -341,8 +354,8 @@ async function locateWindowOf(
 const buildRect = ({frame: {x, y, width, height}}: CompositorWindow): W3CRect => ({x, y, width, height});
 
 async function resolveCurrentWindow(driver: LinuxDriver): Promise<WindowInfo> {
-  const {atspi, appRef} = driver.requireApp();
-  const windows = await atspi.listWindows(appRef);
+  const {appRef} = driver.requireApp();
+  const windows = await driver.listOpenWindows(appRef);
   const selected = driver.currentWindowRef;
   const found = selected
     ? windows.find((w) => getRefKey(w.ref) === getRefKey(selected))

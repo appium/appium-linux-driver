@@ -30,7 +30,7 @@ model {
       metadata { paths 'lib/actions/**' }
     }
     helper = component 'helper' {
-      description 'Clients of the native sidecars (JSON-RPC over stdio): the helper, with the keyboard and mouse input that goes through it, the window geometry that it reads and changes (and the window that it activates), the screenshots that it takes, the clipboard and the monitors that it lists; and the streamer, which streams the screen and the sound of the output through PipeWire'
+      description 'Clients of the native sidecars (JSON-RPC over stdio): the helper, with the keyboard and mouse input that goes through it, the window geometry that it reads and changes (and the windows that it activates and closes), the screenshots that it takes, the clipboard and the monitors that it lists; and the streamer, which streams the screen and the sound of the output through PipeWire'
       metadata { paths 'lib/helper/**' }
     }
     webviews = component 'webviews' {

@@ -19,7 +19,8 @@ import {
 import {HelperWindows} from '../../lib/helper/windows.js';
 import type {CompositorWindow} from '../../lib/helper/windows.js';
 import {FakeHelper, createHelperManager, createIdleHelperManager} from '../helpers/fake-helper.js';
-import {FakeTransport, ROLE, createRef} from '../helpers/fake-transport.js';
+import {FakeTransport, ROLE, STATE, createRef} from '../helpers/fake-transport.js';
+import type {FakeNode} from '../helpers/fake-transport.js';
 
 const PID = 4242;
 
@@ -41,11 +42,14 @@ function buildWindow(id: string, title: string, overrides: Partial<CompositorWin
   };
 }
 
-function createDriver(helper: FakeHelper, names = ['Main']): LinuxDriver {
-  const nodes = [
-    {path: '/root', role: ROLE.application, children: names.map((_, i) => `/w${i}`)},
-    ...names.map((name, i) => ({path: `/w${i}`, role: ROLE.frame, name})),
-  ];
+const SHOWN = [STATE.showing, STATE.visible];
+
+const createWindowNodes = (names: string[]): FakeNode[] => [
+  {path: '/root', role: ROLE.application, children: names.map((_, i) => `/w${i}`)},
+  ...names.map((name, i) => ({path: `/w${i}`, role: ROLE.frame, name, stateBits: SHOWN})),
+];
+
+function createDriver(helper: FakeHelper, names = ['Main'], nodes = createWindowNodes(names)): LinuxDriver {
   const fake = new FakeTransport(nodes);
   const driver = new LinuxDriver({} as any);
   driver.atspi = new AtspiSession(fake, fake);
@@ -239,12 +243,92 @@ describe('closing a window', () => {
     assert.deepEqual(await driver.closeWindow(), []);
   });
 
-  it('leaves out a closed window that the toolkit goes on listing', async () => {
+  it('does not close another window for one that the toolkit goes on showing', async () => {
     const helper = new FakeHelper();
     helper.windows = [buildWindow('{1}', 'Main'), buildWindow('{2}', 'Other')];
     const driver = createDriver(helper, ['Main', 'Other']);
     const [, other] = await driver.getWindowHandles();
     assert.deepEqual(await driver.closeWindow(), [other]);
+    await assert.rejects(async () => await driver.closeWindow(), /current window was closed/);
+    assert.deepEqual(
+      helper.windows.map((w) => w.title),
+      ['Other'],
+    );
+  });
+
+  // Qt keeps a closed window that it does not destroy: without a title, and not showing
+  const createKeepingDriver = () => {
+    const helper = new FakeHelper();
+    helper.windows = [buildWindow('{1}', 'Main'), buildWindow('{2}', 'Other')];
+    const nodes = createWindowNodes(['Main', 'Other']);
+    const driver = createDriver(helper, [], nodes);
+    const hide = () => Object.assign(nodes[1], {name: '', stateBits: []});
+    const show = () => Object.assign(nodes[1], {name: 'Main', stateBits: SHOWN});
+    const close = driver.helper.closeWindow.bind(driver.helper);
+    driver.helper.closeWindow = async (id) => {
+      const closed = await close(id);
+      if (closed) {
+        hide();
+      }
+      return closed;
+    };
+    return {driver, helper, hide, show};
+  };
+
+  it('treats a closed window that the toolkit keeps hidden as gone', async () => {
+    const {driver, helper} = createKeepingDriver();
+    const [main, other] = await driver.getWindowHandles();
+    await driver.setWindow(main);
+    assert.deepEqual(await driver.closeWindow(), [other]);
+    assert.deepEqual(await driver.getWindowHandles(), [other]);
+    for (const command of [
+      () => driver.setWindow(main),
+      () => driver.closeWindow(),
+      () => driver.getWindowHandle(),
+      () => driver.findElement('accessibility id', 'any'),
+      () => driver.getPageSource(),
+    ]) {
+      await assert.rejects(command, {name: 'NoSuchWindowError'});
+    }
+    assert.equal(helper.windows.length, 1);
+  });
+
+  it('lists a closed window again once the application shows it again', async () => {
+    const {driver, helper, show} = createKeepingDriver();
+    const handles = await driver.getWindowHandles();
+    await driver.closeWindow();
+    show();
+    helper.windows.push(buildWindow('{3}', 'Main'));
+    assert.deepEqual(await driver.getWindowHandles(), handles);
+    assert.equal(await driver.getWindowHandle(), handles[0]);
+  });
+
+  it('does not close a window that the application hid itself', async () => {
+    const {driver, helper, hide} = createKeepingDriver();
+    const [main] = await driver.getWindowHandles();
+    await driver.setWindow(main);
+    hide();
+    helper.windows.shift();
+    await assert.rejects(async () => await driver.closeWindow(), /current window is hidden/);
+    assert.equal(helper.windows.length, 1);
+  });
+
+  it('returns no handles once the application has exited as asked', async () => {
+    const {driver} = createClosingDriver();
+    const [, other] = await driver.getWindowHandles();
+    await driver.closeWindow();
+    await driver.setWindow(other);
+    assert.deepEqual(await driver.closeWindow(), []);
+    driver.isAppRunning = () => false;
+    assert.deepEqual(await driver.getWindowHandles(), []);
+    await assert.rejects(async () => await driver.getWindowHandle(), /has exited/);
+  });
+
+  it('still reports an application that exited without being asked', async () => {
+    const {driver} = createClosingDriver();
+    await driver.closeWindow();
+    driver.isAppRunning = () => false;
+    await assert.rejects(async () => await driver.getWindowHandles(), /has exited/);
   });
 
   it('keeps a window that the application does not close', async () => {
@@ -252,7 +336,9 @@ describe('closing a window', () => {
     helper.refusesClose = true;
     const handles = await driver.getWindowHandles();
     assert.deepEqual(await driver.closeWindow(), handles);
+    // It stays the current one, so that a later close does not move on to another window
     assert.equal(await driver.getWindowHandle(), handles[0]);
+    assert.ok(driver.currentWindowRef);
   });
 
   it('needs a helper that can close', async () => {

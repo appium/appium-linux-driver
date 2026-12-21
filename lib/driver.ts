@@ -18,11 +18,12 @@ import {
   AtspiSession,
   SUPPORTED_STRATEGIES,
   WindowGoneError,
+  getRefKey,
   isApplicationRunning,
   readAppTarget,
   readLaunchOptions,
 } from './atspi/index.js';
-import type {AppInfo, ObjectRef, OpenRequest, OpenedApp} from './atspi/index.js';
+import type {AppInfo, ObjectRef, OpenRequest, OpenedApp, WindowInfo} from './atspi/index.js';
 import {linuxScroll, performActions, releaseActions} from './commands/actions.js';
 import {
   linuxActivateApp,
@@ -104,6 +105,10 @@ export class LinuxDriver
   apps: AppManager | null = null;
   /** @internal Window selected with `setWindow`; null until then, which means all windows */
   currentWindowRef: ObjectRef | null = null;
+  /** @internal Windows that `closeWindow` asked to close, by ref key: whether the compositor saw them go */
+  readonly closeRequests = new Map<string, boolean>();
+  /** @internal Set when `closeWindow` left no window, so that the app is expected to exit */
+  closedLastWindow = false;
   /** @internal Where actions left the pointer on the screen; null until one moves it */
   pointerAt: {x: number; y: number} | null = null;
   /** @internal */
@@ -232,7 +237,7 @@ export class LinuxDriver
     const appPid = this.appInfo?.pid ?? null;
     if (this.appInfo && !this.isAppRunning(this.appInfo)) {
       throw new errors.UnknownError(
-        `The application under test (process ${appPid}) has exited, so it probably crashed. Start it again with 'linux: launchApp'`,
+        `The application under test (process ${appPid}) has exited: it closed by itself or crashed. Start it again with 'linux: launchApp'`,
       );
     }
     return {atspi, appRef: this.appRef, appPid};
@@ -291,7 +296,17 @@ export class LinuxDriver
     this.appInfo = info;
     this.appRef = info?.ref ?? null;
     this.currentWindowRef = null;
+    this.closedLastWindow = false;
     this.elements.clear();
+  }
+
+  /**
+   * @returns The windows of the app, without those that `closeWindow` asked to close and that the toolkit keeps,
+   *   hidden; one that the app shows again is among them
+   */
+  async listOpenWindows(appRef: ObjectRef): Promise<WindowInfo[]> {
+    const windows = await this.requireSession().listWindows(appRef);
+    return windows.filter((w) => !(w.hidden && this.closeRequests.has(getRefKey(w.ref))));
   }
 
   /**
@@ -301,8 +316,16 @@ export class LinuxDriver
    * @throws {errors.NoSuchWindowError} If `read` finds that the selected window was closed
    */
   async withSearchWindow<T>(read: (window: ObjectRef | null) => Promise<T>): Promise<T> {
+    const window = this.opts.searchAllWindows ? null : this.currentWindowRef;
     try {
-      return await read(this.opts.searchAllWindows ? null : this.currentWindowRef);
+      // A closed window that the toolkit keeps would still be searched
+      if (window && this.closeRequests.has(getRefKey(window))) {
+        const open = await this.listOpenWindows(this.requireApp().appRef);
+        if (!open.some((w) => getRefKey(w.ref) === getRefKey(window))) {
+          throw new WindowGoneError();
+        }
+      }
+      return await read(window);
     } catch (e) {
       if (e instanceof WindowGoneError) {
         throw new errors.NoSuchWindowError('The current window was closed; switch to another one');
@@ -340,6 +363,8 @@ export class LinuxDriver
     this.appRef = null;
     this.appInfo = null;
     this.currentWindowRef = null;
+    this.closeRequests.clear();
+    this.closedLastWindow = false;
     this.pointerAt = null;
     this.apps = null;
     this.elements.clear();

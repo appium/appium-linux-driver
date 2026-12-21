@@ -25,9 +25,15 @@ A dialog that opens after `switchToWindow` is a window of its own, so its elemen
 
 `closeWindow` asks the current window to close, as its close button does, and returns the handles of the windows that
 remain. An application may keep the window, e.g. to ask about unsaved changes: its handle is then still in the list, and
-the dialog is a new one. A closed window stays the current one, so `switchToWindow` to another before you go on.
+the dialog is a new one. The window stays the current one, so `switchToWindow` to another before you go on, also to the
+dialog.
 
-Closing the last window usually ends the application, but not the session: start it again with `linux: launchApp`.
+Some toolkits, such as Qt, keep a closed window in the accessibility tree, hidden. The driver leaves it out until the
+application shows it again. A window that is hidden cannot be closed: `no such window`.
+
+Closing the last window usually ends the application, but not the session: `getWindowHandles` then returns an empty list,
+and `linux: launchApp` starts the application again. End the session with `deleteSession` as usual. WebdriverIO rejects
+`closeWindow` with "All window handles were removed" when the list is empty, although the window was closed.
 
 It needs the same access to the compositor as [window size and position](#window-size-and-position). After an update of
 the driver on GNOME, install the extension again and log in again, as the shell keeps the old one until then.
