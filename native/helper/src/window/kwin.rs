@@ -6,14 +6,16 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{sync_channel, Receiver, RecvTimeoutError, SyncSender};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde::Deserialize;
 use serde_json::{json, Value};
 use zbus::blocking::{Connection, Proxy as BusProxy};
 use zbus::message::Header;
 
-use super::{wait_until_applied, Backend, Change, Window, WindowError, BUS_TIMEOUT, SETTLING};
+use super::{
+    wait_until_applied, Backend, Change, Window, WindowError, BUS_TIMEOUT, CLOSE_LIMIT, SETTLING,
+};
 use crate::compositor::connect_to_kwin;
 
 const SCRIPTING_PATH: &str = "/Scripting";
@@ -48,9 +50,18 @@ const run = () => {
     return;
   }
   const c = request.change;
-  const w = workspace.windowList().find((x) => String(x.internalId) === c.id);
+  const id = request.op === "close" ? request.id : c.id;
+  const w = workspace.windowList().find((x) => String(x.internalId) === id);
   if (!w) {
     answer({gone: true});
+    return;
+  }
+  if (request.op === "close") {
+    workspace.windowRemoved.connect((x) => {
+      if (String(x.internalId) === id) answer({closed: true});
+    });
+    w.closeWindow();
+    answer({closed: false});
     return;
   }
   // The client follows the compositor some time later: every change that it makes is answered, until the script ends
@@ -113,6 +124,7 @@ struct Answer {
     windows: Option<Vec<Window>>,
     window: Option<Window>,
     gone: Option<bool>,
+    closed: Option<bool>,
     unsupported: Option<String>,
     error: Option<String>,
 }
@@ -198,6 +210,33 @@ impl Backend for Kwin {
         });
         drop(script);
         settled
+    }
+
+    fn close(&mut self, id: &str) -> Result<bool, WindowError> {
+        let (_script, mut answer) = self.start(json!({ "op": "close", "id": id }))?;
+        if answer.gone == Some(true) {
+            return Err(WindowError::NotFound(format!(
+                "window {id} no longer exists"
+            )));
+        }
+        let deadline = Instant::now() + CLOSE_LIMIT;
+        loop {
+            match answer.closed {
+                Some(true) => return Ok(true),
+                Some(false) => {}
+                None => return Err(WindowError::Failed("KWin did not close the window".into())),
+            }
+            match self
+                .replies
+                .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+            {
+                Ok(body) => answer = read_answer(&body)?,
+                Err(RecvTimeoutError::Timeout) => return Ok(false),
+                Err(RecvTimeoutError::Disconnected) => {
+                    return Err(WindowError::Failed("the reply channel closed".into()))
+                }
+            }
+        }
     }
 }
 

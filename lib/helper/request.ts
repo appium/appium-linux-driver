@@ -1,7 +1,7 @@
 import {errors} from 'appium/driver.js';
 
 import {HelperRequestError} from './client.js';
-import {ERROR_INVALID_PARAMS, ERROR_NOT_FOUND, ERROR_UNAVAILABLE} from './protocol.js';
+import {ERROR_INVALID_PARAMS, ERROR_METHOD_NOT_FOUND, ERROR_NOT_FOUND, ERROR_UNAVAILABLE} from './protocol.js';
 
 /** The part of the helper client that the features need; lets tests answer in its place */
 export interface HelperRequester {
@@ -14,7 +14,8 @@ export interface HelperRequester {
  */
 export function convertToDriverError(error: unknown): Error {
   if (error instanceof HelperRequestError) {
-    if (error.code === ERROR_UNAVAILABLE) {
+    // A method can be missing in the compositor's part, e.g. in an old GNOME Shell extension
+    if (error.code === ERROR_UNAVAILABLE || error.code === ERROR_METHOD_NOT_FOUND) {
       return new errors.UnsupportedOperationError(error.message);
     }
     if (error.code === ERROR_INVALID_PARAMS) {

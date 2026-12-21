@@ -68,6 +68,19 @@ export class HelperWindows {
     return result.window;
   }
 
+  /**
+   * Asks the window to close and waits for it to go away.
+   *
+   * @param id - The id of a window from `list`
+   * @returns Whether the window is gone; an application may keep it, e.g. to ask about unsaved changes
+   * @throws {errors.NoSuchWindowError} If the window was gone already
+   * @throws {errors.UnsupportedOperationError} If the session has no way to close windows
+   */
+  async close(id: string): Promise<boolean> {
+    const result = await this.send<{closed: boolean}>('window.close', {id});
+    return result.closed;
+  }
+
   private async send<T>(method: string, params: Record<string, unknown>): Promise<T> {
     try {
       return await this.helper.request<T>(method, params);

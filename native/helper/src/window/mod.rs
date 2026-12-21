@@ -61,6 +61,13 @@ pub struct Change {
     pub activate: Option<bool>,
 }
 
+/// What `window.close` takes
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CloseParams {
+    id: String,
+}
+
 /// Why a `window.*` call failed
 #[derive(Debug)]
 pub enum WindowError {
@@ -80,7 +87,13 @@ trait Backend {
     fn list(&mut self, pid: Option<u32>) -> Result<Vec<Window>, WindowError>;
     /// Applies the change and returns the window as it is afterwards
     fn update(&mut self, change: &Change) -> Result<Window, WindowError>;
+    /// Asks the window to close and returns whether it went away: an application may keep it, e.g. to ask about
+    /// unsaved changes
+    fn close(&mut self, id: &str) -> Result<bool, WindowError>;
 }
+
+/// How long to wait for a window to go away after it was asked to close
+const CLOSE_LIMIT: Duration = Duration::from_secs(3);
 
 /// How `wait_until_applied` decides that a window has followed a change
 pub struct Settling {
@@ -186,6 +199,11 @@ impl Windows {
                 validate(&change)?;
                 self.run(|backend| Ok(json!({ "window": backend.update(&change)? })))
             }
+            "window.close" => {
+                let p: CloseParams = parse(params)?;
+                validate_id(&p.id)?;
+                self.run(|backend| Ok(json!({ "closed": backend.close(&p.id)? })))
+            }
             other => Err(WindowError::MethodNotFound(format!(
                 "method '{other}' is not implemented"
             ))),
@@ -213,20 +231,24 @@ pub fn handles(method: &str) -> bool {
     method.starts_with("window.")
 }
 
-fn validate(change: &Change) -> Result<(), WindowError> {
-    // The id goes into a script that runs in the compositor, so it must be a plain identifier
-    let plain = !change.id.is_empty()
-        && change.id.len() <= 64
-        && change
-            .id
+/// The id goes into a script that runs in the compositor, so it must be a plain identifier
+fn validate_id(id: &str) -> Result<(), WindowError> {
+    let plain = !id.is_empty()
+        && id.len() <= 64
+        && id
             .chars()
             .all(|c| c.is_ascii_hexdigit() || matches!(c, '{' | '}' | '-'));
-    if !plain {
-        return Err(WindowError::InvalidParams(format!(
-            "'{}' is not a window id",
-            change.id
-        )));
+    if plain {
+        Ok(())
+    } else {
+        Err(WindowError::InvalidParams(format!(
+            "'{id}' is not a window id"
+        )))
     }
+}
+
+fn validate(change: &Change) -> Result<(), WindowError> {
+    validate_id(&change.id)?;
     for (name, size) in [("width", change.width), ("height", change.height)] {
         if size.is_some_and(|s| s < 1) {
             return Err(WindowError::InvalidParams(format!(
@@ -327,6 +349,10 @@ mod tests {
         fn update(&mut self, change: &Change) -> Result<Window, WindowError> {
             self.log.borrow_mut().push(format!("update {change:?}"));
             Ok(window(&change.id))
+        }
+        fn close(&mut self, id: &str) -> Result<bool, WindowError> {
+            self.log.borrow_mut().push(format!("close {id}"));
+            Ok(true)
         }
     }
 
@@ -557,6 +583,22 @@ mod tests {
     }
 
     #[test]
+    fn closes_a_window_by_its_id_only() {
+        let log = Log::default();
+        let mut w = windows(&log);
+        let result = w.call("window.close", &json!({"id": "{1}"})).ok().unwrap();
+        assert_eq!(result["closed"], true);
+        for params in [
+            json!({"id": "x'); evil(); ('"}),
+            json!({"id": "{1}", "x": 1}),
+            Value::Null,
+        ] {
+            assert_eq!(code(w.call("window.close", &params)), "invalid", "{params}");
+        }
+        assert_eq!(*log.borrow(), ["close {1}"]);
+    }
+
+    #[test]
     fn reports_an_unknown_method() {
         let log = Log::default();
         assert_eq!(
@@ -588,6 +630,9 @@ mod tests {
             }
             fn update(&mut self, change: &Change) -> Result<Window, WindowError> {
                 Err(WindowError::NotFound(change.id.clone()))
+            }
+            fn close(&mut self, id: &str) -> Result<bool, WindowError> {
+                Err(WindowError::NotFound(id.into()))
             }
         }
         let connects = Rc::new(RefCell::new(0));
@@ -621,6 +666,9 @@ mod tests {
             }
             fn update(&mut self, change: &Change) -> Result<Window, WindowError> {
                 Err(WindowError::NotFound(change.id.clone()))
+            }
+            fn close(&mut self, id: &str) -> Result<bool, WindowError> {
+                Err(WindowError::NotFound(id.into()))
             }
         }
         let connects = Rc::new(RefCell::new(0));

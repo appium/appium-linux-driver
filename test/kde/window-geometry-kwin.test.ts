@@ -112,6 +112,11 @@ describe('window geometry on KWin', {timeout: 120_000}, () => {
   it('refuses an empty size', async () => {
     await assert.rejects(async () => await driver.setWindowRect(null, null, 0, 100), {name: 'InvalidArgumentError'});
   });
+
+  // The last test, as it ends the application
+  it('closes the window', async () => {
+    assert.deepEqual(await driver.closeWindow(), []);
+  });
 });
 
 const busctl = (...args: string[]): string => execFileSync('busctl', ['--user', ...args], {encoding: 'utf8'}).trim();

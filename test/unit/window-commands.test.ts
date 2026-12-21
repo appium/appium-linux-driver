@@ -9,8 +9,10 @@ import {LinuxDriver} from '../../lib/driver.js';
 import {HelperRequestError} from '../../lib/helper/client.js';
 import {
   ACTIVATE_PROTOCOL,
+  CLOSE_PROTOCOL,
   ERROR_INTERNAL,
   ERROR_INVALID_PARAMS,
+  ERROR_METHOD_NOT_FOUND,
   ERROR_UNAVAILABLE,
   WINDOW_PROTOCOL,
 } from '../../lib/helper/protocol.js';
@@ -204,6 +206,66 @@ describe('window geometry', () => {
       },
     });
     await assert.rejects(invalid.update('{1}', {width: 0}), {name: 'InvalidArgumentError'});
+  });
+});
+
+describe('closing a window', () => {
+  const createClosingDriver = () => {
+    const helper = new FakeHelper();
+    helper.windows = [buildWindow('{1}', 'Main'), buildWindow('{2}', 'Other')];
+    const driver = createDriver(helper, ['Main', 'Other']);
+    // The toolkit drops the windows that the compositor no longer has
+    const listWindows = driver.atspi!.listWindows.bind(driver.atspi);
+    driver.atspi!.listWindows = async (appRef) =>
+      (await listWindows(appRef)).filter((w) => helper.windows.some((c) => c.title === w.name));
+    return {driver, helper};
+  };
+
+  it('closes the selected window and returns the handles of the others', async () => {
+    const {driver, helper} = createClosingDriver();
+    const [main, other] = await driver.getWindowHandles();
+    await driver.setWindow(other);
+    assert.deepEqual(await driver.closeWindow(), [main]);
+    assert.ok(helper.requests.includes('window.close {2}'));
+    await assert.rejects(async () => await driver.getWindowHandle(), {name: 'NoSuchWindowError'});
+  });
+
+  it('leaves no current window after closing one that was not selected', async () => {
+    const {driver} = createClosingDriver();
+    const [, other] = await driver.getWindowHandles();
+    assert.deepEqual(await driver.closeWindow(), [other]);
+    await assert.rejects(async () => await driver.closeWindow(), {name: 'NoSuchWindowError'});
+    await driver.setWindow(other);
+    assert.deepEqual(await driver.closeWindow(), []);
+  });
+
+  it('keeps a window that the application does not close', async () => {
+    const {driver, helper} = createClosingDriver();
+    helper.refusesClose = true;
+    const handles = await driver.getWindowHandles();
+    assert.deepEqual(await driver.closeWindow(), handles);
+    assert.equal(await driver.getWindowHandle(), handles[0]);
+  });
+
+  it('needs a helper that can close', async () => {
+    const {driver, helper} = createClosingDriver();
+    helper.protocol = CLOSE_PROTOCOL - 1;
+    await assert.rejects(async () => await driver.closeWindow(), {name: 'UnsupportedOperationError'});
+    assert.equal(helper.windows.length, 2);
+  });
+
+  it('reports a GNOME Shell extension that cannot close as unsupported', async () => {
+    const windows = new HelperWindows({
+      request: async () => {
+        throw new HelperRequestError('the loaded extension has no Close', ERROR_METHOD_NOT_FOUND);
+      },
+    });
+    await assert.rejects(windows.close('{1}'), {name: 'UnsupportedOperationError'});
+  });
+
+  it('reports a session without a window channel as unsupported', async () => {
+    const driver = createDriver(new FakeHelper(new HelperRequestError('GNOME has none', ERROR_UNAVAILABLE)));
+    await assert.rejects(async () => await driver.closeWindow(), /GNOME has none/);
   });
 });
 

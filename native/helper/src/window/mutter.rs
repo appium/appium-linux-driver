@@ -10,7 +10,7 @@ use zbus::blocking::{Connection, Proxy as BusProxy};
 
 use super::{
     is_applied, wait_until_applied, Backend, Change, Rect, Settling, Window, WindowError,
-    BUS_TIMEOUT, SETTLING,
+    BUS_TIMEOUT, CLOSE_LIMIT, SETTLING,
 };
 use crate::compositor::{connect_to_extension, EXTENSION_INTERFACE, EXTENSION_PATH};
 
@@ -64,6 +64,24 @@ impl Backend for Mutter {
             window = self.apply(&step, wait_for_frame.then_some(window.frame), deadline)?;
         }
         Ok(window)
+    }
+
+    fn close(&mut self, id: &str) -> Result<bool, WindowError> {
+        let body: String = self.call("Close", &(id,))?;
+        if read::<Answer>(&body)?.gone == Some(true) {
+            return Err(not_found(id));
+        }
+        let deadline = Instant::now() + CLOSE_LIMIT;
+        loop {
+            let body: String = self.call("Get", &(id,))?;
+            if read::<Option<Window>>(&body)?.is_none() {
+                return Ok(true);
+            }
+            if Instant::now() >= deadline {
+                return Ok(false);
+            }
+            thread::sleep(POLL);
+        }
     }
 }
 
@@ -192,7 +210,17 @@ impl Mutter {
             EXTENSION_INTERFACE,
         )
         .and_then(|extension| extension.call(method, body))
-        .map_err(|e| WindowError::Failed(format!("the GNOME Shell extension failed: {e}")))
+        .map_err(|e| match e {
+            // The shell loads the extension at login, so it may be older than the helper
+            zbus::Error::MethodError(name, ..)
+                if name.as_str() == "org.freedesktop.DBus.Error.UnknownMethod" =>
+            {
+                WindowError::MethodNotFound(format!(
+                    "the loaded GNOME Shell extension has no {method}: update it, then log out and in"
+                ))
+            }
+            e => WindowError::Failed(format!("the GNOME Shell extension failed: {e}")),
+        })
     }
 }
 

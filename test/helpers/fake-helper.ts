@@ -33,6 +33,8 @@ export class FakeHelper {
   windows: CompositorWindow[] = [];
   /** Makes `window.update` with `activate` leave the window as it is, like a compositor that refuses the focus */
   refusesActivation = false;
+  /** Makes `window.close` leave the window, like an application that asks about unsaved changes */
+  refusesClose = false;
   /** The picture that a JPEG `capture.screenshot` returns; it may throw, as a compositor that fails would */
   takeJpeg: () => Buffer = () => createFakeJpeg();
   /** The parameters of the `capture.screenshot` requests */
@@ -99,6 +101,16 @@ export class FakeHelper {
         window.minimized = false;
       }
       return {window} as T;
+    }
+    if (method === 'window.close') {
+      const index = this.windows.findIndex((w) => w.id === params.id);
+      if (index < 0) {
+        throw new HelperRequestError('The window is gone', ERROR_NOT_FOUND);
+      }
+      if (!this.refusesClose) {
+        this.windows.splice(index, 1);
+      }
+      return {closed: !this.refusesClose} as T;
     }
     if (method === 'input.button') {
       const key = `button ${String(params.button)}`;

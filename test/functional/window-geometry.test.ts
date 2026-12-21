@@ -81,6 +81,22 @@ describe('window geometry on GNOME Shell', {timeout: TEST_TIMEOUT}, () => {
     assert.deepEqual(await driver.setWindowRect(null, null, null, null), {x: 100, y: 60, width: 500, height: 700});
   });
 
+  it('closes the window, which ends the application', async () => {
+    // WebdriverIO ends the session by itself when no window is left, so the command is sent without it
+    const response = await fetch(`http://${HOST}:${PORT}/session/${driver.sessionId}/window`, {method: 'DELETE'});
+    assert.deepEqual(await response.json(), {value: []});
+    const deadline = Date.now() + 5000;
+    // 1 is "not running", see `queryAppState`
+    const readState = async () =>
+      ((await driver.executeScript('linux: queryAppState', [{appPath: TEST_APP}])) as {state: number}).state;
+    let state = await readState();
+    while (state !== 1 && Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      state = await readState();
+    }
+    assert.equal(state, 1);
+  });
+
   it('minimizes the window and brings it back by maximizing', async () => {
     await driver.setWindowRect(100, 60, 500, 700);
     assert.deepEqual(await driver.minimizeWindow(), {x: 100, y: 60, width: 500, height: 700});

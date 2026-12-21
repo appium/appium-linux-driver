@@ -59,6 +59,7 @@ import {
 import {getPageSource} from './commands/source.js';
 import {
   activateApplicationWindow,
+  closeWindow,
   fullScreenWindow,
   getElementCenterInWindow,
   getElementWindowOrigin,
@@ -395,6 +396,7 @@ Object.assign(LinuxDriver.prototype, {
   getPageSource,
   // window
   activateApplicationWindow,
+  closeWindow,
   getWindowHandle,
   getWindowHandles,
   getWindowRect,

@@ -21,6 +21,17 @@ does not narrow the lookups: only `switchToWindow` does.
 A dialog that opens after `switchToWindow` is a window of its own, so its elements are not found until you call
 `getWindowHandles` and `switchToWindow` to the new handle. Leave it the same way.
 
+## Closing
+
+`closeWindow` asks the current window to close, as its close button does, and returns the handles of the windows that
+remain. An application may keep the window, e.g. to ask about unsaved changes: its handle is then still in the list, and
+the dialog is a new one. A closed window stays the current one, so `switchToWindow` to another before you go on.
+
+Closing the last window usually ends the application, but not the session: start it again with `linux: launchApp`.
+
+It needs the same access to the compositor as [window size and position](#window-size-and-position). After an update of
+the driver on GNOME, install the extension again and log in again, as the shell keeps the old one until then.
+
 ## Window size and position
 
 The compositor has to let the driver read and move windows, which needs the [native helper](../getting-started/index.md#native-helper)
@@ -31,6 +42,7 @@ and, on GNOME, the [driver's extension](compositor-setup.md#gnome-shell-extensio
 | `getWindowRect` | The window at its position on the screen (with decorations on KDE) | The size that the toolkit reports; the position only on X11, else `0, 0` |
 | `setWindowRect` | Moves and resizes | `unsupported operation` |
 | `maximizeWindow`, `minimizeWindow`, `fullScreenWindow` | Done | `unsupported operation` |
+| `closeWindow` | Done | `unsupported operation` |
 
 `setWindowRect` takes whole numbers `x`, `y`, `width` and `height` (at least 1) each on its own; one that is `null` stays
 as it is. As the W3C spec

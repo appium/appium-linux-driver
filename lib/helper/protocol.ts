@@ -5,7 +5,7 @@
  * The `capture.*` requests are answered on a thread of their own, so a response may come after those of later requests:
  * the client matches them by `id`.
  */
-export const PROTOCOL_VERSION = 10;
+export const PROTOCOL_VERSION = 11;
 /** The first protocol with the `input.*` methods that the driver uses; an older helper does not type or press */
 export const INPUT_PROTOCOL = 2;
 /** The first protocol with the `window.*` methods */
@@ -24,6 +24,8 @@ export const DISPLAY_PROTOCOL = 8;
 export const ACTIVATE_PROTOCOL = 9;
 /** The first protocol whose `capture.screenshot` takes `format`, `quality` and `scale`, so that it can answer a JPEG */
 export const JPEG_PROTOCOL = 10;
+/** The first protocol with `window.close` */
+export const CLOSE_PROTOCOL = 11;
 
 /** A request from the driver to the helper */
 export interface HelperRequest {

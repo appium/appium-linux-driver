@@ -1,3 +1,5 @@
+import {setTimeout as sleep} from 'node:timers/promises';
+
 import type {Rect as W3CRect} from '@appium/types';
 import {errors} from 'appium/driver.js';
 
@@ -17,6 +19,7 @@ declare module '../driver.js' {
     maximizeWindow(): Promise<W3CRect>;
     minimizeWindow(): Promise<W3CRect>;
     fullScreenWindow(): Promise<W3CRect>;
+    closeWindow(): Promise<string[]>;
     /** @internal */
     activateApplicationWindow(info: AppInfo): Promise<void>;
     /** @internal */
@@ -157,6 +160,43 @@ export async function fullScreenWindow(this: LinuxDriver): Promise<W3CRect> {
 }
 
 /**
+ * Closes the current window, as its close button does. The application may keep it, e.g. to ask about unsaved changes,
+ * and then it is still among the handles. A closed window stays the current one, so switch to another before going on.
+ *
+ * @returns The handles of the windows that remain; empty if the application has exited
+ * @throws {errors.NoSuchWindowError} If there is no current window
+ * @throws {errors.UnsupportedOperationError} If the session cannot close windows
+ */
+export async function closeWindow(this: LinuxDriver): Promise<string[]> {
+  const window = await resolveCurrentWindow(this);
+  const {id} = await locateWindow(this, window);
+  const {atspi, appRef} = this.requireApp();
+  const info = this.getApplication();
+  const closed = await this.helper.closeWindow(id);
+  if (closed) {
+    this.currentWindowRef = window.ref;
+  }
+  // The toolkit drops a closed window from its tree some time after the compositor does
+  const deadline = Date.now() + CLOSED_WINDOW_TIMEOUT_MS;
+  for (;;) {
+    let windows: WindowInfo[];
+    try {
+      windows = await atspi.listWindows(appRef);
+    } catch (e) {
+      if (isGoneError(e) || (info && !this.isAppRunning(info))) {
+        return [];
+      }
+      throw e;
+    }
+    const remaining = closed ? windows.filter((w) => getRefKey(w.ref) !== getRefKey(window.ref)) : windows;
+    if (remaining.length === windows.length || Date.now() >= deadline) {
+      return remaining.map((w) => w.handle);
+    }
+    await sleep(CLOSED_WINDOW_POLL_MS);
+  }
+}
+
+/**
  * @returns The window of the compositor that the current window of the application stands for
  * @throws {errors.UnsupportedOperationError} If the session has no window channel, or the window cannot be told
  *   from the others of the application
@@ -236,6 +276,9 @@ export async function activateApplicationWindow(this: LinuxDriver, info: AppInfo
     throw new errors.UnsupportedOperationError('The compositor did not give the window the keyboard focus');
   }
 }
+
+const CLOSED_WINDOW_TIMEOUT_MS = 2000;
+const CLOSED_WINDOW_POLL_MS = 100;
 
 async function readElement<T>(
   driver: LinuxDriver,

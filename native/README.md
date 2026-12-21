@@ -25,6 +25,7 @@ the minimum protocol version of each group of methods). What each feature needs 
 | `input.release` | | Releases the held buttons and keys |
 | `window.list` | `pid` (optional) | `{backend, windows}`, each with `id`, `pid`, `title`, `frame` (with decorations), `client` (content area), `popup`, `minimized`, `fullscreen`, `maximized`, `active`. Needs KWin 6 or the extension |
 | `window.update` | `id`, and any of `x`, `y`, `width`, `height`, `maximized`, `minimized`, `fullscreen`, `activate` | Waits until the application followed or stopped changing, then answers `{window}`. `activate` restores a minimized window and focuses it |
+| `window.close` | `id` | Asks the window to close and waits up to 3 s for it to go away, then answers `{closed}`, false if the application kept it |
 | `clipboard.getText` | | `{backend, text}`, empty if there is no text type; an owner that does not answer in 8 s or a text over 1 MiB is -32603. Needs data-control or the extension |
 | `clipboard.setText` | `text` | `{backend}`; at most 1 MiB, no NUL character. The helper serves it until another program takes the clipboard (KWin) |
 | `display.list` | | `{displays}`: `{id, name, rect, pixelWidth, pixelHeight, scale, primary}` from `wl_output` and `xdg_output`; the primary one from `kde_output_order_v1` or Mutter's `DisplayConfig`, else the first by position |

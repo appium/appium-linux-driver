@@ -94,6 +94,16 @@ export default class WindowsExtension extends Extension {
     return JSON.stringify({window: describe(window)});
   }
 
+  /** Asks the window to close, as its close button does; the application may keep it */
+  Close(id) {
+    const window = findWindow(id);
+    if (!window) {
+      return JSON.stringify({gone: true});
+    }
+    window.delete(global.get_current_time());
+    return JSON.stringify({});
+  }
+
   /** The screen, or the area of it if `width` is above 0, as PNG bytes; the shell's own service refuses other clients */
   async ScreenshotAsync([x, y, width, height], invocation) {
     await this._answer(invocation, async () => {
@@ -212,6 +222,7 @@ const INTERFACE = `
     <method name="List"><arg type="s" direction="out" name="windows"/></method>
     <method name="Get"><arg type="s" direction="in" name="id"/><arg type="s" direction="out" name="window"/></method>
     <method name="Update"><arg type="s" direction="in" name="change"/><arg type="s" direction="out" name="window"/></method>
+    <method name="Close"><arg type="s" direction="in" name="id"/><arg type="s" direction="out" name="result"/></method>
     <method name="ScreenshotWindow">
       <arg type="s" direction="in" name="id"/>
       <arg type="ay" direction="out" name="png"/>

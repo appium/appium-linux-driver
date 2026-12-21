@@ -32,7 +32,7 @@ on **KDE (KWin)** and on **GNOME (Mutter)** with the [driver's extension](guides
 | Launch or attach, manage the application | yes (`activateApp` needs the helper) | [Application under test](guides/app-under-test.md) |
 | Element lookup, page source, attributes, state, clicks through AT-SPI actions | yes | [Locators](reference/locator-strategies.md) |
 | Windows: handles, switching, size | yes | [Windows](guides/windows.md) |
-| Window position and state, maximize, minimize, full screen | no | [Windows](guides/windows.md) |
+| Window position and state, maximize, minimize, full screen, close | no | [Windows](guides/windows.md) |
 | Keyboard input, typing into text fields | no | [Keyboard input](guides/keyboard-input.md) |
 | Mouse and wheel actions | no | [Pointer input](guides/pointer-input.md) |
 | Screenshots of the screen, an element, a window or a display | no | [Screenshots](guides/screenshots.md) |

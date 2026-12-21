@@ -12,6 +12,7 @@ import {
   ACTIVATE_PROTOCOL,
   CAPTURE_PROTOCOL,
   CLIPBOARD_PROTOCOL,
+  CLOSE_PROTOCOL,
   DISPLAY_PROTOCOL,
   INPUT_PROTOCOL,
   JPEG_PROTOCOL,
@@ -137,6 +138,17 @@ export class HelperManager {
   async updateWindow(id: string, change: WindowChange): Promise<CompositorWindow> {
     const protocol = change.activate ? ACTIVATE_PROTOCOL : WINDOW_PROTOCOL;
     return await new HelperWindows(await this.acquire(protocol)).update(id, change);
+  }
+
+  /**
+   * Closes a window of the compositor; see `HelperWindows.close`.
+   *
+   * @returns Whether the window is gone
+   * @throws {errors.UnsupportedOperationError} If the helper is not installed or too old, or the session has no window channel
+   * @throws {errors.NoSuchWindowError} If the window was gone already
+   */
+  async closeWindow(id: string): Promise<boolean> {
+    return await new HelperWindows(await this.acquire(CLOSE_PROTOCOL)).close(id);
   }
 
   /**
