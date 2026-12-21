@@ -111,7 +111,10 @@ export class WebViewSession {
     // A hung endpoint must not hold the command past the time that it was given
     const requestTimeout = () =>
       waitMs > 0
-        ? Math.min(CDP_REQUEST_TIMEOUT_MS, Math.max(MIN_CDP_REQUEST_TIMEOUT_MS, deadline - performance.now()))
+        ? Math.min(
+            CDP_REQUEST_TIMEOUT_MS,
+            Math.max(MIN_CDP_REQUEST_TIMEOUT_MS, Math.ceil(deadline - performance.now())),
+          )
         : CDP_REQUEST_TIMEOUT_MS;
     let pages: Awaited<ReturnType<typeof this.readPages>> = [];
     // No web view in time is an answer, too

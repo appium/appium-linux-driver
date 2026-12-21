@@ -161,6 +161,14 @@ describe('web view contexts', () => {
       assert.deepEqual(await withTimeout(driver.linuxGetContexts(600), 3000), [{id: 'NATIVE_APP'}]);
     });
 
+    it('returns a web view that is there without waiting out the given time', async () => {
+      const driver = await createDriver(undefined, await serveCdp([{id: 'A', type: 'page', title: 'T'}]));
+      assert.deepEqual(await withTimeout(driver.linuxGetContexts(5000), 2000), [
+        {id: 'NATIVE_APP'},
+        {id: 'WEBVIEW_A', type: 'page', title: 'T'},
+      ]);
+    });
+
     it('rejects a wait that is not a non-negative number', async () => {
       const driver = await createDriver(undefined, await serveCdp([]));
       for (const wait of ['abc', -1, Number.NaN]) {

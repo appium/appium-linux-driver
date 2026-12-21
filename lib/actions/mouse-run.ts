@@ -177,7 +177,9 @@ export class MouseRun {
       if (done >= 1) {
         return;
       }
-      due = Math.min(durationMs, (Math.floor((performance.now() - start) / GLIDE_STEP_MS) + 1) * GLIDE_STEP_MS);
+      // A timer may fire just before `due`, which must not pick the same slot again
+      const elapsed = Math.max(due, performance.now() - start);
+      due = Math.min(durationMs, (Math.floor(elapsed / GLIDE_STEP_MS) + 1) * GLIDE_STEP_MS);
     }
   }
 
