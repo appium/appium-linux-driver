@@ -98,7 +98,9 @@ describe('elementsCacheOverflowPolicy', () => {
       driver.findElOrEls('xpath', '//button', true),
       (e: Error) =>
         e instanceof errors.InvalidArgumentError &&
-        /2 elements match.*only 1 can be remembered.*elementsCacheOverflowPolicy/.test(e.message),
+        /2 elements match xpath '\/\/button', but only 1 can be remembered.*'elementsCacheOverflowPolicy' setting to 'truncate'/.test(
+          e.message,
+        ),
     );
   });
 

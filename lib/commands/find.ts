@@ -60,7 +60,7 @@ export async function findElOrEls(
   }
   const wrap = (ref: ObjectRef) => util.wrapElement(this.elements.register(ref));
   if (mult) {
-    const {refs, truncated} = limitMatches.call(this, matches);
+    const {refs, truncated} = limitMatches.call(this, matches, strategy, selector);
     if (truncated) {
       this.log.warn(`${matches.length} elements match ${strategy} '${selector}'; returning the first ${refs.length}`);
     }
@@ -76,15 +76,24 @@ export async function findElOrEls(
  * @returns The matches that the registry can hold
  * @throws {errors.InvalidArgumentError} If there are more and the policy of the session is to fail
  */
-function limitMatches(this: LinuxDriver, matches: ObjectRef[]): {refs: ObjectRef[]; truncated: boolean} {
+function limitMatches(
+  this: LinuxDriver,
+  matches: ObjectRef[],
+  strategy: string,
+  selector: string,
+): {refs: ObjectRef[]; truncated: boolean} {
   try {
     return this.elements.limitMatches(matches, readElementsCacheOverflowPolicy(this.settings));
   } catch (e) {
-    throw e instanceof errors.InvalidArgumentError
-      ? new errors.InvalidArgumentError(
-          `${e.message}. Narrow the locator, or set '${ELEMENTS_CACHE_OVERFLOW_POLICY_SETTING}' to 'truncate' to get the first ones`,
-        )
-      : e;
+    if (!(e instanceof errors.InvalidArgumentError)) {
+      throw e;
+    }
+    const max = this.elements.maxSize;
+    throw new errors.InvalidArgumentError(
+      `${matches.length} elements match ${strategy} '${selector}', but only ${max} can be remembered. ` +
+        `Narrow the locator, or set the '${ELEMENTS_CACHE_OVERFLOW_POLICY_SETTING}' setting to 'truncate' ` +
+        `to get only the first ${max} (the default is 'throw')`,
+    );
   }
 }
 
