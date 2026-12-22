@@ -94,6 +94,15 @@ describe('ElementRegistry', () => {
     assert.throws(() => registry.resolve(b), /Unknown or expired element id/);
   });
 
+  it('registers a batch so that its first elements are evicted last', () => {
+    const registry = new ElementRegistry(3);
+    const [a, b, c] = registry.registerAll([createRef('/a'), createRef('/b'), createRef('/c')]);
+    registry.register(createRef('/d')); // evicts the least recently used element
+    assert.throws(() => registry.resolve(c), /Unknown or expired element id/);
+    assert.deepEqual(registry.resolve(a), createRef('/a'));
+    assert.deepEqual(registry.resolve(b), createRef('/b'));
+  });
+
   it('gives an evicted object a fresh id and does not leak the reverse index', () => {
     const registry = new ElementRegistry(1);
     const a = registry.register(createRef('/a'));

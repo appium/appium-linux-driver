@@ -64,7 +64,7 @@ export async function findElOrEls(
     if (truncated) {
       this.log.warn(`${matches.length} elements match ${strategy} '${selector}'; returning the first ${refs.length}`);
     }
-    return refs.map(wrap);
+    return this.elements.registerAll(refs).map((id) => util.wrapElement(id));
   }
   if (matches.length === 0) {
     throw new errors.NoSuchElementError(`No element matches ${strategy} '${selector}'`);

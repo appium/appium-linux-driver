@@ -54,6 +54,19 @@ export class ElementRegistry {
   }
 
   /**
+   * Registers a batch so that its first elements are evicted last: they are the most likely to be used.
+   *
+   * @returns The element ids, in the order of `refs`
+   */
+  registerAll(refs: ObjectRef[]): string[] {
+    const ids: string[] = Array.from({length: refs.length});
+    for (let i = refs.length - 1; i >= 0; i--) {
+      ids[i] = this.register(refs[i]);
+    }
+    return ids;
+  }
+
+  /**
    * Matches beyond `maxSize` would evict the ids of the first ones before they are returned.
    *
    * @param refs - All matches of a lookup
