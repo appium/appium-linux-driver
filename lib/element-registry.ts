@@ -4,7 +4,6 @@ import {LRUCache} from 'lru-cache';
 
 import {getRefKey} from './atspi/index.js';
 import type {ObjectRef} from './atspi/index.js';
-import type {ElementsCacheOverflowPolicy} from './settings.js';
 
 /** Upper bound of remembered elements; the least recently used ones are forgotten first */
 export const MAX_REGISTERED_ELEMENTS = 10_000;
@@ -63,18 +62,10 @@ export class ElementRegistry {
    * Matches beyond `maxSize` would evict the ids of the first ones before they are returned.
    *
    * @param refs - All matches of a lookup
-   * @param policy - What to do if they do not fit
-   * @returns The matches that fit, and whether some were left out
-   * @throws {errors.InvalidArgumentError} If they do not fit and the policy is `throw`
+   * @returns The first matches, as many as fit, and whether some were left out
    */
-  limitMatches(refs: ObjectRef[], policy: ElementsCacheOverflowPolicy): {refs: ObjectRef[]; truncated: boolean} {
-    if (refs.length <= this.maxSize) {
-      return {refs, truncated: false};
-    }
-    if (policy === 'truncate') {
-      return {refs: refs.slice(0, this.maxSize), truncated: true};
-    }
-    throw new errors.InvalidArgumentError(`${refs.length} elements match, but only ${this.maxSize} can be remembered`);
+  takeFitting(refs: ObjectRef[]): {refs: ObjectRef[]; overflow: boolean} {
+    return refs.length <= this.maxSize ? {refs, overflow: false} : {refs: refs.slice(0, this.maxSize), overflow: true};
   }
 
   /**

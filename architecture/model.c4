@@ -67,7 +67,6 @@ model {
   linux.commands -> linux.helper
   linux.actions -> linux.helper
   linux.registry -> linux.atspi
-  linux.registry -> linux.protocol
   linux.atspi -> linux.locators
   linux.atspi -> linux.utils
   linux.helper -> linux.streams

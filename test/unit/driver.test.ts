@@ -103,6 +103,13 @@ describe('ElementRegistry', () => {
     assert.deepEqual(registry.resolve(b), createRef('/b'));
   });
 
+  it('takes the first matches that fit and says whether some were left out', () => {
+    const registry = new ElementRegistry(2);
+    const refs = [createRef('/a'), createRef('/b'), createRef('/c')];
+    assert.deepEqual(registry.takeFitting(refs), {refs: refs.slice(0, 2), overflow: true});
+    assert.deepEqual(registry.takeFitting(refs.slice(0, 2)), {refs: refs.slice(0, 2), overflow: false});
+  });
+
   it('gives an evicted object a fresh id and does not leak the reverse index', () => {
     const registry = new ElementRegistry(1);
     const a = registry.register(createRef('/a'));

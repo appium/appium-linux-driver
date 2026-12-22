@@ -60,10 +60,7 @@ export async function findElOrEls(
   }
   const wrap = (ref: ObjectRef) => util.wrapElement(this.elements.register(ref));
   if (mult) {
-    const {refs, truncated} = limitMatches.call(this, matches, strategy, selector);
-    if (truncated) {
-      this.log.warn(`${matches.length} elements match ${strategy} '${selector}'; returning the first ${refs.length}`);
-    }
+    const refs = applyOverflowPolicy.call(this, matches, strategy, selector);
     return this.elements.registerAll(refs).map((id) => util.wrapElement(id));
   }
   if (matches.length === 0) {
@@ -73,28 +70,24 @@ export async function findElOrEls(
 }
 
 /**
- * @returns The matches that the registry can hold
- * @throws {errors.InvalidArgumentError} If there are more and the policy of the session is to fail
+ * @returns The matches that the registry can hold; all of them unless there are too many and the policy is `truncate`
+ * @throws {errors.InvalidArgumentError} If there are too many and the policy of the session is `throw`
  */
-function limitMatches(
-  this: LinuxDriver,
-  matches: ObjectRef[],
-  strategy: string,
-  selector: string,
-): {refs: ObjectRef[]; truncated: boolean} {
-  try {
-    return this.elements.limitMatches(matches, readElementsCacheOverflowPolicy(this.settings));
-  } catch (e) {
-    if (!(e instanceof errors.InvalidArgumentError)) {
-      throw e;
-    }
-    const max = this.elements.maxSize;
-    throw new errors.InvalidArgumentError(
-      `${matches.length} elements match ${strategy} '${selector}', but only ${max} can be remembered. ` +
-        `Narrow the locator, or set the '${ELEMENTS_CACHE_OVERFLOW_POLICY_SETTING}' setting to 'truncate' ` +
-        `to get only the first ${max} (the default is 'throw')`,
-    );
+function applyOverflowPolicy(this: LinuxDriver, matches: ObjectRef[], strategy: string, selector: string): ObjectRef[] {
+  const {refs, overflow} = this.elements.takeFitting(matches);
+  if (!overflow) {
+    return refs;
   }
+  const max = refs.length;
+  if (readElementsCacheOverflowPolicy(this.settings) === 'truncate') {
+    this.log.warn(`${matches.length} elements match ${strategy} '${selector}'; returning the first ${max}`);
+    return refs;
+  }
+  throw new errors.InvalidArgumentError(
+    `${matches.length} elements match ${strategy} '${selector}', but only ${max} can be remembered. ` +
+      `Narrow the locator, or set the '${ELEMENTS_CACHE_OVERFLOW_POLICY_SETTING}' setting to 'truncate' ` +
+      `to get only the first ${max} (the default is 'throw')`,
+  );
 }
 
 /** @returns The W3C error for a failure of a lookup; other failures stay as they are */
