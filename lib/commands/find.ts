@@ -6,7 +6,7 @@ import {ElementGoneError} from '../atspi/index.js';
 import type {ObjectRef} from '../atspi/index.js';
 import type {LinuxDriver} from '../driver.js';
 import {InvalidLocatorError} from '../locators/index.js';
-import {ELEMENTS_CACHE_OVERFLOW_POLICY_SETTING, readElementsCacheOverflowPolicy} from '../settings.js';
+import {ELEMENTS_CACHE_OVERFLOW_POLICY_SETTING, TRUNCATE_POLICY, readElementsCacheOverflowPolicy} from '../settings.js';
 
 const POLL_INTERVAL_MS = 300;
 
@@ -58,7 +58,6 @@ export async function findElOrEls(
       throw translateLookupError(e);
     }
   }
-  const wrap = (ref: ObjectRef) => util.wrapElement(this.elements.register(ref));
   if (mult) {
     const refs = applyOverflowPolicy.call(this, matches, strategy, selector);
     return this.elements.registerAll(refs).map((id) => util.wrapElement(id));
@@ -66,7 +65,7 @@ export async function findElOrEls(
   if (matches.length === 0) {
     throw new errors.NoSuchElementError(`No element matches ${strategy} '${selector}'`);
   }
-  return wrap(matches[0]);
+  return util.wrapElement(this.elements.register(matches[0]));
 }
 
 /**
@@ -79,14 +78,14 @@ function applyOverflowPolicy(this: LinuxDriver, matches: ObjectRef[], strategy: 
     return refs;
   }
   const max = refs.length;
-  if (readElementsCacheOverflowPolicy(this.settings) === 'truncate') {
+  if (readElementsCacheOverflowPolicy(this.settings) === TRUNCATE_POLICY) {
     this.log.warn(`${matches.length} elements match ${strategy} '${selector}'; returning the first ${max}`);
     return refs;
   }
   throw new errors.InvalidArgumentError(
     `${matches.length} elements match ${strategy} '${selector}', but only ${max} can be remembered. ` +
-      `Narrow the locator, or set the '${ELEMENTS_CACHE_OVERFLOW_POLICY_SETTING}' setting to 'truncate' ` +
-      `to get only the first ${max} (the default is 'throw')`,
+      `Narrow the locator, or set the '${ELEMENTS_CACHE_OVERFLOW_POLICY_SETTING}' setting to '${TRUNCATE_POLICY}' ` +
+      `to get only the first ${max}`,
   );
 }
 

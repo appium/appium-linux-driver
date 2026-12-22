@@ -9,6 +9,9 @@ export const ELEMENTS_CACHE_OVERFLOW_POLICIES = ['throw', 'truncate'] as const;
 /** What a find does when it has more matches than the registry holds */
 export type ElementsCacheOverflowPolicy = (typeof ELEMENTS_CACHE_OVERFLOW_POLICIES)[number];
 
+/** The policy that returns the first matches that fit instead of failing the find */
+export const TRUNCATE_POLICY: ElementsCacheOverflowPolicy = 'truncate';
+
 /** Values that a session starts with */
 export const DEFAULT_SETTINGS = {
   [ELEMENTS_CACHE_OVERFLOW_POLICY_SETTING]: 'throw' as ElementsCacheOverflowPolicy,
