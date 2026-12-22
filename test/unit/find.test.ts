@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 import {describe, it} from 'node:test';
 
+import type {Element} from '@appium/types';
 import {errors} from 'appium/driver.js';
+import {util} from 'appium/support.js';
 import {withTimeout} from 'asyncbox';
 
 import {AtspiSession} from '../../lib/atspi/session.js';
@@ -101,11 +103,15 @@ describe('elementsCacheOverflowPolicy', () => {
   });
 
   it('returns the first matches that fit with truncate', async () => {
+    const full = createOverflowDriver(2);
+    const [firstMatch] = (await full.findElOrEls('xpath', '//button', true)).map((e: Element) =>
+      full.elements.resolve(util.unwrapElement(e)),
+    );
     const driver = createOverflowDriver(1);
     await driver.updateSettings({elementsCacheOverflowPolicy: 'truncate'});
     const found = await driver.findElOrEls('xpath', '//button', true);
     assert.equal(found.length, 1);
-    assert.doesNotThrow(() => driver.elements.resolve(found[0]['element-6066-11e4-a52e-4f735466cecf']));
+    assert.deepEqual(driver.elements.resolve(util.unwrapElement(found[0])), firstMatch);
   });
 
   it('does not touch a find that fits', async () => {

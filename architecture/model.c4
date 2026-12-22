@@ -10,8 +10,8 @@ model {
       metadata { paths 'lib/commands/**' }
     }
     protocol = component 'protocol' {
-      description 'Declarative driver surface: capability constraints and the execute-method map'
-      metadata { paths ['lib/constraints.ts', 'lib/execute-method-map.ts'] }
+      description 'Declarative driver surface: capability constraints, session settings and the execute-method map'
+      metadata { paths ['lib/constraints.ts', 'lib/execute-method-map.ts', 'lib/settings.ts'] }
     }
     registry = component 'element-registry' {
       description 'Maps W3C element ids to accessible objects within a session'
@@ -61,11 +61,13 @@ model {
   linux.commands -> linux.actions
   linux.commands -> linux.atspi
   linux.commands -> linux.locators
+  linux.commands -> linux.protocol
   linux.commands -> linux.streams
   linux.commands -> linux.driver
   linux.commands -> linux.helper
   linux.actions -> linux.helper
   linux.registry -> linux.atspi
+  linux.registry -> linux.protocol
   linux.atspi -> linux.locators
   linux.atspi -> linux.utils
   linux.helper -> linux.streams

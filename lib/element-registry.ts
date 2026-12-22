@@ -4,18 +4,10 @@ import {LRUCache} from 'lru-cache';
 
 import {getRefKey} from './atspi/index.js';
 import type {ObjectRef} from './atspi/index.js';
+import type {ElementsCacheOverflowPolicy} from './settings.js';
 
 /** Upper bound of remembered elements; the least recently used ones are forgotten first */
 export const MAX_REGISTERED_ELEMENTS = 10_000;
-
-/** Name of the session setting that holds the policy */
-export const ELEMENTS_CACHE_OVERFLOW_POLICY_SETTING = 'elementsCacheOverflowPolicy';
-
-/** What a find does when it has more matches than the registry holds: fail, or return the first ones that fit */
-export type ElementsCacheOverflowPolicy = 'throw' | 'truncate';
-
-export const ELEMENTS_CACHE_OVERFLOW_POLICIES: readonly ElementsCacheOverflowPolicy[] = ['throw', 'truncate'];
-export const DEFAULT_ELEMENTS_CACHE_OVERFLOW_POLICY: ElementsCacheOverflowPolicy = 'throw';
 
 /** Session-scoped, size-limited mapping between WebDriver element ids and accessible objects */
 export class ElementRegistry {
@@ -56,6 +48,7 @@ export class ElementRegistry {
   /**
    * Registers a batch so that its first elements are evicted last: they are the most likely to be used.
    *
+   * @param refs - The matches of a lookup, at most `maxSize` of them
    * @returns The element ids, in the order of `refs`
    */
   registerAll(refs: ObjectRef[]): string[] {
@@ -81,10 +74,7 @@ export class ElementRegistry {
     if (policy === 'truncate') {
       return {refs: refs.slice(0, this.maxSize), truncated: true};
     }
-    throw new errors.InvalidArgumentError(
-      `${refs.length} elements match, but only ${this.maxSize} can be remembered. Narrow the locator, or set ` +
-        `'${ELEMENTS_CACHE_OVERFLOW_POLICY_SETTING}' to 'truncate' to get the first ${this.maxSize}`,
-    );
+    throw new errors.InvalidArgumentError(`${refs.length} elements match, but only ${this.maxSize} can be remembered`);
   }
 
   /**

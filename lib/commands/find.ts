@@ -6,6 +6,7 @@ import {ElementGoneError} from '../atspi/index.js';
 import type {ObjectRef} from '../atspi/index.js';
 import type {LinuxDriver} from '../driver.js';
 import {InvalidLocatorError} from '../locators/index.js';
+import {ELEMENTS_CACHE_OVERFLOW_POLICY_SETTING, readElementsCacheOverflowPolicy} from '../settings.js';
 
 const POLL_INTERVAL_MS = 300;
 
@@ -59,8 +60,7 @@ export async function findElOrEls(
   }
   const wrap = (ref: ObjectRef) => util.wrapElement(this.elements.register(ref));
   if (mult) {
-    const policy = this.settings.getSettings().elementsCacheOverflowPolicy;
-    const {refs, truncated} = this.elements.limitMatches(matches, policy);
+    const {refs, truncated} = limitMatches.call(this, matches);
     if (truncated) {
       this.log.warn(`${matches.length} elements match ${strategy} '${selector}'; returning the first ${refs.length}`);
     }
@@ -70,6 +70,22 @@ export async function findElOrEls(
     throw new errors.NoSuchElementError(`No element matches ${strategy} '${selector}'`);
   }
   return wrap(matches[0]);
+}
+
+/**
+ * @returns The matches that the registry can hold
+ * @throws {errors.InvalidArgumentError} If there are more and the policy of the session is to fail
+ */
+function limitMatches(this: LinuxDriver, matches: ObjectRef[]): {refs: ObjectRef[]; truncated: boolean} {
+  try {
+    return this.elements.limitMatches(matches, readElementsCacheOverflowPolicy(this.settings));
+  } catch (e) {
+    throw e instanceof errors.InvalidArgumentError
+      ? new errors.InvalidArgumentError(
+          `${e.message}. Narrow the locator, or set '${ELEMENTS_CACHE_OVERFLOW_POLICY_SETTING}' to 'truncate' to get the first ones`,
+        )
+      : e;
+  }
 }
 
 /** @returns The W3C error for a failure of a lookup; other failures stay as they are */
