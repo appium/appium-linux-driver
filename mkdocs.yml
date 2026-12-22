@@ -36,6 +36,7 @@ nav:
           - reference/capabilities.md
           - reference/execute-methods.md
           - reference/insecure-features.md
+          - reference/settings.md
       - Element Management:
           - reference/locator-strategies.md
           - reference/predicate-and-class-chain.md

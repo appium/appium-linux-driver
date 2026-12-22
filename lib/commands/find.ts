@@ -59,7 +59,12 @@ export async function findElOrEls(
   }
   const wrap = (ref: ObjectRef) => util.wrapElement(this.elements.register(ref));
   if (mult) {
-    return matches.map(wrap);
+    const policy = this.settings.getSettings().elementsCacheOverflowPolicy;
+    const {refs, truncated} = this.elements.limitMatches(matches, policy);
+    if (truncated) {
+      this.log.warn(`${matches.length} elements match ${strategy} '${selector}'; returning the first ${refs.length}`);
+    }
+    return refs.map(wrap);
   }
   if (matches.length === 0) {
     throw new errors.NoSuchElementError(`No element matches ${strategy} '${selector}'`);

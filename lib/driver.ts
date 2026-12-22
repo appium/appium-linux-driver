@@ -11,7 +11,7 @@ import type {
   TimeoutValue,
   W3CDriverCaps,
 } from '@appium/types';
-import {BaseDriver, errors} from 'appium/driver.js';
+import {BaseDriver, DeviceSettings, errors} from 'appium/driver.js';
 
 import {
   AppManager,
@@ -76,7 +76,12 @@ import {
 } from './commands/window.js';
 import {DEFAULT_LAUNCH_TIMEOUT_MS, LINUX_CONSTRAINTS} from './constraints.js';
 import type {LinuxConstraints} from './constraints.js';
-import {ElementRegistry} from './element-registry.js';
+import {
+  DEFAULT_ELEMENTS_CACHE_OVERFLOW_POLICY,
+  ELEMENTS_CACHE_OVERFLOW_POLICIES,
+  ELEMENTS_CACHE_OVERFLOW_POLICY_SETTING,
+  ElementRegistry,
+} from './element-registry.js';
 import {executeMethodMap} from './execute-method-map.js';
 import {HelperManager, ScreenStreamer, createHelperLauncher, createStreamerLauncher} from './helper/index.js';
 import {MEDIA_STREAM_BIDI_EVENTS, MediaStreamSession} from './streams/index.js';
@@ -135,6 +140,10 @@ export class LinuxDriver
     super(opts);
     this.desiredCapConstraints = structuredClone(LINUX_CONSTRAINTS);
     this.locatorStrategies = [...SUPPORTED_STRATEGIES];
+    this.settings = new DeviceSettings(
+      {[ELEMENTS_CACHE_OVERFLOW_POLICY_SETTING]: DEFAULT_ELEMENTS_CACHE_OVERFLOW_POLICY},
+      async (name, value) => this.validateSetting(name, value),
+    );
   }
 
   /** @returns The BiDi socket of Chromedriver while a web view is selected and `chromedriverForwardBiDi` is set, else null */
@@ -346,6 +355,19 @@ export class LinuxDriver
   /** @returns Applications that are registered with the AT-SPI registry */
   async listApplications(): Promise<AppInfo[]> {
     return await this.requireSession().listApplications();
+  }
+
+  /**
+   * @param name - Name of the setting
+   * @param value - The new value
+   * @throws {errors.InvalidArgumentError} If the value is not one that the setting accepts
+   */
+  private validateSetting(name: string, value: unknown): void {
+    if (name === ELEMENTS_CACHE_OVERFLOW_POLICY_SETTING && !ELEMENTS_CACHE_OVERFLOW_POLICIES.includes(value as any)) {
+      throw new errors.InvalidArgumentError(
+        `'${name}' must be one of ${ELEMENTS_CACHE_OVERFLOW_POLICIES.map((p) => `'${p}'`).join(', ')}; got ${JSON.stringify(value)}`,
+      );
+    }
   }
 
   private async startSession(): Promise<void> {
