@@ -29,12 +29,11 @@ pub fn decode_png(png: &[u8]) -> Result<Raster, CaptureError> {
     let mut decoder = png::Decoder::new(Cursor::new(png));
     decoder.set_transformations(png::Transformations::normalize_to_color8());
     let mut reader = decoder.read_info().map_err(|e| failed(&e))?;
-    if reader.output_buffer_size() as u64 > MAX_IMAGE_BYTES {
-        return Err(CaptureError::Failed(
-            "the image of the compositor is too large".into(),
-        ));
-    }
-    let mut data = vec![0; reader.output_buffer_size()];
+    let size = reader
+        .output_buffer_size()
+        .filter(|&size| size as u64 <= MAX_IMAGE_BYTES)
+        .ok_or_else(|| CaptureError::Failed("the image of the compositor is too large".into()))?;
+    let mut data = vec![0; size];
     let info = reader.next_frame(&mut data).map_err(|e| failed(&e))?;
     data.truncate(info.buffer_size());
     let channels = match info.color_type {

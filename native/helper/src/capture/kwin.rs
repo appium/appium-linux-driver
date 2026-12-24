@@ -408,6 +408,8 @@ fn write_png(
     encoder.set_depth(png::BitDepth::Eight);
     // The fast compression is only used when the image is given in one piece, not through a stream writer
     encoder.set_compression(png::Compression::Fast);
+    // Its default filter, `Adaptive`, tries several for each row
+    encoder.set_filter(png::Filter::Sub);
     let mut header = encoder.write_header().map_err(|e| failed(&e))?;
     if image.format == FORMAT_RGBA8888 && image.stride as usize == row {
         header
@@ -471,7 +473,7 @@ mod tests {
         let mut reader = png::Decoder::new(std::io::Cursor::new(png))
             .read_info()
             .unwrap();
-        let mut pixels = vec![0; reader.output_buffer_size()];
+        let mut pixels = vec![0; reader.output_buffer_size().unwrap()];
         let info = reader.next_frame(&mut pixels).unwrap();
         assert_eq!((info.width, info.height), (image.width, image.height));
         pixels.truncate(info.buffer_size());
