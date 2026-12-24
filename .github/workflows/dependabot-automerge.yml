@@ -29,7 +29,7 @@ jobs:
     - uses: dependabot/fetch-metadata@v3
       id: metadata
 
-    # Not `update-type`: for Cargo a new 0.x minor is breaking too. jpeg-encoder is pinned for its licence.
+    # Not `update-type`: for Cargo a new 0.x minor is breaking too.
     - name: Check the update is not breaking
       id: update
       env:
@@ -41,8 +41,7 @@ jobs:
               else split(".") | if .[0] != "0" then .[:1] elif .[1] != "0" then .[:2] else . end
               end;
           length > 0 and all(.[];
-            .dependencyName != "jpeg-encoder"
-            and ((.prevVersion | series) as $prev | $prev != null and $prev == (.newVersion | series)))
+            (.prevVersion | series) as $prev | $prev != null and $prev == (.newVersion | series))
         ' <<< "$DEPENDENCIES")"
         echo "eligible=$eligible" | tee -a "$GITHUB_OUTPUT"
 

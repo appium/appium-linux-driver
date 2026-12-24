@@ -48,3 +48,8 @@ appium driver doctor linux
 ## Documentation
 
 You can access the documentation here: [**https://appium.github.io/appium-linux-driver**](https://appium.github.io/appium-linux-driver)
+
+## Acknowledgements
+
+The screen capture binaries of this driver encode JPEG with [jpeg-encoder](https://github.com/vstroebel/jpeg-encoder):
+this software is based in part on the work of the Independent JPEG Group.
