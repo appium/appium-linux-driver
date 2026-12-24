@@ -127,9 +127,11 @@ function createXPathLookup(
     const tree = context
       ? await walkTree(t, context, walkOptions)
       : await walkWindowScope(t, appRef, window, walkOptions);
-    const positions = await xpath.select(buildXmlNode(tree), expression, Boolean(context));
+    const positions = await xpath.select(buildXmlNode(tree), expression, {
+      excludeRoot: Boolean(context),
+      first: options.first,
+    });
     const nodes = listNodes(tree);
-    const found = positions.map((position) => nodes[position].ref);
-    return options.first ? found.slice(0, 1) : found;
+    return positions.map((position) => nodes[position].ref);
   };
 }

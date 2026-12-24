@@ -15,12 +15,12 @@ const MAX_REASON_LENGTH = 2000;
 let loaded: XmlDocument | null = null;
 
 new Worker(new URL('./xpath-watchdog.js', import.meta.url), {workerData: process.ppid}).unref();
-process.on('message', (request: XPathRequest) => {
-  process.send?.(answer(request));
+process.on('message', async (request: XPathRequest) => {
+  process.send?.(await answer(request));
 });
 process.send?.('ready');
 
-function answer({expression, select}: XPathRequest): XPathReply {
+async function answer({expression, select}: XPathRequest): Promise<XPathReply> {
   try {
     if (!select) {
       return {attributes: collectRequestedAttributes(expression)};
@@ -30,7 +30,7 @@ function answer({expression, select}: XPathRequest): XPathReply {
       loaded = null;
       loaded = buildDocument(JSON.parse(select.tree) as XmlNode);
     }
-    return {positions: selectElements(loaded as XmlDocument, expression, select.excludeRoot)};
+    return {positions: await selectElements(loaded as XmlDocument, expression, select.options)};
   } catch (e) {
     return e instanceof InvalidLocatorError
       ? {invalid: clipReason(e.reason)}

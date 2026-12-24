@@ -6,6 +6,7 @@ import {walkTree} from '../../lib/atspi/walker.js';
 import type {NodeInfo} from '../../lib/atspi/walker.js';
 import {buildDocument} from '../../lib/locators/index.js';
 import {selectElements} from '../../lib/locators/xpath-select.js';
+import type {SelectOptions} from '../../lib/locators/xpath-select.js';
 import {collectRequestedAttributes} from '../../lib/locators/xpath.js';
 import {FakeTransport, createCalculatorApp, createRef} from '../helpers/fake-transport.js';
 
@@ -15,9 +16,10 @@ async function loadCalculator() {
 
 const writeSource = (tree: NodeInfo) => serializePretty(buildDocument(buildXmlNode(tree)).doc);
 
-function selectNodes(tree: NodeInfo, expression: string, excludeRoot = false): NodeInfo[] {
+async function selectNodes(tree: NodeInfo, expression: string, options?: SelectOptions): Promise<NodeInfo[]> {
   const nodes = listNodes(tree);
-  return selectElements(buildDocument(buildXmlNode(tree)), expression, excludeRoot).map((position) => nodes[position]);
+  const positions = await selectElements(buildDocument(buildXmlNode(tree)), expression, options);
+  return positions.map((position) => nodes[position]);
 }
 
 describe('getRoleTag', () => {
@@ -55,7 +57,7 @@ describe('enabled state', () => {
     nodes[3].stateBits = [24]; // sensitive only
     const tree = await walkTree(new FakeTransport(nodes), createRef('/root'));
     assert.deepEqual(
-      selectNodes(tree, '//button[@enabled="true"]').map((n) => n.name),
+      (await selectNodes(tree, '//button[@enabled="true"]')).map((n) => n.name),
       ['7', '+'],
     );
   });
@@ -64,40 +66,40 @@ describe('enabled state', () => {
 describe('locators', () => {
   it('finds by xpath', async () => {
     const tree = await loadCalculator();
-    const names = (expression: string) => selectNodes(tree, expression).map((n) => n.name);
-    assert.deepEqual(names('//button[@enabled="true"][@showing="true"]'), ['7']);
-    assert.deepEqual(names('//frame//label'), ['42']);
+    const names = async (expression: string) => (await selectNodes(tree, expression)).map((n) => n.name);
+    assert.deepEqual(await names('//button[@enabled="true"][@showing="true"]'), ['7']);
+    assert.deepEqual(await names('//frame//label'), ['42']);
   });
 
   it('supports XPath 2.0 and newer expressions', async () => {
     const tree = await loadCalculator();
-    const names = (expression: string) => selectNodes(tree, expression).map((n) => n.name);
-    assert.deepEqual(names('//button[matches(@name, "^[0-9]$")]'), ['7']);
-    assert.deepEqual(names('//*[@name = ("7", "42")]'), ['7', '42']);
-    assert.deepEqual(names('//button[lower-case(@role) = "button"][ends-with(@accessibility-id, "_button")]'), [
+    const names = async (expression: string) => (await selectNodes(tree, expression)).map((n) => n.name);
+    assert.deepEqual(await names('//button[matches(@name, "^[0-9]$")]'), ['7']);
+    assert.deepEqual(await names('//*[@name = ("7", "42")]'), ['7', '42']);
+    assert.deepEqual(await names('//button[lower-case(@role) = "button"][ends-with(@accessibility-id, "_button")]'), [
       '7',
       '+',
     ]);
-    assert.deepEqual(names('(//button)[last()]'), ['+']);
-    assert.deepEqual(names('for $b in //button return $b'), ['7', '+']);
+    assert.deepEqual(await names('(//button)[last()]'), ['+']);
+    assert.deepEqual(await names('for $b in //button return $b'), ['7', '+']);
   });
 
   it('matches several elements in document order', async () => {
     const tree = await loadCalculator();
-    assert.equal(selectNodes(tree, '//*').length, 6);
+    assert.equal((await selectNodes(tree, '//*')).length, 6);
   });
 
   it('can exclude the search root, as element-scoped lookups do', async () => {
     const tree = await loadCalculator();
-    assert.equal(selectNodes(tree, '//*', true).length, 5);
+    assert.equal((await selectNodes(tree, '//*', {excludeRoot: true})).length, 5);
   });
 
   it('rejects expressions that do not select nodes', async () => {
-    await assert.rejects(async () => selectNodes(await loadCalculator(), 'count(//*)'), /must select nodes/);
+    await assert.rejects(async () => await selectNodes(await loadCalculator(), 'count(//*)'), /must select nodes/);
   });
 
   it('reports malformed XPath', async () => {
-    await assert.rejects(async () => selectNodes(await loadCalculator(), '//['));
+    await assert.rejects(async () => await selectNodes(await loadCalculator(), '//['));
   });
 });
 
@@ -105,11 +107,11 @@ describe('element-scoped selection', () => {
   it('resolves relative expressions against the scope element', async () => {
     const tree = await walkTree(new FakeTransport(createCalculatorApp()), createRef('/panel'));
     assert.deepEqual(
-      selectNodes(tree, './button', true).map((n) => n.name),
+      (await selectNodes(tree, './button', {excludeRoot: true})).map((n) => n.name),
       ['7', '+'],
     );
-    assert.equal(selectNodes(tree, '*', true).length, 3);
-    assert.equal(selectNodes(tree, '//*', true).length, 3);
+    assert.equal((await selectNodes(tree, '*', {excludeRoot: true})).length, 3);
+    assert.equal((await selectNodes(tree, '//*', {excludeRoot: true})).length, 3);
   });
 });
 
@@ -179,8 +181,8 @@ describe('getFieldsForAttributes', () => {
       const fields = getFieldsForAttributes(collectRequestedAttributes(xpath));
       const slimTree = await walkTree(slim, createRef('/root'), {fields});
       assert.deepEqual(
-        selectNodes(slimTree, xpath).map((n) => n.ref),
-        selectNodes(fullTree, xpath).map((n) => n.ref),
+        (await selectNodes(slimTree, xpath)).map((n) => n.ref),
+        (await selectNodes(fullTree, xpath)).map((n) => n.ref),
         xpath,
       );
       assert.ok(slim.calls.length <= full.calls.length, xpath);

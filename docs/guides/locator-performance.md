@@ -29,6 +29,10 @@ The ranking is relative: absolute times depend on the application, the toolkit a
   reads only a small part of the tree. `xpath` reads all of it for the same lookup. `xpath` builds only the attributes that the expression names, so `//button`
   reads just the roles, while `@*` reads everything.
 
+`findElement` with `xpath` stops evaluating at the first match. `/descendant::button` gets there almost at once,
+while `//button` still visits every element before it returns the first one. Both mean the same as long as no
+predicate counts positions, such as `[1]` or `[last()]`. An error that only a later item would raise is not reported.
+
 ## Guidance
 
 - Prefer `id`, `accessibility id` or `name` for a single element. The predicate and the class chain do not make it

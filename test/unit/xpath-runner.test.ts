@@ -7,6 +7,7 @@ import {setTimeout as sleep} from 'node:timers/promises';
 import {InvalidLocatorError, XPathRunner} from '../../lib/locators/index.js';
 import type {XmlNode} from '../../lib/locators/index.js';
 import type {XPathLimits} from '../../lib/locators/xpath-runner.js';
+import type {SelectOptions} from '../../lib/locators/xpath-select.js';
 
 /** Expressions that took the server down, or blocked it, when they were evaluated inside it */
 const HUGE_SEQUENCE = '//*[reverse(1 to 200000000)[1] = 0]';
@@ -31,16 +32,27 @@ describe('XPathRunner', () => {
     'root',
     Array.from({length: 299}, () => createNode('item')),
   );
-  const select = async (runner: XPathRunner, expression: string, excludeRoot = false) =>
-    await runner.select(tree, expression, excludeRoot);
+  const select = async (runner: XPathRunner, expression: string, options?: SelectOptions) =>
+    await runner.select(tree, expression, options);
 
   after(() => runners.forEach((runner) => runner.close()));
 
   it('gives the selected objects, each of them once', async () => {
     const runner = createRunner();
     assert.equal((await select(runner, '//*')).length, 300);
-    assert.equal((await select(runner, '//*', true)).length, 299);
+    assert.equal((await select(runner, '//*', {excludeRoot: true})).length, 299);
     assert.deepEqual(await select(runner, 'for $i in 1 to 1000 return /*'), [0]);
+  });
+
+  it('gives only the first element when asked to, without evaluating the rest', async () => {
+    const runner = createRunner();
+    assert.deepEqual(await select(runner, '//item', {first: true}), [1]);
+    assert.deepEqual(await select(runner, '/*', {first: true, excludeRoot: true}), []);
+    assert.deepEqual(await select(runner, '(., *)', {first: true, excludeRoot: true}), [1]);
+    // The error behind the first element is only met when the whole result is read
+    const failingLater = '/descendant::item[if (position() = 1) then true() else error()]';
+    assert.deepEqual(await select(runner, failingLater, {first: true}), [1]);
+    await assert.rejects(select(runner, failingLater), InvalidLocatorError);
   });
 
   it('reports an expression that cannot be used', async () => {
