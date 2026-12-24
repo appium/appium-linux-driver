@@ -1,0 +1,69 @@
+name: Dependabot Auto-Merge
+
+# Merges non-breaking Cargo updates of Dependabot once the other workflows of the PR pass.
+on:
+  pull_request:
+    branches: [ main ]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  merge:
+    if: github.actor == 'dependabot[bot]' && startsWith(github.head_ref, 'dependabot/cargo/')
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    permissions:
+      actions: read
+      contents: write
+      pull-requests: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      PR_URL: ${{ github.event.pull_request.html_url }}
+      HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+    steps:
+    - uses: dependabot/fetch-metadata@v3
+      id: metadata
+
+    # Not `update-type`: for Cargo a new 0.x minor is breaking too. jpeg-encoder is pinned for its licence.
+    - name: Check the update is not breaking
+      id: update
+      env:
+        DEPENDENCIES: ${{ steps.metadata.outputs.updated-dependencies-json }}
+      run: |
+        eligible="$(jq '
+          def series: split("+")[0]
+            | if test("^[0-9]+\\.[0-9]+\\.[0-9]+$") | not then null
+              else split(".") | if .[0] != "0" then .[:1] elif .[1] != "0" then .[:2] else . end
+              end;
+          length > 0 and all(.[];
+            .dependencyName != "jpeg-encoder"
+            and ((.prevVersion | series) as $prev | $prev != null and $prev == (.newVersion | series)))
+        ' <<< "$DEPENDENCIES")"
+        echo "eligible=$eligible" | tee -a "$GITHUB_OUTPUT"
+
+    # No required checks protect main, so `gh pr merge --auto` would not wait for CI
+    - name: Wait for the other workflows
+      if: steps.update.outputs.eligible == 'true'
+      env:
+        REQUIRED: '["Unit Tests", "Functional Tests", "Conventional Commits"]'
+      run: |
+        while true; do
+          runs="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs?head_sha=$HEAD_SHA&event=pull_request&per_page=100" \
+            --jq '[.workflow_runs[] | select(.name != env.GITHUB_WORKFLOW)] | group_by(.name) | map(max_by(.run_number))')"
+          if jq -e --argjson required "$REQUIRED" \
+              '($required - map(.name)) == [] and all(.[]; .status == "completed")' <<< "$runs" > /dev/null; then
+            break
+          fi
+          sleep 60
+        done
+        jq -r '.[] | "\(.name): \(.conclusion)"' <<< "$runs"
+        jq -e 'all(.[]; .conclusion == "success")' <<< "$runs" > /dev/null
+
+    - name: Merge
+      if: steps.update.outputs.eligible == 'true'
+      run: gh pr merge "$PR_URL" --squash --match-head-commit "$HEAD_SHA"
