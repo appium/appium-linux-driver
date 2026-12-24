@@ -1,3 +1,5 @@
+import {util} from 'appium/support.js';
+
 import {InvalidLocatorError, buildDocument} from '../locators/index.js';
 import type {XPathRunner} from '../locators/index.js';
 import {isGoneError} from './element-ops.js';
@@ -132,7 +134,7 @@ function createXPathLookup(
       first: options.first,
     });
     if (skipped > 0) {
-      onWarning?.(`Skipped ${skipped} non-node item(s) matched by XPath '${expression}'`);
+      onWarning?.(`Skipped ${util.pluralize('non-node item', skipped, true)} matched by XPath '${expression}'`);
     }
     const nodes = listNodes(tree);
     return positions.map((position) => nodes[position].ref);
