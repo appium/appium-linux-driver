@@ -30,7 +30,7 @@ async function answer({expression, select}: XPathRequest): Promise<XPathReply> {
       loaded = null;
       loaded = buildDocument(JSON.parse(select.tree) as XmlNode);
     }
-    return await selectElements(loaded as XmlDocument, expression, select.options);
+    return {positions: await selectElements(loaded as XmlDocument, expression, select.options)};
   } catch (e) {
     return e instanceof InvalidLocatorError
       ? {invalid: clipReason(e.reason)}

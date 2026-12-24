@@ -31,7 +31,8 @@ The ranking is relative: absolute times depend on the application, the toolkit a
 
 `findElement` with `xpath` stops evaluating at the first match. `/descendant::button` gets there almost at once,
 while `//button` still visits every element before it returns the first one. Both mean the same as long as no
-predicate counts positions, such as `[1]` or `[last()]`. An error that only a later item would raise is not reported.
+predicate counts positions, such as `[1]` or `[last()]`. What comes after the first
+match is not checked, so an error or a non-element item there is not reported.
 
 ## Guidance
 

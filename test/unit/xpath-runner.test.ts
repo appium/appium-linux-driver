@@ -33,7 +33,7 @@ describe('XPathRunner', () => {
     Array.from({length: 299}, () => createNode('item')),
   );
   const select = async (runner: XPathRunner, expression: string, options?: SelectOptions) =>
-    (await runner.select(tree, expression, options)).positions;
+    await runner.select(tree, expression, options);
 
   after(() => runners.forEach((runner) => runner.close()));
 
@@ -58,6 +58,7 @@ describe('XPathRunner', () => {
   it('reports an expression that cannot be used', async () => {
     const runner = createRunner();
     await assert.rejects(runner.select(tree, '//['), InvalidLocatorError);
+    await assert.rejects(runner.select(tree, 'count(//*)'), /must select elements/);
     await assert.rejects(
       runner.select(tree, "error((), string-join((1 to 100000) ! 'a'))"),
       (e: InvalidLocatorError) => e.reason.length <= 2010,
@@ -85,10 +86,10 @@ describe('XPathRunner', () => {
     const runner = createRunner();
     const other = createNode('root', [createNode('other')]);
     for (let i = 0; i < 2; i++) {
-      assert.deepEqual((await runner.select(other, '//other')).positions, [1]);
+      assert.deepEqual(await runner.select(other, '//other'), [1]);
     }
     assert.deepEqual(await select(runner, '//other'), []);
-    assert.deepEqual((await runner.select(other, '//other')).positions, [1]);
+    assert.deepEqual(await runner.select(other, '//other'), [1]);
   });
 
   it('reads the attributes of an expression within the limits too', async () => {

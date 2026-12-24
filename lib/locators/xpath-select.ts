@@ -15,42 +15,35 @@ export interface SelectOptions {
   first?: boolean;
 }
 
-/** What an expression selected */
-export interface Selection {
-  /** Positions of the selected elements, each once, in the order of the result */
-  positions: number[];
-  /** How many items of the result were not nodes and got skipped, as far as the result was read */
-  skipped: number;
-}
-
 /**
  * Evaluates the expression (XPath 2.0 and newer, up to 3.1) on the document.
  *
  * @param document - The document built by `buildDocument`
- * @param expression - The XPath expression
- * @throws {InvalidLocatorError} If the expression is malformed or fails to evaluate
+ * @param expression - The XPath expression; it must select elements
+ * @returns The positions of the selected elements, each once, in the order of the result
+ * @throws {InvalidLocatorError} If the expression is malformed, fails to evaluate or selects anything but elements
  */
 export async function selectElements(
   {doc, root, positions}: XmlDocument,
   expression: string,
   {excludeRoot = false, first = false}: SelectOptions = {},
-): Promise<Selection> {
+): Promise<number[]> {
   // oxlint-disable-next-line import/no-named-as-default-member -- fontoxpath is CommonJS: Node ESM sees no named exports
   const {evaluateXPath} = fontoxpath;
   const context = excludeRoot ? root : doc;
+  const fail = (reason: string) => new InvalidLocatorError(reason, {selector: expression, strategy: 'xpath'});
   // A sequence can repeat a node without limit, e.g. `for $i in 1 to 1000000 return /*`
   const selected = new Set<number>();
-  let skipped = 0;
   try {
     // The iterator is the only result type that fontoxpath evaluates item by item
     const items = evaluateXPath(expression, context as unknown as Node, null, null, evaluateXPath.ASYNC_ITERATOR_TYPE);
     for await (const item of items) {
-      if (!isNode(item)) {
-        skipped++;
-        continue;
+      // Only the elements of the document have a position; W3C makes anything else an invalid selector
+      const position = positions.get(item as Element);
+      if (position === undefined) {
+        throw fail(`The expression must select elements, but it selects ${describeItem(item)}`);
       }
-      const position = positions.get(item as unknown as Element);
-      if (position !== undefined && !(excludeRoot && (item as unknown) === root)) {
+      if (!(excludeRoot && item === root)) {
         selected.add(position);
         if (first) {
           break;
@@ -58,11 +51,12 @@ export async function selectElements(
       }
     }
   } catch (e) {
-    throw new InvalidLocatorError((e as Error).message, {selector: expression, strategy: 'xpath'});
+    throw e instanceof InvalidLocatorError ? e : fail((e as Error).message);
   }
-  return {positions: [...selected], skipped};
+  return [...selected];
 }
 
-function isNode(item: unknown): item is Node {
-  return typeof item === 'object' && item !== null && 'nodeType' in item;
+function describeItem(item: unknown): string {
+  const isNode = typeof item === 'object' && item !== null && 'nodeType' in item;
+  return isNode ? 'a node that is not an element' : `a ${typeof item} value`;
 }

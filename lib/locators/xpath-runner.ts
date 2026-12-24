@@ -5,7 +5,7 @@ import {LRUCache} from 'lru-cache';
 
 import {InvalidLocatorError} from './errors.js';
 import type {XmlNode} from './xml-document.js';
-import type {SelectOptions, Selection} from './xpath-select.js';
+import type {SelectOptions} from './xpath-select.js';
 
 /** What one request may use before the process is stopped */
 export interface XPathLimits {
@@ -26,8 +26,12 @@ export interface XPathRequest {
   };
 }
 
-/** Attributes, or what was selected, or why there is neither */
-export type XPathReply = {attributes: ReadonlySet<string> | 'all'} | Selection | {invalid: string} | {failure: string};
+/** Attributes, or positions of the selected elements, or why there are none */
+export type XPathReply =
+  | {attributes: ReadonlySet<string> | 'all'}
+  | {positions: number[]}
+  | {invalid: string}
+  | {failure: string};
 
 /**
  * Handles the client's expression in a child process with limits, so that it cannot take the server down.
@@ -64,13 +68,14 @@ export class XPathRunner {
 
   /**
    * @param options - See `selectElements`
-   * @throws {InvalidLocatorError} If the expression cannot be evaluated within the limits
+   * @returns The positions of the elements that the expression selects
+   * @throws {InvalidLocatorError} If the expression cannot be evaluated within the limits or does not select elements
    */
-  async select(tree: XmlNode, expression: string, options: SelectOptions = {}): Promise<Selection> {
+  async select(tree: XmlNode, expression: string, options: SelectOptions = {}): Promise<number[]> {
     const json = JSON.stringify(tree);
     const request = {expression, select: {tree: json, options}};
     const reply = await this.takeTurn(async () => await this.exchange(request));
-    return reply as Selection;
+    return (reply as {positions: number[]}).positions;
   }
 
   /** Ends the process; the runner cannot be used afterwards */

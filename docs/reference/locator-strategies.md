@@ -34,14 +34,11 @@ See [Locator Performance](../guides/locator-performance.md) for how the strategi
 ## Errors
 
 A locator that cannot be used (an unknown strategy, a malformed predicate or class chain, an XPath that fails to
-evaluate) fails at once with the W3C `invalid selector` error, without waiting for the
+evaluate or does not select elements) fails at once with the W3C `invalid selector` error, without waiting for the
 implicit timeout. The message names the strategy and the selector and says what is wrong, with the offset of the
 offending character where it can tell. A well-formed locator that matches nothing fails with `no such element`. After the
 selected window closed, lookups fail with `no such window` until `switchToWindow`; from an element that is gone, with
 `stale element reference`.
-
-An XPath result may hold items other than elements, as with `count(//*)` or `//@name`. They are skipped, so such an
-expression matches nothing. The debug log says how many values that are not nodes were skipped.
 
 ## Limits
 

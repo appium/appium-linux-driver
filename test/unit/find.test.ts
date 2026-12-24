@@ -59,12 +59,11 @@ describe('findElOrEls', () => {
       /^Invalid '-linux class chain' locator 'a\/b\[0\]': .*\(at position 3\)/,
     );
     await rejected('xpath', '//[', /^Invalid 'xpath' locator '\/\/\['/);
-  });
-
-  it('finds nothing with an xpath that selects no nodes', async () => {
-    const driver = createDriver();
-    assert.deepEqual(await driver.findElOrEls('xpath', 'count(//*)', true), []);
-    await assert.rejects(async () => await driver.findElOrEls('xpath', 'count(//*)', false), errors.NoSuchElementError);
+    await rejected(
+      'xpath',
+      'count(//*)',
+      /^Invalid 'xpath' locator 'count\(\/\/\*\)': The expression must select elements/,
+    );
   });
 
   it('does not wait for the implicit timeout before reporting an invalid locator', async () => {
