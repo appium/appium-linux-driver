@@ -127,10 +127,13 @@ function createXPathLookup(
     const tree = context
       ? await walkTree(t, context, walkOptions)
       : await walkWindowScope(t, appRef, window, walkOptions);
-    const positions = await xpath.select(buildXmlNode(tree), expression, {
+    const {positions, skipped} = await xpath.select(buildXmlNode(tree), expression, {
       excludeRoot: Boolean(context),
       first: options.first,
     });
+    if (skipped > 0) {
+      onWarning?.(`Skipped ${skipped} non-node item(s) matched by XPath '${expression}'`);
+    }
     const nodes = listNodes(tree);
     return positions.map((position) => nodes[position].ref);
   };

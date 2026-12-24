@@ -18,7 +18,7 @@ const writeSource = (tree: NodeInfo) => serializePretty(buildDocument(buildXmlNo
 
 async function selectNodes(tree: NodeInfo, expression: string, options?: SelectOptions): Promise<NodeInfo[]> {
   const nodes = listNodes(tree);
-  const positions = await selectElements(buildDocument(buildXmlNode(tree)), expression, options);
+  const {positions} = await selectElements(buildDocument(buildXmlNode(tree)), expression, options);
   return positions.map((position) => nodes[position]);
 }
 
@@ -94,8 +94,10 @@ describe('locators', () => {
     assert.equal((await selectNodes(tree, '//*', {excludeRoot: true})).length, 5);
   });
 
-  it('rejects expressions that do not select nodes', async () => {
-    await assert.rejects(async () => await selectNodes(await loadCalculator(), 'count(//*)'), /must select nodes/);
+  it('skips and counts the items that are not nodes', async () => {
+    const document = buildDocument(buildXmlNode(await loadCalculator()));
+    assert.deepEqual(await selectElements(document, 'count(//*)'), {positions: [], skipped: 1});
+    assert.deepEqual(await selectElements(document, '(1, "a", /*)'), {positions: [0], skipped: 2});
   });
 
   it('reports malformed XPath', async () => {
