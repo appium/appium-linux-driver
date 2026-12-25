@@ -54,7 +54,10 @@ export async function readElementAttribute(t: AtspiTransport, ref: ObjectRef, na
       return String(isEnabled(states));
     default:
       // Boolean state shortcuts (showing, visible, focused, ...), or any other state name
-      return states.includes(name) ? 'true' : isBooleanState(name) ? 'false' : null;
+      if (states.includes(name)) {
+        return 'true';
+      }
+      return isBooleanState(name) ? 'false' : null;
   }
 }
 
