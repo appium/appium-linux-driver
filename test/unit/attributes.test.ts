@@ -52,6 +52,35 @@ describe('element state', () => {
   });
 });
 
+describe('element reads', () => {
+  const listCalls = async (read: (fake: FakeTransport) => Promise<unknown>, refusesGetAll = false) => {
+    const fake = new FakeTransport(createCalculatorApp(), 'object', refusesGetAll);
+    await read(fake);
+    return fake.calls.map((c) => c.slice(c.lastIndexOf('.') + 1));
+  };
+
+  it('asks only for what it returns', async () => {
+    const ref = createRef('/b7');
+    assert.deepEqual(await listCalls(async (f) => await isElementDisplayed(f, ref)), ['GetState']);
+    assert.deepEqual(await listCalls(async (f) => await readElementTagName(f, ref)), ['GetRole']);
+    assert.deepEqual(await listCalls(async (f) => await readElementAttribute(f, ref, 'name')), ['GetAll']);
+    assert.deepEqual(await listCalls(async (f) => await readElementAttribute(f, ref, 'name'), true), ['GetAll', 'Get']);
+  });
+
+  it('fails for a gone object where a property is answered like a missing one, as in Qt', async () => {
+    const fake = new FakeTransport(createCalculatorApp(), 'object', true);
+    const call = fake.call.bind(fake);
+    fake.call = async <T>(...args: Parameters<FakeTransport['call']>) => {
+      if (args[3].startsWith('Get') && args[2].endsWith('Properties')) {
+        throw new Error('Interface org.a11y.atspi.Accessible was not found in object /gone');
+      }
+      return await call<T>(...args);
+    };
+    await assert.rejects(async () => await readElementAttribute(fake, createRef('/gone'), 'name'), /UnknownObject/);
+    assert.equal(await readElementAttribute(fake, createRef('/b7'), 'name'), '');
+  });
+});
+
 describe('ObjectRef', () => {
   it('keeps the bus name and path out of reach', () => {
     const ref = createRef('/x');

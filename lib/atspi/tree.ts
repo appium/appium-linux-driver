@@ -2,11 +2,15 @@ import {XMLSerializer} from '@xmldom/xmldom';
 import type {Document, Element} from '@xmldom/xmldom';
 
 import type {XmlNode} from '../locators/index.js';
-import type {NodeFields, NodeInfo} from './walker.js';
+import type {NodeFields, NodeInfo, PropertyName} from './walker.js';
 
 /** States that are exposed as `true`/`false` attributes for convenient XPath queries */
 export const BOOLEAN_STATES = ['enabled', 'showing', 'visible', 'focused', 'selected', 'checked', 'editable'] as const;
-const PROP_ATTRIBUTES: readonly string[] = ['name', 'description', 'accessibility-id'];
+const PROPERTY_ATTRIBUTES: Readonly<Record<string, PropertyName>> = {
+  name: 'Name',
+  description: 'Description',
+  'accessibility-id': 'AccessibleId',
+};
 const STATE_ATTRIBUTES: readonly string[] = [...BOOLEAN_STATES, 'states'];
 
 /**
@@ -18,7 +22,9 @@ const STATE_ATTRIBUTES: readonly string[] = [...BOOLEAN_STATES, 'states'];
 export function getFieldsForAttributes(attributes: ReadonlySet<string> | 'all'): NodeFields {
   const hasAnyAttribute = (names: readonly string[]) => attributes === 'all' || names.some((n) => attributes.has(n));
   return {
-    props: hasAnyAttribute(PROP_ATTRIBUTES),
+    props: Object.entries(PROPERTY_ATTRIBUTES)
+      .filter(([attribute]) => hasAnyAttribute([attribute]))
+      .map(([, property]) => property),
     states: hasAnyAttribute(STATE_ATTRIBUTES),
     interfaces: hasAnyAttribute(['interfaces']),
   };
@@ -49,9 +55,10 @@ export function buildXmlNode(info: NodeInfo): XmlNode {
   const {fields, states} = info;
   // Attributes of data that the walk skipped are left out, so they cannot show up as misleading empty values
   const attributes: Record<string, string> = {
-    ...(fields.props && {name: info.name}),
+    ...(fields.props.includes('Name') && {name: info.name}),
     role: info.roleName,
-    ...(fields.props && {description: info.description, 'accessibility-id': info.accessibleId}),
+    ...(fields.props.includes('Description') && {description: info.description}),
+    ...(fields.props.includes('AccessibleId') && {'accessibility-id': info.accessibleId}),
     ...(fields.states && {
       ...Object.fromEntries(BOOLEAN_STATES.map((state) => [state, String(isStateOn(states, state))])),
       states: states.join(' '),

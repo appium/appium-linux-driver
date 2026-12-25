@@ -1,6 +1,9 @@
-import {getCurrentValue, getText, readNode} from './element-ops.js';
+import {getCurrentValue, getText} from './element-ops.js';
+import {getRoleName} from './roles.js';
 import type {AtspiTransport, ObjectRef} from './transport.js';
 import {BOOLEAN_STATES, getRoleTag, isEnabled} from './tree.js';
+import {readDetails, readRole} from './walker.js';
+import type {NodeDetails, NodeFields, PropertyName} from './walker.js';
 
 /**
  * @param t - The AT-SPI bus transport
@@ -8,13 +11,13 @@ import {BOOLEAN_STATES, getRoleTag, isEnabled} from './tree.js';
  * @returns Its text, or its accessible name if it has no `Text` interface
  */
 export async function readElementText(t: AtspiTransport, ref: ObjectRef): Promise<string> {
-  const info = await readNode(t, ref);
-  return info.interfaces.includes('Text') ? await getText(t, ref) : info.name;
+  const interfaces = await readInterfaces(t, ref);
+  return interfaces.includes('Text') ? await getText(t, ref) : (await readProperty(t, ref, 'Name')).name;
 }
 
 /** @returns The tag of the object in the page source: its role name */
 export async function readElementTagName(t: AtspiTransport, ref: ObjectRef): Promise<string> {
-  return getRoleTag((await readNode(t, ref)).roleName);
+  return getRoleTag(await readRoleName(t, ref));
 }
 
 /**
@@ -26,49 +29,65 @@ export async function readElementTagName(t: AtspiTransport, ref: ObjectRef): Pro
  * @returns The value, or null if the attribute does not apply to the object
  */
 export async function readElementAttribute(t: AtspiTransport, ref: ObjectRef, name: string): Promise<string | null> {
-  const info = await readNode(t, ref);
   switch (name) {
     case 'name':
-      return info.name;
+      return (await readProperty(t, ref, 'Name')).name;
     case 'description':
-      return info.description;
+      return (await readProperty(t, ref, 'Description')).description;
     case 'role':
-      return info.roleName;
+      return await readRoleName(t, ref);
     case 'id':
     case 'accessibility-id':
-      return info.accessibleId;
-    case 'states':
-      return info.states.join(' ');
+      return (await readProperty(t, ref, 'AccessibleId')).accessibleId;
     case 'interfaces':
-      return info.interfaces.join(' ');
+      return (await readInterfaces(t, ref)).join(' ');
     case 'text':
-      return info.interfaces.includes('Text') ? await getText(t, ref) : null;
+      return (await readInterfaces(t, ref)).includes('Text') ? await getText(t, ref) : null;
     case 'value':
-      return info.interfaces.includes('Value') ? String(await getCurrentValue(t, ref)) : null;
+      return (await readInterfaces(t, ref)).includes('Value') ? String(await getCurrentValue(t, ref)) : null;
+  }
+  const states = await readStates(t, ref);
+  switch (name) {
+    case 'states':
+      return states.join(' ');
     case 'enabled':
-      return String(isEnabled(info.states));
+      return String(isEnabled(states));
     default:
       // Boolean state shortcuts (showing, visible, focused, ...), or any other state name
-      return info.states.includes(name) ? 'true' : isBooleanState(name) ? 'false' : null;
+      return states.includes(name) ? 'true' : isBooleanState(name) ? 'false' : null;
   }
 }
 
 /** @returns Whether the object is both showing and visible */
 export async function isElementDisplayed(t: AtspiTransport, ref: ObjectRef): Promise<boolean> {
-  const {states} = await readNode(t, ref);
+  const states = await readStates(t, ref);
   return states.includes('showing') && states.includes('visible');
 }
 
 /** @returns Whether the object accepts input */
 export async function isElementEnabled(t: AtspiTransport, ref: ObjectRef): Promise<boolean> {
-  return isEnabled((await readNode(t, ref)).states);
+  return isEnabled(await readStates(t, ref));
 }
 
 /** @returns Whether the object is selected or checked */
 export async function isElementSelected(t: AtspiTransport, ref: ObjectRef): Promise<boolean> {
-  const {states} = await readNode(t, ref);
+  const states = await readStates(t, ref);
   return states.includes('selected') || states.includes('checked');
 }
+
+/** Nothing but what a caller asks for */
+const NO_FIELDS: NodeFields = {props: [], states: false, interfaces: false};
+
+const readRoleName = async (t: AtspiTransport, ref: ObjectRef): Promise<string> => getRoleName(await readRole(t, ref));
+
+const readProperty = async (t: AtspiTransport, ref: ObjectRef, name: PropertyName): Promise<NodeDetails> =>
+  await readDetails(t, ref, {...NO_FIELDS, props: [name]});
+
+const readStates = async (t: AtspiTransport, ref: ObjectRef): Promise<string[]> =>
+  (await readDetails(t, ref, {...NO_FIELDS, states: true})).states;
+
+const readInterfaces = async (t: AtspiTransport, ref: ObjectRef): Promise<string[]> =>
+  (await readDetails(t, ref, {...NO_FIELDS, interfaces: true})).interfaces;
 
 /** `enabled` is derived from two states, so it is handled on its own */
 const isBooleanState = (name: string): boolean =>

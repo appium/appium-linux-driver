@@ -6,6 +6,11 @@ import {ATSPI, callObject, createRef, getRefBus, getRefKey, isNullRef, unwrapVar
 import type {AtspiTransport, ObjectRef} from './transport.js';
 
 const ACCESSIBLE = `${ATSPI}.Accessible`;
+const PROPERTIES = 'org.freedesktop.DBus.Properties';
+
+/** The properties of an accessible that a node is read with */
+export const PROPERTY_NAMES = ['Name', 'Description', 'AccessibleId'] as const;
+export type PropertyName = (typeof PROPERTY_NAMES)[number];
 
 /** An accessible object with its children, as read from the bus */
 export interface NodeInfo {
@@ -24,8 +29,8 @@ export interface NodeInfo {
 
 /** Groups of node data that can be skipped; each costs D-Bus calls per node. The role is always read */
 export interface NodeFields {
-  /** Name, description and accessible id: one `GetAll` call */
-  props: boolean;
+  /** Properties to read: one `GetAll` call, or a `Get` for each of these where the toolkit refuses it */
+  props: readonly PropertyName[];
   /** `GetState` */
   states: boolean;
   /** `GetInterfaces` */
@@ -33,7 +38,7 @@ export interface NodeFields {
 }
 
 /** Everything */
-export const ALL_FIELDS: Readonly<NodeFields> = {props: true, states: true, interfaces: true};
+export const ALL_FIELDS: Readonly<NodeFields> = {props: PROPERTY_NAMES, states: true, interfaces: true};
 
 /** Limits and hooks of `walkTree` */
 export interface WalkOptions {
@@ -41,7 +46,7 @@ export interface WalkOptions {
   maxDepth?: number;
   /** Stop after collecting this many nodes; protects against runaway trees */
   maxNodes?: number;
-  /** Which data to read per node; everything by default. Every skipped group saves one D-Bus call per node */
+  /** Which data to read per node; everything by default. Every skipped group saves at least one D-Bus call per node */
   fields?: NodeFields;
   /** Receives non-fatal problems, e.g. a node that vanished during the walk */
   onWarning?: (message: string) => void;
@@ -142,7 +147,7 @@ export async function readDetails(
   const [states, interfaces, props] = await Promise.all([
     fields.states ? call<number[]>('GetState') : Promise.resolve([] as number[]),
     fields.interfaces ? call<string[]>('GetInterfaces') : Promise.resolve([] as string[]),
-    fields.props ? readProperties(transport, ref, limit) : Promise.resolve({}),
+    fields.props.length > 0 ? readProperties(transport, ref, fields.props, limit) : Promise.resolve({}),
   ]);
   return {
     ...parseProps(props),
@@ -161,13 +166,16 @@ export async function readChildRefs(
   return raw.map(([bus, path]) => createRef(bus, path)).filter((c) => !isNullRef(c));
 }
 
-const PROPERTIES = 'org.freedesktop.DBus.Properties';
-const PROPERTY_NAMES = ['Name', 'Description', 'AccessibleId'] as const;
 /** The applications whose accessibles refuse `GetAll`, per transport */
 const getAllRefused = new WeakMap<AtspiTransport, Set<string>>();
 
 /** Qt's AT-SPI bridge answers `Get` for single properties but not `GetAll`, so those apps are asked one by one */
-async function readProperties(transport: AtspiTransport, ref: ObjectRef, limit: Limiter): Promise<unknown> {
+async function readProperties(
+  transport: AtspiTransport,
+  ref: ObjectRef,
+  names: readonly PropertyName[],
+  limit: Limiter,
+): Promise<unknown> {
   const bus = getRefBus(ref);
   const refused = getAllRefused.get(transport) ?? new Set<string>();
   getAllRefused.set(transport, refused);
@@ -183,17 +191,23 @@ async function readProperties(transport: AtspiTransport, ref: ObjectRef, limit: 
       refused.add(bus);
     }
   }
+  let failures = 0;
   const values = await Promise.all(
-    PROPERTY_NAMES.map(
+    names.map(
       async (name) =>
         await limit(
           async () => await callObject<unknown>(transport, ref, PROPERTIES, 'Get', 'ss', [ACCESSIBLE, name]),
-        ).catch(
-          () => '', // a property that the toolkit does not have
-        ),
+        ).catch(() => {
+          failures++;
+          return ''; // a property that the toolkit does not have
+        }),
     ),
   );
-  return Object.fromEntries(PROPERTY_NAMES.map((name, i) => [name, values[i]]));
+  // Qt answers the same for a missing property and a missing object; `GetRole` fails only for the latter
+  if (failures === names.length) {
+    await readRole(transport, ref, limit);
+  }
+  return Object.fromEntries(names.map((name, i) => [name, values[i]]));
 }
 
 function isUnknownInterfaceError(e: unknown): boolean {

@@ -1,7 +1,5 @@
 import {ATSPI, callObject, unwrapVariant} from './transport.js';
 import type {AtspiTransport, ObjectRef} from './transport.js';
-import {walkTree} from './walker.js';
-import type {NodeInfo} from './walker.js';
 
 /** Element bounds in the coordinate space given by `CoordType` */
 export interface Rect {
@@ -23,16 +21,6 @@ export interface ClickResult {
 
 /** Action names that mean "click", in order of preference */
 const CLICK_ACTIONS = ['click', 'press', 'activate', 'jump', 'open'];
-
-/**
- * Reads a single node without its children.
- *
- * @param t - The AT-SPI bus transport
- * @param ref - The accessible object
- */
-export async function readNode(t: AtspiTransport, ref: ObjectRef): Promise<NodeInfo> {
-  return await walkTree(t, ref, {maxDepth: 0});
-}
 
 /** @returns The non-localized names of the AT-SPI actions the object supports */
 export async function listActions(t: AtspiTransport, ref: ObjectRef): Promise<string[]> {

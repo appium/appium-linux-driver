@@ -45,7 +45,7 @@ export const buildWindowHandle = (ref: ObjectRef): string =>
  */
 export async function listWindows(t: AtspiTransport, appRef: ObjectRef): Promise<WindowInfo[]> {
   // Role, name and states are all that is needed to tell windows apart
-  const top = await walkTree(t, appRef, {maxDepth: 1, fields: {props: true, states: true, interfaces: false}});
+  const top = await walkTree(t, appRef, {maxDepth: 1, fields: {props: ['Name'], states: true, interfaces: false}});
   return top.children
     .filter((n) => isWindowRole(n.roleName))
     .map((n) => ({
@@ -106,7 +106,7 @@ export async function listScopeChildren(
     return null;
   }
   // Only the role and the ref of the top-level objects matter here
-  const top = await walkTree(t, appRef, {maxDepth: 1, fields: {props: false, states: false, interfaces: false}});
+  const top = await walkTree(t, appRef, {maxDepth: 1, fields: {props: [], states: false, interfaces: false}});
   const key = getRefKey(window);
   if (!top.children.some((n) => getRefKey(n.ref) === key)) {
     throw new WindowGoneError();

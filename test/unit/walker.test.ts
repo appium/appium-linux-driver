@@ -34,6 +34,14 @@ describe('walkTree', () => {
     assert.equal(t.calls.filter((c) => c.endsWith('Properties.Get')).length, 6 * 3);
   });
 
+  it('asks for only the requested properties where GetAll is refused', async () => {
+    const t = new FakeTransport(createCalculatorApp(), 'object', true);
+    const fields = {props: ['Name'] as const, states: false, interfaces: false};
+    const tree = await walkTree(t, createRef('/root'), {fields});
+    assert.equal(tree.children[0].children[0].children[0].name, '7');
+    assert.equal(t.calls.filter((c) => c.endsWith('Properties.Get')).length, 6);
+  });
+
   it('respects maxDepth', async () => {
     const tree = await walkTree(new FakeTransport(createCalculatorApp()), createRef('/root'), {maxDepth: 1});
     assert.equal(countNodes(tree), 2);
@@ -110,12 +118,14 @@ describe('walkTree fields', () => {
 
   it('reads only the requested groups', async () => {
     const t = new FakeTransport(createCalculatorApp());
-    const tree = await walkTree(t, createRef('/root'), {fields: {props: true, states: false, interfaces: false}});
+    const tree = await walkTree(t, createRef('/root'), {
+      fields: {props: ['Name', 'AccessibleId'], states: false, interfaces: false},
+    });
     const button = tree.children[0].children[0].children[0];
     assert.equal(button.name, '7');
     assert.equal(button.accessibleId, 'calc_7_button');
     assert.deepEqual(button.states, []);
-    assert.deepEqual(button.fields, {props: true, states: false, interfaces: false});
+    assert.deepEqual(button.fields, {props: ['Name', 'AccessibleId'], states: false, interfaces: false});
     assert.equal(countCalls(t, '.GetState'), 0);
     assert.equal(countCalls(t, '.GetInterfaces'), 0);
     assert.equal(countCalls(t, '.GetAll'), 6);
@@ -123,7 +133,7 @@ describe('walkTree fields', () => {
 
   it('reads just the role and the children when nothing else is requested', async () => {
     const t = new FakeTransport(createCalculatorApp());
-    const tree = await walkTree(t, createRef('/root'), {fields: {props: false, states: false, interfaces: false}});
+    const tree = await walkTree(t, createRef('/root'), {fields: {props: [], states: false, interfaces: false}});
     assert.equal(tree.children[0].roleName, 'frame');
     assert.equal(tree.children[0].name, '');
     assert.equal(countCalls(t, '.GetAll'), 0);

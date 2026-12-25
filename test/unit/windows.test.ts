@@ -114,7 +114,7 @@ describe('walkWindowScope errors', () => {
   });
 
   it('keeps windows apart with the minimal fields of a role-only locator', async () => {
-    const fields = {props: false, states: false, interfaces: false};
+    const fields = {props: [], states: false, interfaces: false};
     const fake = new FakeTransport(createMultiWindowApp());
     const tree = await walkWindowScope(fake, createRef('/root'), createRef('/second'), {fields});
     assert.deepEqual(

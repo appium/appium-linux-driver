@@ -238,7 +238,7 @@ class TreeSearch {
     const needsRole = !canPrune && predicate.properties.has('role');
     const [lateRole, details] = await Promise.all([
       needsRole ? this.getRoleName(node) : null,
-      fields.props || fields.states || fields.interfaces
+      fields.props.length > 0 || fields.states || fields.interfaces
         ? readDetails(this.transport, node.ref, fields, this.limitedAt(node.path))
         : NO_DETAILS,
     ]);

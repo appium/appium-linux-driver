@@ -159,14 +159,18 @@ describe('collectRequestedAttributes', () => {
 
 describe('getFieldsForAttributes', () => {
   it('maps attributes to the node data behind them', () => {
-    assert.deepEqual(getFieldsForAttributes(new Set(['name'])), {props: true, states: false, interfaces: false});
-    assert.deepEqual(getFieldsForAttributes(new Set(['role'])), {props: false, states: false, interfaces: false});
+    assert.deepEqual(getFieldsForAttributes(new Set(['name'])), {props: ['Name'], states: false, interfaces: false});
+    assert.deepEqual(getFieldsForAttributes(new Set(['role'])), {props: [], states: false, interfaces: false});
     assert.deepEqual(getFieldsForAttributes(new Set(['showing', 'interfaces'])), {
-      props: false,
+      props: [],
       states: true,
       interfaces: true,
     });
-    assert.deepEqual(getFieldsForAttributes('all'), {props: true, states: true, interfaces: true});
+    assert.deepEqual(getFieldsForAttributes('all'), {
+      props: ['Name', 'Description', 'AccessibleId'],
+      states: true,
+      interfaces: true,
+    });
   });
 
   it('gives the same matches as a full walk for any expression, with a fraction of the calls', async () => {
