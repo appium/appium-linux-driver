@@ -358,10 +358,9 @@ describe('searchTree reads', () => {
 
   it('a value of the right kind for every property of the schema', async () => {
     const warnings: string[] = [];
+    const conditions = {string: "== 'x'", list: "CONTAINS 'x'", boolean: '== TRUE'};
     for (const [property, kind] of ELEMENT_PROPERTIES) {
-      const text =
-        kind === 'string' ? `${property} == 'x'` : kind === 'list' ? `${property} CONTAINS 'x'` : `${property} == TRUE`;
-      const query = buildLazyQuery('-linux predicate string', text)!;
+      const query = buildLazyQuery('-linux predicate string', `${property} ${conditions[kind]}`)!;
       await searchTree(new FakeTransport(createNestedApp()), root, query, {onWarning: (m) => warnings.push(m)});
     }
     assert.deepEqual(warnings, []);

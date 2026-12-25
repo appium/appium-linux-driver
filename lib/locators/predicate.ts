@@ -280,8 +280,12 @@ class PredicateParser {
   }
 
   private parseList(): string[] {
-    const close = this.acceptSymbol('{') ? '}' : this.acceptSymbol('(') ? ')' : null;
-    if (!close) {
+    let close: '}' | ')';
+    if (this.acceptSymbol('{')) {
+      close = '}';
+    } else if (this.acceptSymbol('(')) {
+      close = ')';
+    } else {
       throw this.fail(`IN expects a list like {'a', 'b'}`);
     }
     const values = [this.next('string').value];
