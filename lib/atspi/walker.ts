@@ -8,8 +8,9 @@ import type {AtspiTransport, ObjectRef} from './transport.js';
 const ACCESSIBLE = `${ATSPI}.Accessible`;
 const PROPERTIES = 'org.freedesktop.DBus.Properties';
 
-/** The properties of an accessible that a node is read with */
-export const PROPERTY_NAMES = ['Name', 'Description', 'AccessibleId'] as const;
+const PROPERTY_NAMES = ['Name', 'Description', 'AccessibleId'] as const;
+
+/** A property of an accessible that a node is read with */
 export type PropertyName = (typeof PROPERTY_NAMES)[number];
 
 /** An accessible object with its children, as read from the bus */
@@ -35,6 +36,8 @@ export interface NodeFields {
   states: boolean;
   /** `GetInterfaces` */
   interfaces: boolean;
+  /** Fail for a missing object when no property can be read; for callers that do not read its role anyway */
+  verifiesObject?: boolean;
 }
 
 /** Everything */
@@ -147,7 +150,7 @@ export async function readDetails(
   const [states, interfaces, props] = await Promise.all([
     fields.states ? call<number[]>('GetState') : Promise.resolve([] as number[]),
     fields.interfaces ? call<string[]>('GetInterfaces') : Promise.resolve([] as string[]),
-    fields.props.length > 0 ? readProperties(transport, ref, fields.props, limit) : Promise.resolve({}),
+    fields.props.length > 0 ? readProperties(transport, ref, fields, limit) : Promise.resolve({}),
   ]);
   return {
     ...parseProps(props),
@@ -173,7 +176,7 @@ const getAllRefused = new WeakMap<AtspiTransport, Set<string>>();
 async function readProperties(
   transport: AtspiTransport,
   ref: ObjectRef,
-  names: readonly PropertyName[],
+  {props: names, verifiesObject}: NodeFields,
   limit: Limiter,
 ): Promise<unknown> {
   const bus = getRefBus(ref);
@@ -204,7 +207,7 @@ async function readProperties(
     ),
   );
   // Qt answers the same for a missing property and a missing object; `GetRole` fails only for the latter
-  if (failures === names.length) {
+  if (verifiesObject && failures === names.length) {
     await readRole(transport, ref, limit);
   }
   return Object.fromEntries(names.map((name, i) => [name, values[i]]));

@@ -84,7 +84,7 @@ const NO_FIELDS: NodeFields = {props: [], states: false, interfaces: false};
 const readRoleName = async (t: AtspiTransport, ref: ObjectRef): Promise<string> => getRoleName(await readRole(t, ref));
 
 const readProperty = async (t: AtspiTransport, ref: ObjectRef, name: PropertyName): Promise<NodeDetails> =>
-  await readDetails(t, ref, {...NO_FIELDS, props: [name]});
+  await readDetails(t, ref, {...NO_FIELDS, props: [name], verifiesObject: true});
 
 const readStates = async (t: AtspiTransport, ref: ObjectRef): Promise<string[]> =>
   (await readDetails(t, ref, {...NO_FIELDS, states: true})).states;

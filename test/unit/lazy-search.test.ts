@@ -368,6 +368,21 @@ describe('searchTree reads', () => {
   });
 });
 
+describe('searchTree where a toolkit lacks a property, as older Qt lacks the id', () => {
+  it('does not ask for the role to tell a missing property from a gone object', async () => {
+    const t = new FakeTransport(createCalculatorApp(), 'object', true);
+    const call = t.call.bind(t);
+    t.call = async <T>(...args: Parameters<FakeTransport['call']>) => {
+      if (args[5]?.[1] === 'AccessibleId') {
+        throw new Error('Interface org.a11y.atspi.Accessible was not found in object /x');
+      }
+      return await call<T>(...args);
+    };
+    assert.deepEqual(await search(t, 'id', 'calc_7_button'), []);
+    assert.equal(countCalls(t, 'GetRole'), 0);
+  });
+});
+
 describe('searchTree for the first match', () => {
   /** root > 400 panels, each with one named button */
   function createWideApp(): FakeNode[] {
