@@ -191,7 +191,10 @@ export class AppManager {
     }
     this.pruneLaunched();
     const owner = await this.findLauncher(info);
-    const named = target ? target.processId : owner ? undefined : this.findAttachment(info);
+    let named = target?.processId;
+    if (!target && !owner) {
+      named = this.findAttachment(info);
+    }
     if (named !== undefined && named !== info.pid && named !== owner?.proc.pid) {
       throw new errors.InvalidArgumentError(
         `The process ${named} is not the application '${info.name}', whose process is ${info.pid}, but an ancestor of it. ` +

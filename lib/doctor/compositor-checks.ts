@@ -99,10 +99,14 @@ function describeKWin(version: [number, number, number]): Verdict {
   if (major < KWIN_ALL_FEATURES) {
     return {text: `${name}: the driver needs KWin ${KWIN_ALL_FEATURES} or newer`, supported: false};
   }
-  const types = isSameOrNewer(version, KWIN_ANY_CHARACTER)
-    ? 'any character'
-    : isSameOrNewer(version, KWIN_LAYOUT_CHARACTERS)
-      ? 'only the characters of the layout'
-      : 'only the characters of the US layout';
-  return {text: `${name} (types ${types})`, supported: true};
+  return {text: `${name} (types ${describeKWinTyping(version)})`, supported: true};
+}
+
+function describeKWinTyping(version: [number, number, number]): string {
+  if (isSameOrNewer(version, KWIN_ANY_CHARACTER)) {
+    return 'any character';
+  }
+  return isSameOrNewer(version, KWIN_LAYOUT_CHARACTERS)
+    ? 'only the characters of the layout'
+    : 'only the characters of the US layout';
 }

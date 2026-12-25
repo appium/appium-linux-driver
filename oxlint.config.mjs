@@ -3,6 +3,7 @@ import appiumConfig, {defineConfig, ignorePatterns} from '@appium/oxc-config/oxl
 export default defineConfig({
   extends: [appiumConfig],
   ignorePatterns: [...ignorePatterns, 'native/**'],
+  rules: {'no-nested-ternary': 'error'},
   overrides: [
     {
       // Domains are used through their index only, so that their internals stay replaceable

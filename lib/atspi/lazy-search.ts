@@ -130,15 +130,7 @@ class TreeSearch {
         if (position < 0) {
           return [];
         }
-        const ahead = siblings.slice(position + 1);
-        const behind = siblings.slice(0, position);
-        const wanted =
-          step.axis === 'following-sibling'
-            ? ahead
-            : step.axis === 'preceding-sibling'
-              ? behind.reverse()
-              : [...behind, ...ahead];
-        return await this.filterCandidates(wanted, step);
+        return await this.filterCandidates(selectSiblings(siblings, position, step.axis), step);
       }
     }
   }
@@ -339,6 +331,20 @@ class TreeSearch {
 
   private isPruned(path: number[]): boolean {
     return this.best !== null && comparePaths(path, this.best) > 0;
+  }
+}
+
+/** @returns The siblings of the node at `position` that the axis selects, nearest first when it runs backwards */
+function selectSiblings(siblings: Candidate[], position: number, axis: StepAxis): Candidate[] {
+  const ahead = siblings.slice(position + 1);
+  const behind = siblings.slice(0, position);
+  switch (axis) {
+    case 'following-sibling':
+      return ahead;
+    case 'preceding-sibling':
+      return behind.reverse();
+    default:
+      return [...behind, ...ahead];
   }
 }
 
