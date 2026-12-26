@@ -4,6 +4,7 @@ import type {AtspiTransport, ObjectRef} from '../../lib/atspi/transport.js';
 export interface FakeNode {
   path: string;
   role?: number;
+  toolkitName?: string;
   name?: string;
   description?: string;
   id?: string;
@@ -82,6 +83,9 @@ export class FakeTransport implements AtspiTransport {
       case 'org.a11y.atspi.Accessible.GetChildren':
         return (node.children ?? []).map((c) => [dest, c]) as T;
       case 'org.freedesktop.DBus.Properties.Get': {
+        if (body?.[0] === 'org.a11y.atspi.Application' && body[1] === 'ToolkitName') {
+          return createVariant('s', node.toolkitName ?? 'gtk') as T;
+        }
         if (body?.[0] === 'org.a11y.atspi.Text' && body[1] === 'CharacterCount') {
           return createVariant('i', Array.from(this.requireIface(node, 'text')).length) as T;
         }

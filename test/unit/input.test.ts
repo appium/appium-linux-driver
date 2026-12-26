@@ -359,16 +359,31 @@ describe('typing instead of AT-SPI', () => {
     });
   }
 
-  for (const [item, view] of [
-    ['tableCell', 'table'],
-    ['listItem', 'list'],
-    ['treeItem', 'tree'],
+  for (const [item, view, toolkitName] of [
+    ['tableCell', 'table', 'Chromium'],
+    ['listItem', 'list', 'gtk'],
+    ['treeItem', 'tree', 'Chromium'],
   ] as const) {
-    it(`requires the ${view} to have focus before typing in its current ${item}`, async () => {
+    it(`allows the focused ${toolkitName} ${item} without focus on its ${view}`, async () => {
+      const helper = new FakeHelper();
+      const driver = createDriver(helper, [
+        {path: '/root', role: ROLE.application, toolkitName, children: ['/top']},
+        {path: '/top', role: ROLE.frame, stateBits: [STATE.active], children: ['/view']},
+        {path: '/view', role: ROLE[view], children: ['/item']},
+        {path: '/item', role: ROLE[item], stateBits: [STATE.focused]},
+      ]);
+      const id = driver.elements.register(createRef('/item'));
+      await driver.setValue('\uE007', id);
+      assert.deepEqual(helper.requests.slice(-2), ['input.key 96 true', 'input.key 96 false']);
+      await driver.clear(id);
+      assert.equal(helper.requests.at(-1), 'input.key 14 false');
+    });
+
+    it(`never sends navigation keys to a current Qt ${item}, even with focus on the ${view}`, async () => {
       const helper = new FakeHelper();
       const container: FakeNode = {path: '/view', role: ROLE[view], children: ['/item']};
       const driver = createDriver(helper, [
-        {path: '/root', role: ROLE.application, children: ['/top']},
+        {path: '/root', role: ROLE.application, toolkitName: 'Qt', children: ['/top']},
         {path: '/top', role: ROLE.frame, stateBits: [STATE.active], children: ['/view', '/edit']},
         {path: '/edit', role: ROLE.text, stateBits: [STATE.focused]},
         container,
@@ -376,13 +391,25 @@ describe('typing instead of AT-SPI', () => {
       ]);
       const id = driver.elements.register(createRef('/item'));
       await assert.rejects(driver.clear(id), /cannot take the keyboard focus/);
-      await assert.rejects(driver.setValue('Z', id), /cannot take the keyboard focus/);
-      assert.deepEqual(helper.requests, []);
       container.stateBits = [STATE.focused];
-      await driver.setValue('Z', id);
-      assert.equal(helper.requests.at(-1), 'input.type Z');
+      await assert.rejects(driver.setValue('Z', id), /cannot take the keyboard focus/);
+      await assert.rejects(driver.setValue('\uE007', id), /cannot take the keyboard focus/);
+      assert.deepEqual(helper.requests, []);
     });
   }
+
+  it('does not type into an unfocused GTK row when its child has focus', async () => {
+    const helper = new FakeHelper();
+    const driver = createDriver(helper, [
+      {path: '/root', role: ROLE.application, children: ['/frame']},
+      {path: '/frame', role: ROLE.frame, stateBits: [STATE.active], children: ['/row']},
+      {path: '/row', role: ROLE.listItem, interfaces: ['Text', 'EditableText'], text: '●', children: ['/child']},
+      {path: '/child', role: ROLE.text, stateBits: [STATE.focused]},
+    ]);
+    const id = driver.elements.register(createRef('/row'));
+    await assert.rejects(driver.setValue('Z', id), /cannot take the keyboard focus/);
+    assert.deepEqual(helper.requests, []);
+  });
 
   it('waits for asynchronous focus under an active filler and rejects it once minimized', async () => {
     const helper = new FakeHelper();
@@ -480,6 +507,14 @@ describe('typing instead of AT-SPI', () => {
       assert.deepEqual(calls, text ? ['GetText'] : ['GetText', 'Get']);
     });
   }
+
+  it('does not retry an empty password read with an explicit end offset', async () => {
+    const field = {path: '/masked', role: ROLE.passwordText, text: 'abc', interfaces: ['Text']};
+    const driver = createDriver(new FakeHelper(), [field]);
+    const id = driver.elements.register(createRef(field.path));
+    assert.equal(await driver.getText(id), '');
+    assert.equal(await driver.getAttribute('text', id), '');
+  });
 
   it('reads and appends to a GTK entry that clamps negative end offsets to zero', async () => {
     const helper = new FakeHelper();

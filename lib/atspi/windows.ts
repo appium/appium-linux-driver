@@ -81,7 +81,7 @@ export async function findWindowOf(t: AtspiTransport, appRef: ObjectRef, ref: Ob
   return null;
 }
 
-/** Qt marks the current item focused even when a different widget has the keyboard. */
+/** Whether the focused object can safely receive keyboard input in its active window. */
 export async function hasKeyboardFocus(t: AtspiTransport, appRef: ObjectRef, ref: ObjectRef): Promise<boolean> {
   const fields = {props: [], states: true, interfaces: false};
   const {states} = await readDetails(t, ref, fields);
@@ -89,12 +89,18 @@ export async function hasKeyboardFocus(t: AtspiTransport, appRef: ObjectRef, ref
     return false;
   }
   const role = getRoleName(await readRole(t, ref));
-  // An AdwPasswordEntryRow exposes an editable field as a list item. Unlike a
-  // Qt view's current index, it receives keyboard input itself.
-  const editableRow =
-    role === 'list item' &&
-    (await readDetails(t, ref, {props: [], states: false, interfaces: true})).interfaces.includes('EditableText');
-  let needsView = !editableRow && ['table cell', 'tree item', 'list item'].includes(role);
+  if (['table cell', 'tree item', 'list item'].includes(role)) {
+    // Qt marks the current item focused even when another widget has the keyboard.
+    // Even in a focused view, Ctrl+End would move the selection to the last item.
+    const variant = await callObject<unknown>(t, appRef, 'org.freedesktop.DBus.Properties', 'Get', 'ss', [
+      `${ATSPI}.Application`,
+      'ToolkitName',
+    ]);
+    const toolkit = unwrapVariant(variant);
+    if (typeof toolkit !== 'string' || !toolkit || toolkit.toLowerCase() === 'qt') {
+      return false;
+    }
+  }
   let current = ref;
   const seen = new Set<string>();
   for (let depth = 0; depth < MAX_PARENTS; depth++) {
@@ -110,16 +116,7 @@ export async function hasKeyboardFocus(t: AtspiTransport, appRef: ObjectRef, ref
     if (getRefKey(parent) === getRefKey(appRef)) {
       // A top-level QWidget can be a filler, outside the roles used to list windows.
       const top = await readDetails(t, current, fields);
-      return !needsView && top.states.includes('active') && !top.states.includes('iconified');
-    }
-    if (
-      needsView &&
-      ['table', 'tree', 'tree table', 'list', 'list box'].includes(getRoleName(await readRole(t, parent)))
-    ) {
-      if (!(await readDetails(t, parent, fields)).states.includes('focused')) {
-        return false;
-      }
-      needsView = false;
+      return top.states.includes('active') && !top.states.includes('iconified');
     }
     current = parent;
   }

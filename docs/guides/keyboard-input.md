@@ -24,7 +24,9 @@ injection too, so on an unsupported compositor the command can fail even for a w
 
 The driver also uses the helper if it cannot read the existing text reliably or the element refuses an update.
 The driver waits up to 250 ms for focus in an active, non-minimized top-level object.
-For table cells, non-editable list items and tree items, the containing view must also have focus.
+For Qt table cells, list items and tree items, the driver refuses keyboard fallback. Qt can mark the
+current item as focused when another widget has the keyboard, and Ctrl+End can select a different item.
+For other toolkits the item itself must have focus, even when it contains an editable child.
 If the checks fail, the command returns `element not interactable` without sending keystrokes.
 Send Keys moves the caret to the end before typing. The fallback for `clear` selects all and deletes.
 

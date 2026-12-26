@@ -1,5 +1,7 @@
+import {getRoleName} from './roles.js';
 import {ATSPI, callObject, unwrapVariant} from './transport.js';
 import type {AtspiTransport, ObjectRef} from './transport.js';
+import {readRole} from './walker.js';
 
 /** Element bounds in the coordinate space given by `CoordType` */
 export interface Rect {
@@ -102,7 +104,11 @@ export async function getText(t: AtspiTransport, ref: ObjectRef, count?: number)
     }
     return text;
   }
-  return end ? await read(end) : text;
+  // Some GTK versions return unmasked password text for a positive end offset.
+  if (!end || getRoleName(await readRole(t, ref)) === 'password text') {
+    return text;
+  }
+  return await read(end);
 }
 
 /** @returns Whether the element accepted the new text (`EditableText` interface) */
