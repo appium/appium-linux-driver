@@ -82,6 +82,9 @@ export class FakeTransport implements AtspiTransport {
       case 'org.a11y.atspi.Accessible.GetChildren':
         return (node.children ?? []).map((c) => [dest, c]) as T;
       case 'org.freedesktop.DBus.Properties.Get': {
+        if (body?.[0] === 'org.a11y.atspi.Text' && body[1] === 'CharacterCount') {
+          return createVariant('i', Array.from(this.requireIface(node, 'text')).length) as T;
+        }
         if (body?.[1] === 'Parent') {
           const parent = this.parents.get(path);
           return createVariant('(so)', parent ? [dest, parent] : ['', '/org/a11y/atspi/null']) as T;
@@ -123,8 +126,11 @@ export class FakeTransport implements AtspiTransport {
       case 'org.a11y.atspi.Action.DoAction':
         this.requireIface(node, 'actions');
         return !node.failsActions as T;
-      case 'org.a11y.atspi.Text.GetText':
-        return this.requireIface(node, 'text') as T;
+      case 'org.a11y.atspi.Text.GetText': {
+        // GTK 4.18 clamps negative end offsets to zero. Offsets count characters, not UTF-16 units.
+        const chars = Array.from(this.requireIface(node, 'text'));
+        return chars.slice(Number(body?.[0]), Math.max(0, Number(body?.[1]))).join('') as T;
+      }
       case 'org.a11y.atspi.EditableText.SetTextContents':
         this.requireIface(node, 'text');
         node.text = String(body?.[0]);
@@ -148,8 +154,32 @@ export class FakeTransport implements AtspiTransport {
 }
 
 // Role ids and state bits used by the tests (see lib/atspi/roles.ts and states.ts)
-export const ROLE = {application: 75, frame: 23, panel: 39, pushButton: 43, label: 29, text: 61} as const;
-export const STATE = {enabled: 8, focused: 12, sensitive: 24, showing: 25, visible: 30, selected: 23} as const;
+export const ROLE = {
+  application: 75,
+  frame: 23,
+  panel: 39,
+  pushButton: 43,
+  label: 29,
+  listItem: 32,
+  filler: 20,
+  list: 31,
+  table: 55,
+  tableCell: 56,
+  tree: 65,
+  treeItem: 91,
+  passwordText: 40,
+  text: 61,
+} as const;
+export const STATE = {
+  active: 1,
+  enabled: 8,
+  focused: 12,
+  iconified: 15,
+  sensitive: 24,
+  showing: 25,
+  visible: 30,
+  selected: 23,
+} as const;
 
 /** A small calculator-like app: frame > panel > [7, +] buttons and a display label */
 export function createCalculatorApp(): FakeNode[] {

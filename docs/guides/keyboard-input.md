@@ -9,9 +9,24 @@ the commands fail with `unsupported operation` and the reason.
 
 ## Send Keys and Clear
 
-`setValue` (Send Keys) appends the text to an editable element. If the element refuses AT-SPI text updates, the driver
-focuses it, moves the caret to the end and types the text. `clear` selects all and deletes. Before it types into an
-element, the driver checks that the element took the focus, and fails with `element not interactable` otherwise.
+`setValue` (Send Keys) appends text to an editable element. When AT-SPI reports a character count of zero,
+the driver can set plain text directly, even in a password field that refuses keyboard focus.
+Qt 6.9.2 and later can report zero for a nonempty `QLineEdit` in `NoEcho` mode because its displayed text is empty.
+In that case Send Keys may insert text at the start. Use keyboard actions to move to the end and type instead.
+
+For nonempty fields, the driver uses the native helper if the role is `password text` or the text consists
+entirely of one of GTK's usual mask characters (`●`, `•`, `✱`, `✺` or `*`). A custom mask on another role
+may be indistinguishable from ordinary text. The driver avoids reading back nonempty password fields even
+on GTK versions that expose their contents, since other toolkits can return a custom mask for the same role.
+
+This includes literal text such as a wildcard `*` or a separator `***`. Appending to it needs keyboard
+injection too, so on an unsupported compositor the command can fail even for a writable text field.
+
+The driver also uses the helper if it cannot read the existing text reliably or the element refuses an update.
+The driver waits up to 250 ms for focus in an active, non-minimized top-level object.
+For table cells, non-editable list items and tree items, the containing view must also have focus.
+If the checks fail, the command returns `element not interactable` without sending keystrokes.
+Send Keys moves the caret to the end before typing. The fallback for `clear` selects all and deletes.
 
 The text may hold the [W3C special keys](https://www.w3.org/TR/webdriver/#keyboard-actions), such as `` (Enter):
 then the text is always typed, never set. A modifier (Shift, Control, Alt, Meta) stays held until the NULL key ``

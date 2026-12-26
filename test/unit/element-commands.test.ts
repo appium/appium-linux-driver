@@ -43,7 +43,7 @@ describe('element commands', () => {
     const driver = createDriver(createApp());
     await assert.rejects(
       async () => await driver.setValue('x', driver.elements.register(createRef('/label'))),
-      /refuses AT-SPI text updates/,
+      /cannot safely update/,
     );
   });
 

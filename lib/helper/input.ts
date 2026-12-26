@@ -167,7 +167,14 @@ export class HelperInput {
       const result = await this.helper.request<{changed?: boolean} | undefined>(method, params);
       return result?.changed !== false;
     } catch (e) {
-      throw convertToDriverError(e);
+      const error = convertToDriverError(e);
+      if (method === 'input.type' && error instanceof errors.InvalidArgumentError) {
+        // The helper can quote a character from the supplied text, including a password.
+        throw new errors.InvalidArgumentError(
+          error.message.replace(/cannot type '(?:\\.|[^'\\])*'/gu, "cannot type '…'"),
+        );
+      }
+      throw error;
     }
   }
 }
