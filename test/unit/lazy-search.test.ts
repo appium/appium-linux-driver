@@ -267,6 +267,25 @@ describe('searchTree with axis indicators', () => {
     assert.deepEqual(await chain('**/button/^frame'), ['/f1', '/f2']);
   });
 
+  for (const axis of ['..', '^panel']) {
+    it(`reports a vanished ancestor only once when several buttons reach it via ${axis}`, async () => {
+      const t = new FakeTransport(createNestedApp());
+      const call = t.call.bind(t);
+      t.call = async (...args: Parameters<typeof call>) => {
+        if (args[1] === '/p1' && args[3] === 'GetAll') {
+          throw new Error('gone');
+        }
+        return await call(...args);
+      };
+      const selector = `**/button/${axis}[\`name == "inner"\`]`;
+      const query = buildLazyQuery('-linux class chain', selector)!;
+      const warnings: string[] = [];
+      const found = await searchTree(t, root, query, {onWarning: (m) => warnings.push(m)});
+      assert.deepEqual(found.map(getRefPath), ['/p2']);
+      assert.equal(warnings.length, 1);
+    });
+  }
+
   it('finds siblings, nearest first for the preceding ones', async () => {
     assert.deepEqual(await chain('**/button[`name == "one"`]/>*'), ['/p2', '/b3']);
     assert.deepEqual(await chain('**/button[`name == "one"`]/>button'), ['/b3']);

@@ -62,6 +62,11 @@ interface SiblingGroup {
   complete?: boolean;
 }
 
+interface StepState {
+  ancestors: Set<Candidate>;
+  siblings: Map<Candidate, SiblingGroup>;
+}
+
 class TreeSearch {
   private readonly limitAt: (path: number[]) => Limiter;
   private readonly fields = new Map<QueryStep, NodeFields>();
@@ -99,11 +104,9 @@ class TreeSearch {
       this.stopEarly = this.options.limit === 1 && isLast && canStopEarly(step);
       // The descendants of a nested context node are descendants of the outer one as well
       const starts = step.axis === 'descendant' ? dropNested(contexts) : contexts;
-      const siblings = new Map<Candidate, SiblingGroup>();
+      const state: StepState = {ancestors: new Set(), siblings: new Map()};
       const found = await Promise.all(
-        starts.map(
-          async (context) => await this.matchAxis(context, step, isFirst && this.query.includesRoot, siblings),
-        ),
+        starts.map(async (context) => await this.matchAxis(context, step, isFirst && this.query.includesRoot, state)),
       );
       // The position counts among all matches of the step, in the order of its axis
       contexts = mergeCandidates(applyIndex(pool(found.flat(), step.axis), step.index));
@@ -121,7 +124,7 @@ class TreeSearch {
     context: Candidate,
     step: QueryStep,
     includeContext: boolean,
-    siblings: Map<Candidate, SiblingGroup>,
+    state: StepState,
   ): Promise<Candidate[]> {
     switch (step.axis) {
       case 'child':
@@ -129,11 +132,15 @@ class TreeSearch {
       case 'descendant':
         return await this.matchDescendants(context, step, includeContext);
       case 'parent':
-        return await this.filterCandidates(context.parent ? [context.parent] : [], step);
       case 'ancestor': {
         const ancestors: Candidate[] = [];
-        for (let a = context.parent; a; a = a.parent) {
+        // Once two paths meet, the rest of the chain was already visited by the earlier context.
+        for (let a = context.parent; a && !state.ancestors.has(a); a = a.parent) {
+          state.ancestors.add(a);
           ancestors.push(a);
+          if (step.axis === 'parent') {
+            break;
+          }
         }
         return await this.filterCandidates(ancestors, step);
       }
@@ -142,10 +149,10 @@ class TreeSearch {
         if (!parent) {
           return [];
         }
-        let group = siblings.get(parent);
+        let group = state.siblings.get(parent);
         if (!group) {
           group = {children: this.listChildren(parent), positions: new Map()};
-          siblings.set(parent, group);
+          state.siblings.set(parent, group);
         }
         const selected = await selectSiblings(group, context, step.axis);
         return await this.filterCandidates(selected, step);
