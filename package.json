@@ -1,6 +1,6 @@
 {
   "name": "@appium/linux-driver",
-  "version": "1.4.5",
+  "version": "1.4.6",
   "description": "AT-SPI2-based Appium driver for Linux desktop apps automation (GNOME/KDE, Wayland and X11)",
   "keywords": [
     "appium",

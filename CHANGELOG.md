@@ -1,3 +1,9 @@
+## [1.4.6](https://github.com/appium/appium-linux-driver/compare/v1.4.5...v1.4.6) (2026-12-27)
+
+### Performance Improvements
+
+* avoid revisiting overlapping siblings in class chain searches ([#71](https://github.com/appium/appium-linux-driver/issues/71)) ([2e6c809](https://github.com/appium/appium-linux-driver/commit/2e6c8098dac0aa996ff84f406b62f047d842b944))
+
 ## [1.4.5](https://github.com/appium/appium-linux-driver/compare/v1.4.4...v1.4.5) (2026-12-25)
 
 ### Performance Improvements
