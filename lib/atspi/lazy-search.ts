@@ -55,6 +55,12 @@ interface Candidate {
 /** Thrown inside a search for a read that is not needed anymore because a better match is already known */
 class PrunedError extends Error {}
 
+interface SiblingGroup {
+  children: Promise<Candidate[]>;
+  lastPosition: number;
+  count: number;
+}
+
 class TreeSearch {
   private readonly limitAt: (path: number[]) => Limiter;
   private readonly fields = new Map<QueryStep, NodeFields>();
@@ -92,8 +98,11 @@ class TreeSearch {
       this.stopEarly = this.options.limit === 1 && isLast && canStopEarly(step);
       // The descendants of a nested context node are descendants of the outer one as well
       const starts = step.axis === 'descendant' ? dropNested(contexts) : contexts;
+      const siblings = new Map<Candidate, SiblingGroup>();
       const found = await Promise.all(
-        starts.map(async (context) => await this.matchAxis(context, step, isFirst && this.query.includesRoot)),
+        starts.map(
+          async (context) => await this.matchAxis(context, step, isFirst && this.query.includesRoot, siblings),
+        ),
       );
       // The position counts among all matches of the step, in the order of its axis
       contexts = mergeCandidates(applyIndex(pool(found.flat(), step.axis), step.index));
@@ -107,7 +116,12 @@ class TreeSearch {
   }
 
   /** @returns The nodes of the axis that match the step, in the order of the axis: nearest first when it runs backwards */
-  private async matchAxis(context: Candidate, step: QueryStep, includeContext: boolean): Promise<Candidate[]> {
+  private async matchAxis(
+    context: Candidate,
+    step: QueryStep,
+    includeContext: boolean,
+    siblings: Map<Candidate, SiblingGroup>,
+  ): Promise<Candidate[]> {
     switch (step.axis) {
       case 'child':
         return await this.filterCandidates(await this.listChildren(context), step);
@@ -123,14 +137,17 @@ class TreeSearch {
         return await this.filterCandidates(ancestors, step);
       }
       default: {
-        const siblings = context.parent ? await this.listChildren(context.parent) : [];
-        // The children are read again for a context that was found earlier, so find it by identity
-        const key = getRefKey(context.ref);
-        const position = siblings.findIndex((s) => getRefKey(s.ref) === key);
-        if (position < 0) {
+        const {parent} = context;
+        if (!parent) {
           return [];
         }
-        return await this.filterCandidates(selectSiblings(siblings, position, step.axis), step);
+        let group = siblings.get(parent);
+        if (!group) {
+          group = {children: this.listChildren(parent), lastPosition: 0, count: 0};
+          siblings.set(parent, group);
+        }
+        const selected = await selectSiblings(group, context.path[context.path.length - 1], step.axis);
+        return await this.filterCandidates(selected, step);
       }
     }
   }
@@ -334,17 +351,26 @@ class TreeSearch {
   }
 }
 
-/** @returns The siblings of the node at `position` that the axis selects, nearest first when it runs backwards */
-function selectSiblings(siblings: Candidate[], position: number, axis: StepAxis): Candidate[] {
-  const ahead = siblings.slice(position + 1);
-  const behind = siblings.slice(0, position);
+/**
+ * Contexts arrive in document order and index the same cached child list. Only visit the siblings
+ * that earlier contexts have not already selected, keeping the order of the axis for positions.
+ */
+async function selectSiblings(group: SiblingGroup, position: number, axis: StepAxis): Promise<Candidate[]> {
+  const previous = group.lastPosition;
+  group.lastPosition = position;
+  const count = ++group.count;
+  const siblings = await group.children;
   switch (axis) {
     case 'following-sibling':
-      return ahead;
+      return count === 1 ? siblings.slice(position + 1) : [];
     case 'preceding-sibling':
-      return behind.reverse();
+      return siblings.slice(previous, position).reverse();
     default:
-      return [...behind, ...ahead];
+      // The second context adds just the first context itself. Together they select every sibling.
+      if (count === 1) {
+        return siblings.filter((_, i) => i !== position);
+      }
+      return count === 2 ? [siblings[previous]] : [];
   }
 }
 

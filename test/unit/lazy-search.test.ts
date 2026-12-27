@@ -277,6 +277,35 @@ describe('searchTree with axis indicators', () => {
     assert.deepEqual(await chain('frame[`name == "One"`]/>frame'), ['/f2']);
   });
 
+  it('counts overlapping preceding siblings once, nearest first for each context', async () => {
+    const children = ['/a', '/b', '/c', '/d', '/e'];
+    const nodes = [
+      {path: '/root', role: ROLE.application, children},
+      ...children.map((path) => ({path, role: ['/b', '/e'].includes(path) ? ROLE.pushButton : ROLE.label})),
+    ];
+    const find = async (selector: string) => await search(new FakeTransport(nodes), '-linux class chain', selector);
+    assert.deepEqual(await find('button/<*[1]'), ['/a']);
+    assert.deepEqual(await find('button/<*[2]'), ['/d']);
+    assert.deepEqual(await find('button/<*[-1]'), ['/b']);
+    assert.deepEqual(await find('button/>*'), ['/c', '/d', '/e']);
+    assert.deepEqual(await find('button/~*'), children);
+  });
+
+  it('reports a missing sibling only once across overlapping searches', async () => {
+    const t = new FakeTransport([
+      {path: '/root', role: ROLE.application, children: ['/a', '/b', '/gone', '/c']},
+      {path: '/a', role: ROLE.pushButton},
+      {path: '/b', role: ROLE.pushButton},
+      {path: '/gone', fail: 'gone'},
+      {path: '/c', role: ROLE.pushButton},
+    ]);
+    const query = buildLazyQuery('-linux class chain', '*/~button')!;
+    const warnings: string[] = [];
+    const found = await searchTree(t, root, query, {onWarning: (m) => warnings.push(m)});
+    assert.deepEqual(found.map(getRefPath), ['/a', '/b', '/c']);
+    assert.equal(warnings.length, 1);
+  });
+
   it('can start the chain, relative to the node that the search started from', async () => {
     const t = new FakeTransport(createNestedApp());
     const query = buildLazyQuery('-linux class chain', '>*')!;
