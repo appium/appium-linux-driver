@@ -57,8 +57,9 @@ class PrunedError extends Error {}
 
 interface SiblingGroup {
   children: Promise<Candidate[]>;
-  lastPosition: number;
-  count: number;
+  positions: Map<string, number>;
+  boundary?: number;
+  complete?: boolean;
 }
 
 class TreeSearch {
@@ -143,10 +144,10 @@ class TreeSearch {
         }
         let group = siblings.get(parent);
         if (!group) {
-          group = {children: this.listChildren(parent), lastPosition: 0, count: 0};
+          group = {children: this.listChildren(parent), positions: new Map()};
           siblings.set(parent, group);
         }
-        const selected = await selectSiblings(group, context.path[context.path.length - 1], step.axis);
+        const selected = await selectSiblings(group, context, step.axis);
         return await this.filterCandidates(selected, step);
       }
     }
@@ -352,25 +353,39 @@ class TreeSearch {
 }
 
 /**
- * Contexts arrive in document order and index the same cached child list. Only visit the siblings
- * that earlier contexts have not already selected, keeping the order of the axis for positions.
+ * Visit only the siblings that earlier contexts have not selected, in axis order.
+ * A child can occur more than once, so look it up by its first reference as with findIndex.
  */
-async function selectSiblings(group: SiblingGroup, position: number, axis: StepAxis): Promise<Candidate[]> {
-  const previous = group.lastPosition;
-  group.lastPosition = position;
-  const count = ++group.count;
+async function selectSiblings(group: SiblingGroup, context: Candidate, axis: StepAxis): Promise<Candidate[]> {
   const siblings = await group.children;
+  if (group.complete) {
+    return [];
+  }
+  if (group.positions.size === 0) {
+    for (let i = siblings.length - 1; i >= 0; i--) {
+      group.positions.set(getRefKey(siblings[i].ref), i);
+    }
+  }
+  const position = group.positions.get(getRefKey(context.ref));
+  if (position === undefined) {
+    return [];
+  }
+  const previous = group.boundary;
   switch (axis) {
     case 'following-sibling':
-      return count === 1 ? siblings.slice(position + 1) : [];
+      group.boundary = Math.min(previous ?? siblings.length, position + 1);
+      return siblings.slice(position + 1, previous);
     case 'preceding-sibling':
-      return siblings.slice(previous, position).reverse();
+      group.boundary = Math.max(previous ?? 0, position);
+      return siblings.slice(previous ?? 0, position).reverse();
     default:
       // The second context adds just the first context itself. Together they select every sibling.
-      if (count === 1) {
+      if (previous === undefined) {
+        group.boundary = position;
         return siblings.filter((_, i) => i !== position);
       }
-      return count === 2 ? [siblings[previous]] : [];
+      group.complete = true;
+      return [siblings[previous]];
   }
 }
 

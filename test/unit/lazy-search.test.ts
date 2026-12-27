@@ -291,6 +291,16 @@ describe('searchTree with axis indicators', () => {
     assert.deepEqual(await find('button/~*'), children);
   });
 
+  it('locates a repeated child by its first reference even after a backwards step', async () => {
+    const t = new FakeTransport([
+      {path: '/root', role: ROLE.application, children: ['/label', '/panel', '/label', '/button']},
+      {path: '/label', role: ROLE.label},
+      {path: '/panel', role: ROLE.panel},
+      {path: '/button', role: ROLE.pushButton},
+    ]);
+    assert.deepEqual(await search(t, '-linux class chain', 'button/<label/>*[1]'), ['/panel']);
+  });
+
   it('reports a missing sibling only once across overlapping searches', async () => {
     const t = new FakeTransport([
       {path: '/root', role: ROLE.application, children: ['/a', '/b', '/gone', '/c']},
