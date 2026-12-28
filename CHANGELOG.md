@@ -1,3 +1,9 @@
+## [1.4.7](https://github.com/appium/appium-linux-driver/compare/v1.4.6...v1.4.7) (2026-12-28)
+
+### Performance Improvements
+
+* visit shared ancestors once per class chain step ([#72](https://github.com/appium/appium-linux-driver/issues/72)) ([1cacb31](https://github.com/appium/appium-linux-driver/commit/1cacb3166b62c29acc8c371092fca342817978d3))
+
 ## [1.4.6](https://github.com/appium/appium-linux-driver/compare/v1.4.5...v1.4.6) (2026-12-27)
 
 ### Performance Improvements

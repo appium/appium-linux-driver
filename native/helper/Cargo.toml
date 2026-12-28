@@ -1,6 +1,6 @@
 [package]
 name = "appium-linux-helper"
-version = "1.4.6"
+version = "1.4.7"
 edition = "2021"
 rust-version = "1.89"
 description = "Native helper of appium-linux-driver: input injection (libei, KWin), window geometry, screenshots and the clipboard"
