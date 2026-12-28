@@ -1,9 +1,10 @@
 import {createHash} from 'node:crypto';
 
 import {isGoneError} from './element-ops.js';
+import {getRoleName} from './roles.js';
 import {ATSPI, callObject, createRef, getRefKey, isNullRef, unwrapVariant} from './transport.js';
 import type {AtspiTransport, ObjectRef} from './transport.js';
-import {walkTree} from './walker.js';
+import {readDetails, readRole, walkTree} from './walker.js';
 import type {NodeInfo, WalkOptions} from './walker.js';
 
 /** Roles of top-level objects that users see as windows; other top-level objects (menus, tooltips) are transient */
@@ -80,13 +81,46 @@ export async function findWindowOf(t: AtspiTransport, appRef: ObjectRef, ref: Ob
   return null;
 }
 
-async function readParent(t: AtspiTransport, ref: ObjectRef): Promise<ObjectRef | null> {
-  const variant = await callObject<unknown>(t, ref, 'org.freedesktop.DBus.Properties', 'Get', 'ss', [
-    `${ATSPI}.Accessible`,
-    'Parent',
-  ]);
-  const value = unwrapVariant<[string, string] | undefined>(variant);
-  return Array.isArray(value) ? createRef(value[0], value[1]) : null;
+/** Whether the focused object can safely receive keyboard input in its active window. */
+export async function hasKeyboardFocus(t: AtspiTransport, appRef: ObjectRef, ref: ObjectRef): Promise<boolean> {
+  const fields = {props: [], states: true, interfaces: false};
+  const {states} = await readDetails(t, ref, fields);
+  if (!states.includes('focused')) {
+    return false;
+  }
+  const role = getRoleName(await readRole(t, ref));
+  if (['table cell', 'tree item', 'list item'].includes(role)) {
+    // Qt marks the current item focused even when another widget has the keyboard.
+    // Even in a focused view, Ctrl+End would move the selection to the last item.
+    const variant = await callObject<unknown>(t, appRef, 'org.freedesktop.DBus.Properties', 'Get', 'ss', [
+      `${ATSPI}.Application`,
+      'ToolkitName',
+    ]);
+    const toolkit = unwrapVariant(variant);
+    if (typeof toolkit !== 'string' || !toolkit || toolkit.toLowerCase() === 'qt') {
+      return false;
+    }
+  }
+  let current = ref;
+  const seen = new Set<string>();
+  for (let depth = 0; depth < MAX_PARENTS; depth++) {
+    const key = getRefKey(current);
+    if (seen.has(key)) {
+      return false;
+    }
+    seen.add(key);
+    const parent = await readParent(t, current);
+    if (!parent || isNullRef(parent)) {
+      return false;
+    }
+    if (getRefKey(parent) === getRefKey(appRef)) {
+      // A top-level QWidget can be a filler, outside the roles used to list windows.
+      const top = await readDetails(t, current, fields);
+      return top.states.includes('active') && !top.states.includes('iconified');
+    }
+    current = parent;
+  }
+  return false;
 }
 
 /**
@@ -154,4 +188,13 @@ export async function walkWindowScope(
     }),
   );
   return {...root, children: children.filter((c): c is NodeInfo => c !== null)};
+}
+
+async function readParent(t: AtspiTransport, ref: ObjectRef): Promise<ObjectRef | null> {
+  const variant = await callObject<unknown>(t, ref, 'org.freedesktop.DBus.Properties', 'Get', 'ss', [
+    `${ATSPI}.Accessible`,
+    'Parent',
+  ]);
+  const value = unwrapVariant<[string, string] | undefined>(variant);
+  return Array.isArray(value) ? createRef(value[0], value[1]) : null;
 }

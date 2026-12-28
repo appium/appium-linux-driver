@@ -1,5 +1,7 @@
+import {getRoleName} from './roles.js';
 import {ATSPI, callObject, unwrapVariant} from './transport.js';
 import type {AtspiTransport, ObjectRef} from './transport.js';
+import {readRole} from './walker.js';
 
 /** Element bounds in the coordinate space given by `CoordType` */
 export interface Rect {
@@ -69,9 +71,44 @@ export async function getExtents(
   return {x, y, width, height};
 }
 
+/** @returns The end offset of the text, including masked characters */
+export async function getCharacterCount(t: AtspiTransport, ref: ObjectRef): Promise<number> {
+  const value = await callObject<unknown>(t, ref, 'org.freedesktop.DBus.Properties', 'Get', 'ss', [
+    `${ATSPI}.Text`,
+    'CharacterCount',
+  ]);
+  const count = unwrapVariant(value);
+  if (typeof count !== 'number' || !Number.isInteger(count) || count < 0) {
+    throw new Error('AT-SPI returned an invalid CharacterCount');
+  }
+  return count;
+}
+
 /** @returns The whole text of an element that implements the `Text` interface */
-export async function getText(t: AtspiTransport, ref: ObjectRef): Promise<string> {
-  return await call<string>(t, ref, 'Text', 'GetText', 'ii', [0, -1]);
+export async function getText(t: AtspiTransport, ref: ObjectRef, count?: number): Promise<string> {
+  const read = async (end: number) => await call<string>(t, ref, 'Text', 'GetText', 'ii', [0, end]);
+  if (count !== undefined) {
+    return await read(count);
+  }
+  const text = await read(-1);
+  if (text !== '') {
+    return text;
+  }
+  // GTK 4.18 clamps -1 to zero. Keep the successful read if CharacterCount is unavailable.
+  let end: number;
+  try {
+    end = await getCharacterCount(t, ref);
+  } catch (e) {
+    if (isGoneError(e)) {
+      throw e;
+    }
+    return text;
+  }
+  // Some GTK versions return unmasked password text for a positive end offset.
+  if (!end || getRoleName(await readRole(t, ref)) === 'password text') {
+    return text;
+  }
+  return await read(end);
 }
 
 /** @returns Whether the element accepted the new text (`EditableText` interface) */

@@ -1,6 +1,7 @@
 import type {Element} from '@appium/types';
 import {errors} from 'appium/driver.js';
 import {util} from 'appium/support.js';
+import {ConditionUnmetError, waitForCondition} from 'asyncbox';
 
 import {CoordType, isGoneError} from '../atspi/index.js';
 import type {Rect} from '../atspi/index.js';
@@ -84,22 +85,34 @@ export async function click(this: LinuxDriver, elementId: string): Promise<void>
 }
 
 /**
- * Appends text to an editable element, as the W3C Send Keys command does. The text is set through AT-SPI; when the
- * element refuses that, or the text holds special keys such as Enter, it is typed through the native helper.
+ * Appends text to an editable element, as the W3C Send Keys command does. If AT-SPI cannot read or update the
+ * current text safely, the field contains masked text, or the input holds special keys, the native helper types it instead.
  *
  * @param text - The text to type, which may hold W3C special keys
  * @param elementId - The element to update
- * @throws {errors.UnsupportedOperationError} If the element refuses AT-SPI text updates and the helper cannot type
+ * @throws {errors.ElementNotInteractableError} If typing is needed and the element cannot take focus
+ * @throws {errors.UnsupportedOperationError} If AT-SPI cannot safely append the text and the helper cannot type
  */
 export async function setValue(this: LinuxDriver, text: string, elementId: string): Promise<void> {
   const {atspi} = this.requireApp();
   const ref = this.elements.resolve(elementId);
   const typeAtEnd = async () => await this.helper.appendText(text);
-  if (containsSpecialKeys(text)) {
+  const current = await runGuarded(async () => {
+    try {
+      return containsSpecialKeys(text) ? null : await atspi.readAppendableText(ref);
+    } catch (err) {
+      if (isGoneError(err)) {
+        throw err;
+      }
+      const reason = err instanceof Error ? err.message : String(err);
+      this.log.debug(`Cannot read the field via AT-SPI, falling back to typing: ${reason}`);
+      return null;
+    }
+  });
+  if (current === null) {
     await focusAndType(this, elementId, typeAtEnd);
     return;
   }
-  const current = await runGuarded(async () => await atspi.getText(ref).catch(rethrowIfGone(() => '')));
   await replaceText(this, elementId, current + text, typeAtEnd);
 }
 
@@ -195,29 +208,49 @@ async function replaceText(
 ): Promise<void> {
   const {atspi} = driver.requireApp();
   const ref = driver.elements.resolve(elementId);
-  let focused = false;
   const ok = await runGuarded(async () => {
-    focused = await atspi.grabFocus(ref).catch(rethrowIfGone(() => false));
+    await atspi.grabFocus(ref).catch(rethrowIfGone(() => false));
     return await atspi.setTextContents(ref, text).catch(rethrowIfGone(() => false));
   });
   if (!ok) {
-    await typeWithHelper(focused, typeInstead);
+    await focusAndType(driver, elementId, typeInstead, true);
   }
 }
 
-/** Focuses the element and types without trying AT-SPI first */
-async function focusAndType(driver: LinuxDriver, elementId: string, type: () => Promise<void>): Promise<void> {
-  const {atspi} = driver.requireApp();
+/**
+ * Types only into the intended field. Reuse the focus attempt from replaceText when it already tried.
+ * GTK 4 can refuse GrabFocus even when the element has focus in the active window.
+ */
+async function focusAndType(
+  driver: LinuxDriver,
+  elementId: string,
+  type: () => Promise<void>,
+  focusAttempted = false,
+): Promise<void> {
+  const {atspi, appRef} = driver.requireApp();
   const ref = driver.elements.resolve(elementId);
-  const focused = await runGuarded(async () => await atspi.grabFocus(ref).catch(rethrowIfGone(() => false)));
-  await typeWithHelper(focused, type);
-}
-
-/** Types into the focused element; without the focus the keys would go to another window */
-async function typeWithHelper(focused: boolean, type: () => Promise<void>): Promise<void> {
+  const focused = await runGuarded(async () => {
+    if (!focusAttempted) {
+      await atspi.grabFocus(ref).catch(rethrowIfGone(() => false));
+    }
+    // Chromium may acknowledge the request before its renderer applies focus.
+    // Even a successful request can leave focus inside a background window.
+    try {
+      await waitForCondition(async () => await atspi.hasKeyboardFocus(appRef, ref).catch(rethrowIfGone(() => false)), {
+        waitMs: 250,
+        intervalMs: 25,
+      });
+      return true;
+    } catch (e) {
+      if (!ConditionUnmetError.is(e)) {
+        throw e;
+      }
+      return false;
+    }
+  });
   if (!focused) {
     throw new errors.ElementNotInteractableError(
-      'The element refuses AT-SPI text updates and cannot take the keyboard focus, so typing would reach another element',
+      'AT-SPI cannot safely update the text and the element cannot take the keyboard focus, so typing would reach another element',
     );
   }
   try {
@@ -225,8 +258,7 @@ async function typeWithHelper(focused: boolean, type: () => Promise<void>): Prom
   } catch (e) {
     if (e instanceof errors.UnsupportedOperationError) {
       throw new errors.UnsupportedOperationError(
-        `The element refuses AT-SPI text updates (typical for Chromium/Electron) and the native helper cannot type ` +
-          `instead: ${e.message}`,
+        `AT-SPI cannot safely update the text and the native helper cannot type instead: ${e.message}`,
       );
     }
     throw e;
