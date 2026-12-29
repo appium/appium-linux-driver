@@ -73,6 +73,7 @@ describe('element commands', () => {
     ['window', ['window.close', 'window.minimize', 'window.toggle-maximized', 'default.activate']],
     ['label', ['clipboard.copy', 'selection.delete', 'clipboard.paste', 'link.open', 'menu.popup']],
     ['list view row', ['listitem.scroll-to']],
+    ['tree row without an arrow', ['listitem.toggle-expand', 'listitem.collapse', 'listitem.expand']],
     ['text view', ['buffer.delete-line', 'buffer.select-line', 'misc.insert-emoji', 'clipboard.copy']],
   ] as const) {
     it(`does not run a widget command of a GTK 4 ${widget} as a click`, async () => {
@@ -87,12 +88,18 @@ describe('element commands', () => {
 
   it('toggles a GTK 4 tree expander, wherever GTK lists that action', async () => {
     const actions = ['listitem.collapse', 'listitem.expand', 'listitem.toggle-expand'];
-    const fake = new FakeTransport([{path: '/expander', actions}]);
+    const fake = new FakeTransport([{path: '/expander', actions, stateBits: [STATE.expandable]}]);
     const {clickViaAction} = await import('../../lib/atspi/element-ops.js');
     assert.deepEqual(await clickViaAction(fake, createRef('/expander')), {
       action: 'listitem.toggle-expand',
       succeeded: true,
     });
+  });
+
+  it('starts the edit of a GTK 4 editable label, wherever GTK lists that action', async () => {
+    const fake = new FakeTransport([{path: '/editable', actions: ['clipboard.copy', 'menu.popup', 'editing.start']}]);
+    const {clickViaAction} = await import('../../lib/atspi/element-ops.js');
+    assert.deepEqual(await clickViaAction(fake, createRef('/editable')), {action: 'editing.start', succeeded: true});
   });
 
   it('clicks through the first action that is no widget command if none has a known name', async () => {
