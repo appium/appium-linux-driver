@@ -68,6 +68,39 @@ describe('element commands', () => {
     );
   });
 
+  // Lists of GTK 4.24, the last one of GNOME Text Editor 51
+  for (const [widget, actions] of [
+    ['window', ['window.close', 'window.minimize', 'window.toggle-maximized', 'default.activate']],
+    ['label', ['clipboard.copy', 'selection.delete', 'clipboard.paste', 'link.open', 'menu.popup']],
+    ['list view row', ['listitem.scroll-to']],
+    ['text view', ['buffer.delete-line', 'buffer.select-line', 'misc.insert-emoji', 'clipboard.copy']],
+  ] as const) {
+    it(`does not run a widget command of a GTK 4 ${widget} as a click`, async () => {
+      const fake = new FakeTransport([{path: '/widget', actions: [...actions]}]);
+      const driver = createDriver(fake);
+      await assert.rejects(async () => await driver.click(driver.elements.register(createRef('/widget'))), {
+        error: 'unknown method',
+      });
+      assert.ok(!fake.calls.includes('org.a11y.atspi.Action.DoAction'));
+    });
+  }
+
+  it('toggles a GTK 4 tree expander, wherever GTK lists that action', async () => {
+    const actions = ['listitem.collapse', 'listitem.expand', 'listitem.toggle-expand'];
+    const fake = new FakeTransport([{path: '/expander', actions}]);
+    const {clickViaAction} = await import('../../lib/atspi/element-ops.js');
+    assert.deepEqual(await clickViaAction(fake, createRef('/expander')), {
+      action: 'listitem.toggle-expand',
+      succeeded: true,
+    });
+  });
+
+  it('clicks through the first action that is no widget command if none has a known name', async () => {
+    const fake = new FakeTransport([{path: '/switch', actions: ['menu.popup', 'toggle']}]);
+    const {clickViaAction} = await import('../../lib/atspi/element-ops.js');
+    assert.deepEqual(await clickViaAction(fake, createRef('/switch')), {action: 'toggle', succeeded: true});
+  });
+
   it('reports a click whose action failed', async () => {
     const driver = createDriver(createApp());
     await assert.rejects(async () => await driver.click(driver.elements.register(createRef('/dead-button'))), {

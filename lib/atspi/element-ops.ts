@@ -19,8 +19,8 @@ export interface ClickResult {
   succeeded: boolean;
 }
 
-/** Action names that mean "click", in order of preference */
-const CLICK_ACTIONS = ['click', 'press', 'activate', 'jump', 'open'];
+/** Action names that mean "click", in order of preference. The last one is the GTK 4 tree expander */
+const CLICK_ACTIONS = ['click', 'press', 'activate', 'jump', 'open', 'listitem.toggle-expand'];
 
 /** @returns The non-localized names of the AT-SPI actions the object supports */
 export async function listActions(t: AtspiTransport, ref: ObjectRef): Promise<string[]> {
@@ -32,7 +32,7 @@ export async function listActions(t: AtspiTransport, ref: ObjectRef): Promise<st
 }
 
 /**
- * Runs the click-like action of the element.
+ * Runs the click-like action of the element: one of `CLICK_ACTIONS`, else the first that is no widget command.
  *
  * @returns The action that was run, or null if the element has none
  */
@@ -48,7 +48,7 @@ export async function clickViaAction(t: AtspiTransport, ref: ObjectRef): Promise
   }
   const lower = names.map((n) => n.toLowerCase());
   const preferred = CLICK_ACTIONS.map((a) => lower.indexOf(a)).find((i) => i >= 0);
-  const index = preferred ?? (names.length > 0 ? 0 : -1);
+  const index = preferred ?? names.findIndex((n) => !isWidgetCommand(n));
   if (index < 0) {
     return null;
   }
@@ -100,6 +100,12 @@ export function isGoneError(e: unknown): boolean {
     `${(e as {dbusName?: string})?.dbusName ?? ''} ${msg}`,
   );
 }
+
+/**
+ * GTK 4 lists the commands of a widget and of its action groups as actions, named `prefix.name`: `clipboard.copy` for
+ * a label, `window.close` for a window. It lists them in no fixed order, so the first one is not a click.
+ */
+const isWidgetCommand = (action: string): boolean => action.includes('.');
 
 const call = <T>(t: AtspiTransport, ref: ObjectRef, iface: string, member: string, sig?: string, body?: unknown[]) =>
   callObject<T>(t, ref, `${ATSPI}.${iface}`, member, sig, body);
