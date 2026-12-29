@@ -1,3 +1,4 @@
+import {decodeStates} from './states.js';
 import {ATSPI, callObject, unwrapVariant} from './transport.js';
 import type {AtspiTransport, ObjectRef} from './transport.js';
 
@@ -19,8 +20,11 @@ export interface ClickResult {
   succeeded: boolean;
 }
 
-/** Action names that mean "click", in order of preference */
-const CLICK_ACTIONS = ['click', 'press', 'activate', 'jump', 'open'];
+/** Action names that mean "click", in order of preference. A click on a GTK 4 editable label runs the last one */
+const CLICK_ACTIONS = ['click', 'press', 'activate', 'jump', 'open', 'editing.start'];
+
+/** What a click on the arrow of a GTK 4 tree expander runs. GTK also lists it for a row without an arrow */
+const EXPANDER_ACTION = 'listitem.toggle-expand';
 
 /** @returns The non-localized names of the AT-SPI actions the object supports */
 export async function listActions(t: AtspiTransport, ref: ObjectRef): Promise<string[]> {
@@ -32,7 +36,8 @@ export async function listActions(t: AtspiTransport, ref: ObjectRef): Promise<st
 }
 
 /**
- * Runs the click-like action of the element.
+ * Runs the click-like action of the element: one of `CLICK_ACTIONS`, else `EXPANDER_ACTION` if the element can be
+ * expanded, else the first that is no widget command.
  *
  * @returns The action that was run, or null if the element has none
  */
@@ -47,8 +52,14 @@ export async function clickViaAction(t: AtspiTransport, ref: ObjectRef): Promise
     throw e;
   }
   const lower = names.map((n) => n.toLowerCase());
-  const preferred = CLICK_ACTIONS.map((a) => lower.indexOf(a)).find((i) => i >= 0);
-  const index = preferred ?? (names.length > 0 ? 0 : -1);
+  let index = CLICK_ACTIONS.map((a) => lower.indexOf(a)).find((i) => i >= 0) ?? -1;
+  const expander = lower.indexOf(EXPANDER_ACTION);
+  if (index < 0 && expander >= 0 && (await isExpandable(t, ref))) {
+    index = expander;
+  }
+  if (index < 0) {
+    index = names.findIndex((n) => !isWidgetCommand(n));
+  }
   if (index < 0) {
     return null;
   }
@@ -100,6 +111,19 @@ export function isGoneError(e: unknown): boolean {
     `${(e as {dbusName?: string})?.dbusName ?? ''} ${msg}`,
   );
 }
+
+/**
+ * GTK 4 lists the commands of a widget and of its action groups as actions, named `prefix.name`: `clipboard.copy` for
+ * a label, `window.close` for a window. It lists them in no fixed order, so the first one is not a click.
+ */
+const isWidgetCommand = (action: string): boolean => action.includes('.');
+
+/**
+ * GTK 4 sets the `expandable` state on a tree expander that shows an arrow. It keeps the state when a list reuses the
+ * expander for a row without an arrow, unless the application unsets its list row first.
+ */
+const isExpandable = async (t: AtspiTransport, ref: ObjectRef): Promise<boolean> =>
+  decodeStates(await call<number[]>(t, ref, 'Accessible', 'GetState')).includes('expandable');
 
 const call = <T>(t: AtspiTransport, ref: ObjectRef, iface: string, member: string, sig?: string, body?: unknown[]) =>
   callObject<T>(t, ref, `${ATSPI}.${iface}`, member, sig, body);

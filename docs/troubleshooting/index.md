@@ -61,7 +61,13 @@ Typical for Chromium/Electron without `--force-renderer-accessibility`. See
 
 ## Clicks fail with "exposes no AT-SPI action"
 
-The widget has no accessibility action. On KDE and on GNOME with the [extension](../guides/compositor-setup.md#gnome-shell-extension), click it with a W3C pointer action, see [Pointer input](../guides/pointer-input.md#mouse); that needs the native helper.
+The widget has no accessibility action for a click. In GTK 4 this goes for labels, text views, windows and the rows of
+list views: they only offer commands such as `clipboard.copy` or `window.close`, which the driver does not run. A tree
+row without an arrow is the same: the driver runs `listitem.toggle-expand` only for a row that GTK marks as expandable.
+GTK can keep that mark on a row widget it reuses after scrolling. A click on such a row reports success and does
+nothing.
+
+On KDE and on GNOME with the [extension](../guides/compositor-setup.md#gnome-shell-extension), click it with a W3C pointer action, see [Pointer input](../guides/pointer-input.md#mouse); that needs the native helper.
 
 ## Clicks fail with "the AT-SPI action ... failed"
 
