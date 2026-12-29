@@ -1,3 +1,9 @@
+## [1.4.8](https://github.com/appium/appium-linux-driver/compare/v1.4.7...v1.4.8) (2026-12-29)
+
+### Bug Fixes
+
+* do not run GTK 4 widget commands as a click ([#75](https://github.com/appium/appium-linux-driver/issues/75)) ([7a505ce](https://github.com/appium/appium-linux-driver/commit/7a505ce788a7bce5656369870a2f8b60be36f063))
+
 ## [1.4.7](https://github.com/appium/appium-linux-driver/compare/v1.4.6...v1.4.7) (2026-12-28)
 
 ### Performance Improvements
