@@ -23,7 +23,7 @@
       
       
       <link rel="icon" href="../../assets/images/appium-logo.png">
-      <meta name="generator" content="mkdocs-ProperDocs 1.6.7, mkdocs-material-9.8.2">
+      <meta name="generator" content="mkdocs-ProperDocs 1.6.7, mkdocs-material-9.8.3">
     
     
       
@@ -122,7 +122,7 @@
     
       <link rel="stylesheet" href="../../assets/stylesheets/extra.css">
     
-    <script>__md_scope=new URL("../..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    <script>__md_scope=new URL("../..",location),__md_hash=e=>[...e].reduce((e,_)=>(e<<5)-e+_.charCodeAt(0),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
     
       
 
@@ -2238,8 +2238,7 @@ for its own binary, not for a build of a distribution.</p>
 never of a microphone (with WirePlumber before 0.5, a mixer tool on the host can still move the recording to one, and
 that choice then applies to later streams too). As with the Android drivers, its units are AAC-LC frames in ADTS, 44.1
 kHz, mono, at 64 kbit/s, and <code>audio</code> in the result is <code>{sampleRate, channels}</code>. The <code>ts</code> of both tracks is on one clock.
-Join the <code>data</code> of the track to get a file that players read, for example <code>ffmpeg -f aac -i sound.aac -c copy
-sound.m4a</code>.</p>
+Join the <code>data</code> of the track to get a file that players read, for example <code>ffmpeg -f aac -i sound.aac -c copy sound.m4a</code>.</p>
 <p>The frames go on also when the output is silent, and while the screen does not change. Appium skips none of them for a
 slow client; one that does not keep up is disconnected in the end. Sound is left out only if Appium itself does not read
 the streamer for some 6 s; then <code>ts</code> shows the gap, and <code>seq</code> does not. The stream does not start without an audio
@@ -2476,7 +2475,7 @@ the video (see below), <code>audio</code> adds <a href="#audio">the audio track<
           </form>
         </aside>
       </div>
-      <script>var consent=__md_get("__consent");if(consent)for(var input of document.forms.consent.elements)input.name&&(input.checked=consent[input.name]||!1);else"file:"!==location.protocol&&setTimeout((function(){document.querySelector("[data-md-component=consent]").hidden=!1}),250);var form=document.forms.consent;for(var action of["submit","reset"])form.addEventListener(action,(function(e){if(e.preventDefault(),"reset"===e.type)for(var n of document.forms.consent.elements)n.name&&(n.checked=!1);__md_set("__consent",Object.fromEntries(Array.from(new FormData(form).keys()).map((function(e){return[e,!0]})))),location.hash="",location.reload()}))</script>
+      <script>var consent=__md_get("__consent");if(consent)for(var input of document.forms.consent.elements)input.name&&(input.checked=consent[input.name]||!1);else"file:"!==location.protocol&&setTimeout(function(){document.querySelector("[data-md-component=consent]").hidden=!1},250);var form=document.forms.consent;for(var action of["submit","reset"])form.addEventListener(action,function(e){if(e.preventDefault(),"reset"===e.type)for(var n of document.forms.consent.elements)n.name&&(n.checked=!1);__md_set("__consent",Object.fromEntries(Array.from(new FormData(form).keys()).map(function(e){return[e,!0]}))),location.hash="",location.reload()})</script>
     
     
       
