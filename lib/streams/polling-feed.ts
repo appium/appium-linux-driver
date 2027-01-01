@@ -45,7 +45,7 @@ export class PollingFeed implements MediaFeed {
     this.startedAt = performance.now();
     const size = readJpegSize(first);
     this.deliver(sink, first, size);
-    this.loop = this.run(sink, controls);
+    this.loop = this.run(sink, controls, size);
     return size ?? {width: 0, height: 0};
   }
 
@@ -59,10 +59,14 @@ export class PollingFeed implements MediaFeed {
   }
 
   /** Takes a picture each interval while somebody listens, until the feed stops or the screen cannot be taken */
-  private async run(sink: MediaSink, controls: MediaControls): Promise<void> {
+  private async run(
+    sink: MediaSink,
+    controls: MediaControls,
+    initialSize: {width: number; height: number} | null,
+  ): Promise<void> {
     const interval = 1000 / this.options.fps;
     let failures = 0;
-    let size: {width: number; height: number} | null = null;
+    let size: {width: number; height: number} | null = initialSize;
     while (!this.stopped) {
       const begun = performance.now();
       if (controls.hasSubscribers()) {
@@ -141,18 +145,47 @@ function isSameSize(a: {width: number; height: number}, b: {width: number; heigh
 }
 
 /** @returns The size from the first start-of-frame marker of a JPEG; null if there is none */
-function readJpegSize(buf: Buffer): {width: number; height: number} | null {
+export function readJpegSize(buf: Buffer): {width: number; height: number} | null {
+  if (buf.length < 2 || buf[0] !== 0xff || buf[1] !== 0xd8) {
+    return null;
+  }
   let i = 2;
-  while (i + 9 < buf.length) {
+  while (i < buf.length) {
     if (buf[i] !== 0xff) {
       return null;
     }
-    const marker = buf[i + 1];
-    // SOF0..SOF15 except DHT (C4), JPG (C8) and DAC (CC)
-    if (marker >= 0xc0 && marker <= 0xcf && ![0xc4, 0xc8, 0xcc].includes(marker)) {
-      return {height: buf.readUInt16BE(i + 5), width: buf.readUInt16BE(i + 7)};
+    // Skip any number of 0xFF fill bytes before the marker byte (ITU-T T.81 §B.1.1.2)
+    while (i < buf.length && buf[i] === 0xff) {
+      i++;
     }
-    i += 2 + buf.readUInt16BE(i + 2);
+    if (i >= buf.length) {
+      return null;
+    }
+    const marker = buf[i++];
+    // Stop at SOS (0xDA) or EOI (0xD9); no frame header follows entropy-coded scan data
+    if (marker === 0xda || marker === 0xd9) {
+      return null;
+    }
+    // Standalone markers without a length field: TEM (0x01), RST0..RST7 (0xD0..0xD7), SOI (0xD8)
+    if (marker === 0x01 || (marker >= 0xd0 && marker <= 0xd8)) {
+      continue;
+    }
+    if (i + 2 > buf.length) {
+      return null;
+    }
+    const segmentLength = buf.readUInt16BE(i);
+    if (segmentLength < 2 || i + segmentLength > buf.length) {
+      return null;
+    }
+    // SOF0..SOF15 except DHT (0xC4), JPG (0xC8), and DAC (0xCC)
+    if (marker >= 0xc0 && marker <= 0xcf && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc) {
+      // SOF segment layout: length (2), precision (1), height (2), width (2)
+      if (segmentLength < 7) {
+        return null;
+      }
+      return {height: buf.readUInt16BE(i + 3), width: buf.readUInt16BE(i + 5)};
+    }
+    i += segmentLength;
   }
   return null;
 }

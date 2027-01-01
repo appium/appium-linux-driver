@@ -12,6 +12,7 @@ import type {LinuxDriver} from '../../lib/driver.js';
 import {ScreenStreamer, StreamUnavailableError} from '../../lib/helper/index.js';
 import type {ScreenStreamHandle, ScreenStreamHandlers, ScreenStreamRequest} from '../../lib/helper/index.js';
 import {JPEG_PROTOCOL} from '../../lib/helper/protocol.js';
+import {PollingFeed, readJpegSize} from '../../lib/streams/polling-feed.js';
 import {getDelivery} from '../../lib/streams/stream.js';
 import {createFakeJpeg} from '../helpers/fake-helper.js';
 import type {FakeHelper} from '../helpers/fake-helper.js';
@@ -960,5 +961,68 @@ describe('linux: getMediaStreamCapabilities', () => {
       videoUnavailable: 'The streamer is not installed',
       audioUnavailable: 'The streamer is not installed',
     });
+  });
+});
+
+describe('PollingFeed and readJpegSize', () => {
+  it('reads dimensions with 0xFF fill bytes, standalone markers, and exact-length SOF segments', () => {
+    // SOI + standalone RST0 (no length) + 0xFF fill bytes + exact 7-byte SOF0 (length=7, prec=8, h=480, w=640)
+    const exactSof = Buffer.from([
+      0xff, 0xd8, 0xff, 0xd0, 0xff, 0xff, 0xff, 0xc0, 0x00, 0x07, 0x08, 0x01, 0xe0, 0x02, 0x80,
+    ]);
+    assert.deepEqual(readJpegSize(exactSof), {width: 640, height: 480});
+
+    // Rejects non-JPEG bytes even if offset 2 looks like an SOF0 marker
+    const nonJpeg = Buffer.from([0x89, 0x50, 0xff, 0xc0, 0x00, 0x07, 0x08, 0x01, 0xe0, 0x02, 0x80]);
+    assert.equal(readJpegSize(nonJpeg), null);
+
+    // Stops at SOS (0xDA) instead of parsing scan payload bytes
+    const afterSos = Buffer.from([0xff, 0xd8, 0xff, 0xda, 0xff, 0xc0, 0x00, 0x07, 0x08, 0x01, 0xe0, 0x02, 0x80]);
+    assert.equal(readJpegSize(afterSos), null);
+
+    // Rejects malformed segment length < 2
+    const badLength = Buffer.from([
+      0xff, 0xd8, 0xff, 0xe0, 0x00, 0x01, 0xff, 0xc0, 0x00, 0x07, 0x08, 0x01, 0xe0, 0x02, 0x80,
+    ]);
+    assert.equal(readJpegSize(badLength), null);
+  });
+
+  it('does not repeat onFormat on subsequent frames when the JPEG dimensions are unchanged', async () => {
+    const frames = [createFakeJpeg(640, 480, 0), createFakeJpeg(640, 480, 1), createFakeJpeg(800, 600, 2)];
+    let index = 0;
+    const formats: {width: number; height: number}[] = [];
+    let units = 0;
+    const feed = new PollingFeed(
+      async () => frames[Math.min(index++, frames.length - 1)],
+      {
+        kind: 'jpeg',
+        fps: 60,
+        quality: 80,
+        scale: 100,
+        batchMs: 0,
+        idleHeartbeatMs: 0,
+        audio: false,
+      },
+      createDriver(createHelper()).log,
+    );
+    try {
+      await feed.start(
+        {
+          onFormat: ({width, height}) => formats.push({width, height}),
+          onUnit: () => {
+            units++;
+          },
+          onEnd: () => {},
+        },
+        {hasSubscribers: () => true, isCongested: () => false},
+      );
+      await waitFor(() => units >= 3, 'three polled frames');
+      assert.deepEqual(formats, [
+        {width: 640, height: 480},
+        {width: 800, height: 600},
+      ]);
+    } finally {
+      await feed.stop();
+    }
   });
 });
