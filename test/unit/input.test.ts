@@ -464,6 +464,61 @@ describe('the helper of a session', () => {
     assert.equal(stops, 1);
   });
 
+  it('rejects a pending version handshake with NoSuchDriverError without stopping twice when stop() rejects it', async () => {
+    let rejectVersion!: (err: Error) => void;
+    let versionStarted!: () => void;
+    const startedPromise = new Promise<void>((resolve) => {
+      versionStarted = resolve;
+    });
+    const helper = new FakeHelper();
+    const originalRequest = helper.request.bind(helper);
+    helper.request = async <T>(method: string, params?: Record<string, unknown>): Promise<T> => {
+      if (method === 'version') {
+        versionStarted();
+        await new Promise<void>((_resolve, reject) => {
+          rejectVersion = reject;
+        });
+      }
+      return await originalRequest<T>(method, params);
+    };
+    let stops = 0;
+    const originalStop = helper.stop.bind(helper);
+    helper.stop = async () => {
+      stops++;
+      await originalStop();
+      rejectVersion(new Error('helper terminated'));
+    };
+    const manager = new HelperManager(() => helper);
+
+    const press = manager.pressKey('a', true);
+    await startedPromise;
+    await manager.stop();
+    await assert.rejects(
+      press,
+      (err: Error) => err.name === 'NoSuchDriverError' && /stopped while starting/.test(err.message),
+    );
+    assert.equal(stops, 1);
+  });
+
+  it('refuses to launch a new helper after stop() has completed', async () => {
+    let launches = 0;
+    const helper = new FakeHelper();
+    const manager = new HelperManager(() => {
+      launches++;
+      return helper;
+    });
+
+    await manager.pressKey('a', true);
+    await manager.stop();
+    assert.equal(launches, 1);
+
+    await assert.rejects(
+      manager.pressKey('a', false),
+      (err: Error) => err.name === 'NoSuchDriverError' && /terminated/.test(err.message),
+    );
+    assert.equal(launches, 1);
+  });
+
   it('clears failed startup state and stops the failed helper so the next call retries', async () => {
     const failing = new FakeHelper();
     failing.request = async (method: string) => {

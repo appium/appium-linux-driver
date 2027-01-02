@@ -60,6 +60,7 @@ export class HelperManager {
   private starting: Promise<HelperProcess> | null = null;
   private startingHelper: HelperProcess | null = null;
   private generation = 0;
+  private stopped = false;
 
   constructor(
     private readonly launch: HelperLauncher,
@@ -216,6 +217,7 @@ export class HelperManager {
 
   /** Stops the helper after a bounded attempt to release the held keys */
   async stop(): Promise<void> {
+    this.stopped = true;
     this.generation++;
     const starting = this.starting;
     const startingHelper = this.startingHelper;
@@ -251,10 +253,16 @@ export class HelperManager {
    *   the features that it has, and is not started again for each request that it cannot serve.
    */
   private async acquire(minProtocol: number): Promise<HelperProcess> {
+    if (this.stopped) {
+      throw new errors.NoSuchDriverError('Session has been terminated');
+    }
     let helper = this.current;
     if (!helper?.running) {
       this.starting ??= this.runStartHelper(this.generation);
       helper = await this.starting;
+    }
+    if (this.stopped) {
+      throw new errors.NoSuchDriverError('Session has been terminated');
     }
     if (this.protocol < minProtocol) {
       throw new errors.UnsupportedOperationError(
@@ -279,10 +287,10 @@ export class HelperManager {
     try {
       protocol = await readProtocol(started);
     } catch (e) {
-      if (this.generation === launchGen) {
+      if (!this.stopped && this.generation === launchGen) {
         await started.stop().catch(() => {});
       }
-      throw this.generation !== launchGen
+      throw this.stopped || this.generation !== launchGen
         ? new errors.NoSuchDriverError('The native helper was stopped while starting')
         : convertToDriverError(e);
     } finally {
@@ -290,7 +298,7 @@ export class HelperManager {
         this.startingHelper = null;
       }
     }
-    if (this.generation !== launchGen) {
+    if (this.stopped || this.generation !== launchGen) {
       throw new errors.NoSuchDriverError('The native helper was stopped while starting');
     }
     this.protocol = protocol;
