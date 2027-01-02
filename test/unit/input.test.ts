@@ -386,4 +386,109 @@ describe('the helper of a session', () => {
     await withTimeout(manager.stop(), 1000);
     assert.equal(helper.running, false);
   });
+
+  it('starts only one helper when commands run concurrently before it is up', async () => {
+    let releaseVersion!: () => void;
+    let launches = 0;
+    const helper = new FakeHelper();
+    const originalRequest = helper.request.bind(helper);
+    helper.request = async <T>(method: string, params?: Record<string, unknown>): Promise<T> => {
+      if (method === 'version') {
+        await new Promise<void>((resolve) => {
+          releaseVersion = resolve;
+        });
+      }
+      return await originalRequest<T>(method, params);
+    };
+    const manager = new HelperManager(() => {
+      launches++;
+      return helper;
+    });
+
+    const first = manager.pressKey('a', true);
+    const second = manager.pressKey('b', true);
+    assert.equal(launches, 1);
+
+    releaseVersion();
+    await Promise.all([first, second]);
+
+    assert.equal(launches, 1);
+    assert.equal(helper.running, true);
+    await manager.stop();
+    assert.equal(helper.running, false);
+  });
+
+  it('stops a helper that finishes starting after stop() and rejects the pending caller', async () => {
+    let releaseVersion!: () => void;
+    let versionStarted!: () => void;
+    const startedPromise = new Promise<void>((resolve) => {
+      versionStarted = resolve;
+    });
+    const helper = new FakeHelper();
+    const originalRequest = helper.request.bind(helper);
+    helper.request = async <T>(method: string, params?: Record<string, unknown>): Promise<T> => {
+      if (method === 'version') {
+        versionStarted();
+        await new Promise<void>((resolve) => {
+          releaseVersion = resolve;
+        });
+      }
+      return await originalRequest<T>(method, params);
+    };
+    let stops = 0;
+    const originalStop = helper.stop.bind(helper);
+    helper.stop = async () => {
+      stops++;
+      await originalStop();
+    };
+    const manager = new HelperManager(() => helper);
+
+    const press = manager.pressKey('a', true);
+    await startedPromise;
+    const stop = manager.stop();
+    let stopSettled = false;
+    void stop.then(() => {
+      stopSettled = true;
+    });
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    assert.equal(stopSettled, false);
+    assert.equal(stops, 1);
+
+    releaseVersion();
+    await assert.rejects(
+      press,
+      (err: Error) => err.name === 'NoSuchDriverError' && /stopped while starting/.test(err.message),
+    );
+    await stop;
+    assert.equal(helper.running, false);
+    assert.equal(stops, 1);
+  });
+
+  it('clears failed startup state and stops the failed helper so the next call retries', async () => {
+    const failing = new FakeHelper();
+    failing.request = async (method: string) => {
+      if (method === 'version') {
+        throw new HelperRequestError('boom', ERROR_UNAVAILABLE);
+      }
+      throw new Error(`unexpected ${method}`);
+    };
+    let failingStops = 0;
+    const origFailStop = failing.stop.bind(failing);
+    failing.stop = async () => {
+      failingStops++;
+      await origFailStop();
+    };
+    const healthy = new FakeHelper();
+    let launches = 0;
+    const manager = new HelperManager(() => (++launches === 1 ? failing : healthy));
+
+    await assert.rejects(manager.pressKey('a', true), /boom/);
+    assert.equal(failing.running, false);
+    assert.equal(failingStops, 1);
+
+    await manager.pressKey('b', true);
+    assert.equal(launches, 2);
+    assert.equal(healthy.running, true);
+    await manager.stop();
+  });
 });

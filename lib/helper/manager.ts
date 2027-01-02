@@ -57,6 +57,9 @@ export class HelperManager {
   private current: HelperProcess | null = null;
   /** The protocol that the running helper speaks */
   private protocol = 0;
+  private starting: Promise<HelperProcess> | null = null;
+  private startingHelper: HelperProcess | null = null;
+  private generation = 0;
 
   constructor(
     private readonly launch: HelperLauncher,
@@ -213,6 +216,15 @@ export class HelperManager {
 
   /** Stops the helper after a bounded attempt to release the held keys */
   async stop(): Promise<void> {
+    this.generation++;
+    const starting = this.starting;
+    const startingHelper = this.startingHelper;
+    if (startingHelper) {
+      await startingHelper.stop().catch(() => {});
+    }
+    if (starting) {
+      await starting.catch(() => {});
+    }
     const helper = this.current;
     this.current = null;
     if (!helper?.running) {
@@ -239,22 +251,51 @@ export class HelperManager {
    *   the features that it has, and is not started again for each request that it cannot serve.
    */
   private async acquire(minProtocol: number): Promise<HelperProcess> {
-    if (!this.current?.running) {
-      const started = this.launch();
-      try {
-        this.protocol = await readProtocol(started);
-      } catch (e) {
-        await started.stop().catch(() => {});
-        throw convertToDriverError(e);
-      }
-      this.current = started;
+    let helper = this.current;
+    if (!helper?.running) {
+      this.starting ??= this.runStartHelper(this.generation);
+      helper = await this.starting;
     }
     if (this.protocol < minProtocol) {
       throw new errors.UnsupportedOperationError(
         `The native helper speaks protocol ${this.protocol}, this needs ${minProtocol}: update the helper`,
       );
     }
-    return this.current;
+    return helper;
+  }
+
+  private async runStartHelper(launchGen: number): Promise<HelperProcess> {
+    try {
+      return await this.startHelper(launchGen);
+    } finally {
+      this.starting = null;
+    }
+  }
+
+  private async startHelper(launchGen: number): Promise<HelperProcess> {
+    const started = this.launch();
+    this.startingHelper = started;
+    let protocol: number;
+    try {
+      protocol = await readProtocol(started);
+    } catch (e) {
+      if (this.generation === launchGen) {
+        await started.stop().catch(() => {});
+      }
+      throw this.generation !== launchGen
+        ? new errors.NoSuchDriverError('The native helper was stopped while starting')
+        : convertToDriverError(e);
+    } finally {
+      if (this.startingHelper === started) {
+        this.startingHelper = null;
+      }
+    }
+    if (this.generation !== launchGen) {
+      throw new errors.NoSuchDriverError('The native helper was stopped while starting');
+    }
+    this.protocol = protocol;
+    this.current = started;
+    return started;
   }
 }
 
